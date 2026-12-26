@@ -68,7 +68,7 @@ void playback(){
         0,50,12,48,6,2,8,128,0,70,128,4,0,141,192,18,
         0,50,12,48,9,196,13,16,0,70,128,4,0,140,112};
     const unsigned offsets[]{0,26,42,63,79,95};
-    cpv::Av1Video layered,video;
+    cpv::Av1Video layered,video,combined;
     auto units=std::span<const std::uint8_t>(coded);
     for(unsigned i=0;i<5;++i){
         auto pic=video.decode(units.subspan(offsets[i],offsets[i+1]-offsets[i]));
@@ -79,6 +79,9 @@ void playback(){
         sample[at]|=4;
         sample.insert(sample.begin()+at+1,i==4?32:0);
         auto enhanced=layered.decode(sample);
+        if(i==4)sample[at+1]|=8;
+        auto mixed=combined.decode(sample,true);
+        check(mixed->raster.planes[0].samples==pic->raster.planes[0].samples,"spatial and temporal IDs");
         const auto& gray=pic->raster.planes[0];
         check(enhanced->raster.planes[0].samples==gray.samples,"temporal ID samples");
         check(gray.width==32&&gray.height==24&&gray.samples.size()==768&&
@@ -173,6 +176,34 @@ void playback(){
     cpv::AvifPlayback slow(movie(offset,false,false,true,32768));
     check(slow.delay_ms()==100&&slow.advance()&&slow.delay_ms()==50&&!slow.advance(),"half rate edits");
     rejects([&]{cpv::AvifPlayback reverse(movie(offset,false,false,true,0xffff0000));},"reverse edits");
+    {
+        auto mask=item(4,0);
+        mask.extra.push_back({"auxC",alpha(),true});
+        auto stream=container({master,mask},{{"auxl",4,{1}}});
+        stream[11]='s';
+        auto start=unsigned(stream.size()+8);
+        append(stream,box("mdat",data));
+        auto matte=[&](unsigned length){
+            auto track=box("stsd",words({0,1,8,0x61763031}));
+            append(track,box("stsz",words({0,unsigned(master.data.size()),1})));
+            append(track,box("stco",words({0,1,start})));
+            append(track,box("stsc",words({0,1,1,1,1})));
+            append(track,box("stts",words({0,1,1,length})));
+            auto media=box("mdhd",words({0,0,0,1000,length}));
+            append(media,box("hdlr",words({0,0,0x61757876})));
+            append(media,box("minf",box("stbl",track)));
+            auto moov=movie(start,false);
+            B tracks(moov.begin()+bytes.size()+8,moov.end());
+            append(tracks,box("trak",box("mdia",media)));
+            B blob=stream;append(blob,box("moov",tracks));
+            return blob;
+        };
+        cpv::AvifPlayback alphaTrack(matte(225));
+        pixels(alphaTrack.image(),32,24,true);
+        check(alphaTrack.advance(),"static matte next");
+        pixels(alphaTrack.image(),32,24,true);
+        rejects([&]{cpv::AvifPlayback bad(matte(60));},"short matte");
+    }
     auto valid=movie(offset,false);
     cpv::AvifPlayback animation(valid);
     check(animation.index()==0&&animation.delay_ms()==100,"AVIS first sample");

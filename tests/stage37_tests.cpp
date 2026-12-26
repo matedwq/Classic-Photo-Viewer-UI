@@ -41,6 +41,11 @@ void reference(){
 }
 int main()try{
     reference();
+    auto full=cpv::decode_jxl(progressive);
+    cpv::JxlPlayback display(progressive,false,true);
+    check(!display.finished()&&display.image().pixels!=full.pixels);
+    check(display.advance()&&display.finished()&&display.image().pixels==full.pixels);
+    check(!display.advance());
     for(bool serial:{true,false}){
         cpv::ScopedDecodePolicy scope({serial});
         play(pan32,pan32Y);

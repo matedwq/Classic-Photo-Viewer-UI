@@ -63,7 +63,7 @@ struct MediaData {
 };
 // Count nested boxes across all fragments. Support one explicit-offset
 // run per track fragment and contiguous, presentation-ordered timestamps.
-inline Track read_fragments(const MediaData& data,B trak,unsigned scale){
+inline Track read_fragments(const MediaData& data,B trak,unsigned scale,bool auxiliary){
     auto tkhd=child(trak,"tkhd");
     require(!tkhd.empty()&&tkhd.front()<=1&&!child(trak,"edts").data());
     const auto id=get(tkhd,tkhd.front()?20:12);
@@ -139,11 +139,11 @@ inline Track read_fragments(const MediaData& data,B trak,unsigned scale){
             require(at==run.size());
         }
     }
-    require(result.samples.size()>=2);
+    require(result.samples.size()>=(auxiliary?1u:2u));
     return result;
 }
 // AVIS and HEVC image tracks in presentation order. Sync indices are one-based.
-inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false) {
+inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false,bool auxiliary=false) {
     Track track;
     auto mdhd = child(media, "mdhd");
     require(!mdhd.empty() && mdhd[0] <= 1);
@@ -200,13 +200,13 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
     if(!data.fragments.empty()){
         const auto sizes=child(table,"stsz");
         require(get(sizes,8)==0&&!composition.data()&&!child(table,"stz2").data());
-        return read_fragments(data,trak,scale);
+        return read_fragments(data,trak,scale,auxiliary);
     }
     auto sizes = child(table, "stsz"), times = child(table, "stts"), sync = child(table, "stss");
     const auto compact=child(table,"stz2");
     require(bool(compact.data())!=bool(sizes.data()));
     const auto n=get(compact.data()?compact:sizes,8);
-    require(n >= (hevc?1u:2u) && n <= 1024);
+    require(n >= (hevc||auxiliary?1u:2u) && n <= 1024);
     unsigned fixed=0,field=0;
     if(compact.data()){
         field=get(compact,4);

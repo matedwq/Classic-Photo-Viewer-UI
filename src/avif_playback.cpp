@@ -161,7 +161,7 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
                 color = read_track(trak, media, data,movieScale);
             } else if (kind == fourcc('a', 'u', 'x', 'v') && info.alpha) {
                 require(alpha.samples.empty());
-                alpha = read_track(trak, media, data,movieScale);
+                alpha = read_track(trak, media, data,movieScale,false,false,true);
             }
         }
         movie = movie.subspan(size);
