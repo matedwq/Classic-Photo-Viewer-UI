@@ -495,6 +495,9 @@ AssociationSet owned_associations(const State& state){
 void validate_owned_state(const State& state,const fs::path& root){
     const auto selected=owned_associations(state);
     auto expected=all_associations();
+    static_assert(cpv::registered_formats[229].extension==L".mdp");
+    if(state.version<Version{1,3,6,0})
+        for(std::size_t i=229;i<cpv::registered_formats.size();++i)expected.reset(i);
     static_assert(cpv::registered_formats[217].extension==L".miff");
     if(state.version<Version{0,9,8,0})
         for(std::size_t i=217;i<cpv::registered_formats.size();++i)expected.reset(i);

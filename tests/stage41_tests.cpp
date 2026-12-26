@@ -45,6 +45,11 @@ void medibang(){
     expect(!scene.preview()&&!scene.saved_composite(),"MDP origin");
     expect(scene.image().pixels==Bytes{0,0,0,0,90,40,10,127,1,2,3,127,
                                      0,0,0,0,0,0,0,0,7,8,9,127},"MDP group and offset");
+    le(b,start+16,0);
+    le(b,prefix+16,0);
+    ScenePlayback implicit(b);
+    expect(!implicit.preview()&&implicit.image().pixels==scene.image().pixels,"implicit PAC sizes");
+    expect(layers::mdi_thumbnail(std::span(b).first(prefix)).image.width==1,"implicit thumb size");
     le(b,prefix+132+8,12345);
     ScenePlayback fallback(b);
     expect(fallback.preview()&&fallback.image().width==1,"MDP bad tile fallback");
@@ -52,6 +57,16 @@ void medibang(){
     bool rejected=false;
     try{parse_scene(b);}catch(const std::runtime_error&){rejected=true;}
     expect(rejected,"MDP empty packet");
+    auto markup=bytes("<Mdiapp width='2' height='2'><Layers>"
+        "<Layer id='1' width='2' height='2' binType='2' type='32bpp' bin='empty'/>"
+        "<Layer id='2' width='2' height='2' binType='2' type='32bpp' bin='a'/>"
+        "<Layer id='3' width='2' height='2' binType='2' type='32bpp' bin='b' clipping='true' mode='mul'/>"
+        "</Layers></Mdiapp>");
+    b.resize(12);word(b,unsigned(markup.size()));word(b,0);add(b,markup);
+    packet(b,"empty",Bytes(4));packet(b,"a",tiles);packet(b,"b",tiles);
+    le(b,16,unsigned(b.size()-20-markup.size()));
+    ScenePlayback clipped(b);
+    expect(clipped.image().pixels==Bytes{32,6,0,255,0,0,0,255,0,0,0,0,0,0,0,255},"clipping stack");
 }
 Bytes psd(bool large,std::string_view operation,Bytes params){
     Bytes records{0,4};
