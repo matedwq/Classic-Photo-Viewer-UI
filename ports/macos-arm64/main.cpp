@@ -37,7 +37,8 @@ struct Frame{
 struct State{
     bool suspended{};
     id app{},window{},view{},delegate{},timer{},status{},context{};
-    dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
     fs::path path;
@@ -170,7 +171,13 @@ Frame prepare(Media& m,bool advancing=false){
             try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}
             catch(const std::exception&){m.linear.clear();}
         }
-        if(!f.image)f.image=raster(std::move(m.still));
+        if(m.sharedStill){
+            if(has_transparency(im))f.image=raster(im);
+            else {
+                auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
+                f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
+            }
+        }else if(!f.image)f.image=raster(std::move(m.still));
         m.still={};
     }
     return f;

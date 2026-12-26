@@ -139,7 +139,7 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
         unsigned spatial=0;
         bool split=false;
         for(auto it=enhancement;it!=out.obus.end();++it){
-            if(it->temporal_id)unsupported("AVIF temporal enhancement");
+            if(it->temporal_id!=enhancement->temporal_id)unsupported("AVIF mixed temporal enhancement");
             if(it->type==4&&split&&it->spatial_id==spatial)continue;
             if((it->type!=6&&it->type!=3)||it->spatial_id!=spatial+1)
                 unsupported("AVIF spatial layer layout");

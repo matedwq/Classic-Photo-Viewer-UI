@@ -9,7 +9,8 @@ struct HevcWeight {
 struct HevcIdrSlice {
     std::vector<int> reference_deltas;
     std::array<HevcWeight,3> weights{};
-    bool b_context{};
+    bool b_context{},mvd_l1_zero{},temporal_mvp{};
+    unsigned active0{},active1{};
     bool first{},no_output_prior{},output{true},sao_luma{},sao_chroma{},cu_chroma_qp{};
     unsigned pps_id{},address{},colour_plane{},type{};
     int qp_delta{},qp{},cb_delta{},cr_delta{},beta_div2{},tc_div2{};

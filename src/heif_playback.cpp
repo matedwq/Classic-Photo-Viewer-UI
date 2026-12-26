@@ -2,6 +2,10 @@
 #include "heif_direct.hpp"
 #include "bmff_track.hpp"
 #include "hevc_cabac.hpp"
+#include "hevc_levels.hpp"
+#include "decode_policy.hpp"
+#include <bit>
+#include <future>
 namespace cpv {
 bool heif_timed(const BmffFile& f){
     return f.heif_brand&&f.sequence_brand&&!f.av1_brand&&
@@ -13,10 +17,10 @@ bool heif_timed(std::span<const std::uint8_t> b){
 }
 namespace {
 using namespace bmff_track;
-// Accept only all-skip slices whose possible spatial and temporal
-// candidates have zero motion and point at the same reconstructed image.
-// Check even the last CU before allowing a repeat or a weighted transition.
-void check_prediction(const HevcPicture& pic){
+#include "hevc_prediction.inc"
+// A repeat needs no separate surface. For explicit inter blocks, keep
+// only the operations that actually change the decoded reference.
+void check_prediction(const HevcPicture& pic,std::vector<InterBlock>& changes,bool movedReference){
     const auto& p=pic.pps;
     const auto& s=pic.sps.core.prefix;
     const auto& sl=pic.slices.front();
@@ -29,24 +33,87 @@ void check_prediction(const HevcPicture& pic){
     auto init=[&](unsigned v){return init_hevc_cabac(v,h.qp);};
     HevcCabacContext split[]={init(107),init(139),init(126)};
     HevcCabacContext skip[]={init(197),init(185),init(201)};
+    InterSyntax inter(entropy,h);
+    if(movedReference&&h.temporal_mvp)throw HeifUnsupported("HEIF temporal motion predictor");
     auto merge=init(h.b_context?137:122);
     auto saoMerge=init(153),saoType=init(h.b_context?160:185);
     const unsigned minimum=1u<<s.min_cb_log2,ctb=1u<<s.ctb_log2;
     if(s.width%minimum||s.height%minimum)throw HeifUnsupported("HEIF partial coding unit");
     std::vector<unsigned char> above(s.width/minimum),left(s.height/minimum);
+    const unsigned cols=s.width/minimum,rows=s.height/minimum;
+    const bool spatial=h.type==1&&h.active0==1&&p.parallel_merge_log2<=s.min_cb_log2;
+    std::vector<Motion> field;
+    std::vector<unsigned char> ready;
     auto unit=[&](auto&& self,unsigned x,unsigned y,unsigned side,unsigned depth)->void{
         if(x>=s.width||y>=s.height)return;
-        unsigned index=unsigned(x&&left[y/minimum]>depth)+unsigned(y&&above[x/minimum]>depth);
+        unsigned index=unsigned(x&&(left[y/minimum]&127)>depth)+unsigned(y&&(above[x/minimum]&127)>depth);
         if(side>minimum&&(x+side>s.width||y+side>s.height||entropy.regular(split[index]))){
             for(unsigned k=0;k<4;k++)self(self,x+(k%2)*(side/2),y+(k/2)*(side/2),side/2,depth+1);
             return;
         }
-        if(!entropy.regular(skip[unsigned(x!=0)+unsigned(y!=0)]))throw HeifUnsupported("HEIF moving or residual CU");
-        if(h.merge_candidates>1&&entropy.regular(merge)){
-            for(unsigned k=2;k<h.merge_candidates&&entropy.bypass();++k){}
+        auto a=above[x/minimum],l=left[y/minimum];
+        const bool skipped=entropy.regular(skip[(a>>7)+(l>>7)]);
+        if(!skipped&&(entropy.regular(inter.pred)||!entropy.regular(inter.part)))
+            throw HeifUnsupported("HEIF non-square or intra prediction");
+        const bool merged=skipped||entropy.regular(inter.mergeFlag);
+        InterBlock block{x,y,side};
+        // For one active P reference the left and upper candidates never
+        // need temporal scaling. Missing predictors are zero padded.
+        const int u=int(x/minimum),v=int(y/minimum),n=int(side/minimum);
+        auto at=[&](int col,int row)->const Motion*{
+            if(field.empty()||unsigned(col)>=cols||unsigned(row)>=rows)return nullptr;
+            auto k=size_t(row)*cols+col;
+            return ready[k]?&field[k]:nullptr;
+        };
+        auto a1=at(u-1,v+n-1),b1=at(u+n-1,v-1),b0=at(u+n,v-1),a0=at(u-1,v+n),b2=at(u-1,v-1);
+        if(merged){
+            unsigned id=0;
+            if(h.merge_candidates>1&&entropy.regular(merge)){
+                id=1;
+                while(id+1<h.merge_candidates&&entropy.bypass())++id;
+            }
+            if(!field.empty()){
+                Motion list[5]{};
+                unsigned count=0;
+                auto different=[](auto q,auto r){return q&&(!r||*q!=*r);};
+                if(a1)list[count++]=*a1;
+                if(different(b1,a1))list[count++]=*b1;
+                if(different(b0,b1))list[count++]=*b0;
+                if(different(a0,a1))list[count++]=*a0;
+                if(count<4&&different(b2,a1)&&different(b2,b1))list[count++]=*b2;
+                block.first=list[id];
+            }
+        }else{
+            auto leftMV=a0?a0:a1,topMV=b0?b0:b1?b1:b2;
+            Motion first=leftMV?*leftMV:topMV?*topMV:Motion{};
+            Motion second=leftMV&&topMV&&*leftMV!=*topMV?*topMV:Motion{};
+            inter.motion(block,depth,first,second);
         }
-        std::fill_n(above.begin()+x/minimum,side/minimum,static_cast<unsigned char>(depth));
-        std::fill_n(left.begin()+y/minimum,side/minimum,static_cast<unsigned char>(depth));
+        if(!skipped&&(merged||entropy.regular(inter.root)))block.dc=inter.residual(pic,side);
+        const bool moving=block.first!=Motion{}||block.second!=Motion{};
+        if(moving&&!spatial&&(side!=s.width||side!=s.height))throw HeifUnsupported("HEIF spatial motion predictor");
+        if(spatial){
+            if(field.empty()){
+                field.resize(size_t(cols)*rows);
+                ready.resize(field.size());
+            }
+            for(int j=v;j<v+n;++j){
+                auto start=size_t(j)*cols+u;
+                std::fill_n(field.begin()+start,n,block.first);
+                std::fill_n(ready.begin()+start,n,1);
+            }
+        }
+        if(moving||block.dc){
+            if(s.display_width!=s.width||s.display_height!=s.height||s.chroma>1||
+               (s.luma_depth!=8&&s.luma_depth!=10&&s.luma_depth!=12)||
+               (!h.deblock_disabled&&(side!=s.width||side!=s.height))||
+               std::ranges::any_of(h.weights,[](auto w){return !w.identity();}))
+                throw HeifUnsupported("HEIF predictive filter configuration");
+            changes.push_back(block);
+        }
+        auto mark=static_cast<unsigned char>(depth|(skipped?128:0));
+        std::fill_n(above.begin()+x/minimum,side/minimum,mark);
+        std::fill_n(left.begin()+y/minimum,side/minimum,mark);
     };
     for(unsigned y=0;y<s.height;y+=ctb)for(unsigned x=0;x<s.width;x+=ctb){
         if(h.sao_luma||h.sao_chroma){
@@ -113,14 +180,14 @@ struct Timeline {
         return pic;
     }
     std::vector<unsigned> sources;
-    struct Transition {unsigned parent;std::array<HevcWeight,3> weights;};
+    struct Transition {unsigned parent;std::array<HevcWeight,3> weights;std::vector<InterBlock> blocks;bool moved{};};
     std::vector<Transition> transitions;
     void index_sources(B b){
         struct Ref {int poc;unsigned source;};
         std::vector<Ref> refs;
         unsigned pps=0;
         int last=0;
-        std::uint64_t work=0;
+        std::uint64_t work=0,operations=0;
         for(unsigned i=0;i<track.samples.size();++i){
             auto pic=picture(b,i,64u*1024*1024);
             const auto& sl=pic.slices.front();
@@ -143,9 +210,21 @@ struct Timeline {
                         throw HeifUnsupported("HEIF different prediction sources");
                     source=r->source;
                 }
-                check_prediction(pic);
+
             }else if(i&&sl.nal.type<16)refs.clear();
-            transitions.push_back({source,h.weights});
+            transitions.push_back({source,h.weights,{}});
+            if(h.type<2){
+                auto& change=transitions.back();
+                check_prediction(pic,change.blocks,transitions[source].moved);
+                operations+=change.blocks.size();
+                if(operations>(1u<<20))throw HeifUnsupported("HEIF inter block budget");
+                if(!change.blocks.empty()){
+                    change.moved=std::ranges::any_of(change.blocks,[](const auto& block){
+                        return block.first!=Motion{}||block.second!=Motion{};
+                    });
+                    source=i;
+                }
+            }
             if(std::ranges::any_of(h.weights,[](auto w){return !w.identity();}))source=i;
             if(sl.nal.type>=16||(sl.nal.type&1)){
                 if(refs.size()>=16)refs.erase(refs.begin());
@@ -176,6 +255,8 @@ struct Timeline {
         // Integer sample prediction commutes with cropping. Stay in native
         // YCbCr and round and clip at every reference boundary, before RGB.
         for(auto it=chain.rbegin();it!=chain.rend();++it){
+            const auto& change=transitions[*it];
+            if(!change.blocks.empty())predict(image,change.blocks);
             for(unsigned c=0;c<3;++c){
                 const auto w=transitions[*it].weights[c];
                 if(w.identity())continue;
@@ -197,6 +278,7 @@ Image heif_poster(B b,std::uint64_t limit,unsigned workers){
 struct HeifPlayback::Stream {
     std::vector<std::uint8_t> storage;
     Timeline timeline;
+    std::future<Image> pending;
     explicit Stream(B b):timeline(b){}
     Image decode(std::size_t i)const{
         return timeline.frame(storage,timeline.track.order.at(i),64u*1024*1024,4);
@@ -211,6 +293,26 @@ HeifPlayback::HeifPlayback(std::vector<std::uint8_t>&& b):stream_(std::make_uniq
     // frame succeeds. Swapping the vectors preserves the sample spans.
     current_=stream_->timeline.frame(b,t.order.front(),64u*1024*1024,4);
     stream_->storage.swap(b);
+    prepare();
+}
+void HeifPlayback::prepare(){
+    auto* state=stream_.get();
+    const auto& t=state->timeline;
+    if(decode_policy.serial||current_.pixels.size()>(32u<<20)||delay_ms()>=1000)return;
+    auto next=index_+1;
+    if(next==t.track.order.size()){
+        if(t.track.plays&&plays_+1>=t.track.plays)return;
+        next=0;
+    }
+    auto a=t.track.order[index_],b=t.track.order[next];
+    if(!t.sources.empty()?t.sources[a]==t.sources[b]:
+       (t.track.samples[a].data()==t.track.samples[b].data()&&t.track.samples[a].size()==t.track.samples[b].size()))return;
+    try{
+        state->pending=std::async(std::launch::async,[state,next,policy=decode_policy]{
+            ScopedDecodePolicy scope(policy);
+            return state->decode(next);
+        });
+    }catch(const std::system_error&){}
 }
 HeifPlayback::~HeifPlayback()=default;
 HeifPlayback::HeifPlayback(HeifPlayback&&) noexcept=default;
@@ -230,8 +332,9 @@ bool HeifPlayback::advance(){
     const auto a=t.samples[t.order[index_]],b=t.samples[t.order[next]];
     const bool same=sources.empty()?(!t.predictive&&a.data()==b.data()&&a.size()==b.size()):
         sources[t.order[next]]==sources[t.order[index_]];
-    if(!same)current_=stream_->decode(next);
+    if(!same)current_=stream_->pending.valid()?stream_->pending.get():stream_->decode(next);
     index_=next;
+    prepare();
     return true;
 }
 }

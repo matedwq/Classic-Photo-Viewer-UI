@@ -7,6 +7,9 @@
 #include <exception>
 #include <system_error>
 #include <thread>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
 
 namespace cpv {
 #ifdef CPV_ARM64
@@ -63,6 +66,15 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
             next.store(end,std::memory_order_relaxed);
         }
     };
+#ifdef __APPLE__
+    // Many small row jobs amortize pool scheduling. For short runs of
+    // expensive frames keep the calling thread and dedicated helpers.
+    if(end-first>=64){
+        dispatch_apply_f(workers,DISPATCH_APPLY_AUTO,&run,[](void* p,std::size_t i){
+            (*static_cast<decltype(run)*>(p))(unsigned(i));
+        });
+    }else
+#endif
     {
         std::array<std::jthread,limit-1> helpers;
         for(unsigned i=1;i<workers;++i){

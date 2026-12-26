@@ -854,7 +854,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 catch(const std::runtime_error&){heifPoster=true;}
                 next=pending?pending->image():cpv::decode_for_viewer(data,cameraPreview,&heifBase);
             }else if(cpv::has_jxl_signature(data)){
-                cpv::JxlPlayback j(data);
+                cpv::JxlPlayback j(data,false,true);
                 if(j.finished())next=j.release_image();
                 else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
             }else if(cpv::has_apng_control(data)){

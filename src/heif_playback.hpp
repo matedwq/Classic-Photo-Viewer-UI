@@ -13,6 +13,7 @@ class HeifPlayback {
     std::size_t index_{};
     std::uint64_t plays_{};
     bool ended_{};
+    void prepare();
 public:
     explicit HeifPlayback(std::span<const std::uint8_t> bytes);
     explicit HeifPlayback(std::vector<std::uint8_t>&& bytes);

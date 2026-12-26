@@ -113,6 +113,7 @@ using Grid=List<Pixel>;
 struct Reference {
     Planes planes;
     Pixel dq{};
+    bool nativeXYB{};
 };
 struct Patch {
     unsigned ref,sx,sy,w,h;
@@ -131,6 +132,7 @@ struct Frame {
     Blend color,opacity,black;
     bool composited{};
     Grid *lowIn{},*lowOut{};
+    bool firstPassOnly{};
     unsigned lowStride{};
     std::array<float,8> noiseLut{};
     bool reference{},patches{},ycbcr{};

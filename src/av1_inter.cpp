@@ -1263,12 +1263,12 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
 std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
     std::shared_ptr<const Av1Picture> output;
     bool need_key = false;
-    unsigned spatial = 0;
+    unsigned spatial = 0, temporal = 0;
     auto units = parse_av1_obus(bytes);
     for (size_t u = 0; u < units.size(); ++u) {
         const auto &o = units[u];
         auto payload = bytes.subspan(o.payload_offset, o.payload_size);
-        require((!o.spatial_id || layered) && (!o.temporal_id || !layered), "AV1 invalid layer");
+        require(!o.spatial_id || layered, "AV1 invalid layer");
         if (o.type == 1) {
             require(!o.temporal_id && !o.spatial_id && payload.size() <= 65536 && !need_key, "AV1 invalid header");
             header_.assign(bytes.begin() + o.offset, bytes.begin() + o.payload_offset + o.payload_size);
@@ -1288,7 +1288,8 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         if (bits.read()) {
             const auto slot = bits.read(3);
             bits.read(s.presentation_bits);
-            require(!need_key && !output && slots_[slot] && slots_[slot]->showable && o.type == 3,
+            require(!need_key && (!output || (layered && o.spatial_id>spatial && o.temporal_id==temporal)) &&
+                    slots_[slot] && slots_[slot]->showable && o.type == 3,
                     "AV1 invalid show-existing reference");
             if (s.frame_id_present)
                 require(bits.read(s.frame_id_length) == slots_[slot]->raster.frame.current_frame_id,
@@ -1296,6 +1297,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             require(bits.read() && payload.size() == (bits.offset + 7) / 8, "AV1 trailing bit");
             while (bits.offset % 8)
                 require(!bits.read(), "AV1 show-existing padding");
+            spatial=o.spatial_id; temporal=o.temporal_id;
             output = slots_[slot];
             continue;
         }
@@ -1497,8 +1499,8 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             if (frame.refresh & (1u << i))
                 slots_[i] = result;
         if (frame.show) {
-            require(!output || (layered && o.spatial_id > spatial), "AV1 multiple visible frames per sample");
-            spatial=o.spatial_id;
+            require(!output || (layered && o.spatial_id > spatial && o.temporal_id==temporal), "AV1 multiple visible frames per sample");
+            spatial=o.spatial_id; temporal=o.temporal_id;
             output = result;
         }
     }
