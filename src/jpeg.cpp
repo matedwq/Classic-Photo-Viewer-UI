@@ -203,7 +203,7 @@ struct Component {
     std::array<unsigned,64> progressiveQuant{};
     bool quantLocked=false,sequentialDone=false;
 };
-// One checkpoint per MCU row, at most 8192 entries. Store the reader's
+// At most 65536 checkpoints across and down the image. Store the reader's
 // bit reservoir as well as the byte offset, restart number and DC predictors.
 struct RowStart {
     std::size_t pos;
@@ -213,7 +213,7 @@ struct RowStart {
 struct IndexedJpeg final:JpegDetail {
     std::vector<Byte> bytes;
     std::vector<RowStart> rows;
-    unsigned mw{},mh{};
+    unsigned mw{},mh{},stride{64},perRow{};
     Image region(unsigned,unsigned,unsigned,unsigned,std::stop_token)const override;
 };
 struct Window {
@@ -778,7 +778,15 @@ struct Decoder {
         const bool rowRestart=!tiff&&!extended&&!arithmetic&&ns==3&&ncomp==3&&maxh==2&&maxv==2&&
                               restart==(width+15)/16;
         const auto first=s.byte(),last=s.byte();
-        if(first||(last!=63&&!(rowRestart&&last==0))||s.byte()!=0||!s.done())
+        // Galaxy S23 Ultra 200 MP photos use the same zero Se convention
+        // with DRI=4. Restrict it to standalone interleaved 8-bit 4:2:0
+        // with real restarts. Still decode and validate all 63 AC positions.
+        const bool shortRestart=display&&!tiff&&!extended&&!arithmetic&&precision==8&&
+            ns==3&&ncomp==3&&restart==4&&width>64&&
+            comp[0].h==2&&comp[0].v==2&&comp[1].h==1&&comp[1].v==1&&
+            comp[2].h==1&&comp[2].v==1&&last==0;
+        const bool phoneFill=rowRestart||shortRestart;
+        if(first||(last!=63&&!(phoneFill&&last==0))||s.byte()!=0||!s.done())
             fail("JPEG non-sequential scan parameters");
         const bool interleaved=ns>1;
         const auto& single=comp[order[0]];
@@ -808,25 +816,29 @@ struct Decoder {
             !extended&&!arithmetic&&precision==8&&scans==1;
         if(capture){
             indexing->mw=maxh*8;indexing->mh=maxv*8;
-            indexing->rows.reserve(rows);
+            while(((cols-1)/indexing->stride+1)*rows>65536)indexing->stride*=2;
+            indexing->perRow=(cols-1)/indexing->stride+1;
+            indexing->rows.reserve(rows*indexing->perRow);
         }
         const unsigned x0=crop?crop->firstX:0,y0=crop?crop->firstY:0;
         const unsigned x1=crop?crop->endX:cols,y1=crop?crop->endY:rows;
         if(crop&&(ns!=ncomp||x1>cols||y1>rows))fail("JPEG detail bounds");
+        const unsigned checkpoint=crop?x0/crop->index.stride:0;
+        const unsigned startX=crop?checkpoint*crop->index.stride:0;
         for(unsigned my=y0;my<y1;++my){
-          if(capture){
-              RowStart row{c.p,bits.value,bits.left,rst};
-              for(unsigned i=0;i<ncomp;++i)row.dc[i]=comp[i].predictor;
-              indexing->rows.push_back(row);
-          }
           if(crop){
               if(crop->stop.stop_requested())fail("JPEG detail cancelled");
-              const auto& row=crop->index.rows.at(my);
+              const auto& row=crop->index.rows.at(my*crop->index.perRow+checkpoint);
               c.p=row.pos;bits.value=row.value;bits.left=row.left;rst=row.rst;
-              mcu=my*cols;
+              mcu=my*cols+startX;
               for(unsigned i=0;i<ncomp;++i)comp[i].predictor=row.dc[i];
           }
-          for(unsigned mx=0;mx<x1;++mx,++mcu){
+          for(unsigned mx=startX;mx<x1;++mx,++mcu){
+            if(capture&&!(mx&(indexing->stride-1))){
+                RowStart row{c.p,bits.value,bits.left,rst};
+                for(unsigned i=0;i<ncomp;++i)row.dc[i]=comp[i].predictor;
+                indexing->rows.push_back(row);
+            }
             if(restart&&mcu&&mcu%restart==0){
                 // A few encoders pad with zeroes before RSTn. Only allow
                 // this for display at a complete restart interval, and
@@ -834,7 +846,7 @@ struct Decoder {
                 if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))bits.align(display);
                 // AVI1 and some phone encoders append a stuffed fill byte at an
                 // aligned restart. Never search for a missing marker.
-                if(((avi1&&display&&!extended)||rowRestart)&&c.data.size()-c.p>=4&&
+                if(((avi1&&display&&!extended)||phoneFill)&&c.data.size()-c.p>=4&&
                    c.data[c.p]==255&&!c.data[c.p+1]&&c.data[c.p+2]==255&&c.data[c.p+3]==0xd0+rst)
                     c.p+=2;
                 if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
@@ -898,7 +910,7 @@ struct Decoder {
             return;
         }
         // A full FF00 fill byte may also precede the EOI after all MCUs.
-        if(rowRestart&&c.data.size()-c.p>=4&&c.data[c.p]==255&&!c.data[c.p+1]&&
+        if(phoneFill&&c.data.size()-c.p>=4&&c.data[c.p]==255&&!c.data[c.p+1]&&
            c.data[c.p+2]==255&&c.data[c.p+3]==0xd9)c.p+=2;
         // Insta360 X3 appends a final restart even after a short last
         // interval. Accept only the next expected RST immediately before

@@ -1,4 +1,4 @@
-#include "jpeg.hpp"
+#include "jpeg_detail.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -19,7 +19,7 @@ struct Writer {
 };
 // DC: code 0 -> category 0; code 10 -> category 4.
 // AC: code 0 -> EOB; code 10 -> run0,size1; code 110 -> ZRL.
-Bytes fixture(unsigned w,unsigned h,unsigned sampling=0x11,bool color=false,bool ac=false,bool restart=false,bool dc=false){
+Bytes fixture(unsigned w,unsigned h,unsigned sampling=0x11,bool color=false,bool ac=false,unsigned restart=0,bool dc=false){
     Bytes b{255,216};
     Bytes q(65,8);q[0]=0;marker(b,0xdb,q);
     Bytes f{8,static_cast<std::uint8_t>(h>>8),static_cast<std::uint8_t>(h),static_cast<std::uint8_t>(w>>8),static_cast<std::uint8_t>(w),static_cast<std::uint8_t>(color?3:1),1,static_cast<std::uint8_t>(sampling),0};
@@ -28,12 +28,12 @@ Bytes fixture(unsigned w,unsigned h,unsigned sampling=0x11,bool color=false,bool
     Bytes tables{0,1,1};tables.resize(17,0);tables.insert(tables.end(),{0,4});
     Bytes at{0x10,1,1,1};at.resize(17,0);at.insert(at.end(),{0,1,0xf0});tables.insert(tables.end(),at.begin(),at.end());
     marker(b,0xc4,tables);
-    if(restart)marker(b,0xdd,{0,1});
+    if(restart)marker(b,0xdd,{0,static_cast<std::uint8_t>(restart)});
     Bytes scan{static_cast<std::uint8_t>(color?3:1),1,0};if(color)scan.insert(scan.end(),{2,0,3,0});scan.insert(scan.end(),{0,63,0});marker(b,0xda,scan);
     Writer out{b};unsigned sh=color?sampling>>4:1,sv=color?sampling&15:1;
     unsigned cols=(w+sh*8-1)/(sh*8),rows=(h+sv*8-1)/(sv*8),mcu=0,rst=0;
     for(unsigned y=0;y<rows;++y)for(unsigned x=0;x<cols;++x,++mcu){
-        if(restart&&mcu){out.align();b.insert(b.end(),{255,static_cast<std::uint8_t>(0xd0+rst)});rst=(rst+1)&7;}
+        if(restart&&mcu&&mcu%restart==0){out.align();b.insert(b.end(),{255,static_cast<std::uint8_t>(0xd0+rst)});rst=(rst+1)&7;}
         for(unsigned j=0;j<sh*sv+(color?2:0);++j){
             bool nonzero=dc&&j==0&&(mcu==0||restart);
             if(nonzero){out.put(2,2);out.put(8,4);}else out.bit(0);
@@ -169,6 +169,27 @@ int main(){
             mobile.insert(mobile.end()-2,{255,0});
             check(cpv::decode_jpeg_reduced(mobile,1).pixels==expected.pixels,"DNG row restart padding");
             mobile[findMarker(mobile,0xd0)+1]=0xd3;bad(mobile);
+        }
+        {
+            auto phone=fixture(2507,72,0x22,true,true,4,true);
+            auto expected=cpv::decode_jpeg(phone);
+            phone[findMarker(phone,0xda)+12]=0;
+            reject(phone); // strict embedded decoder remains unchanged
+            auto filled=phone;
+            filled.insert(filled.begin()+findMarker(filled,0xd0),{255,0});
+            auto decoded=cpv::decode_jpeg_for_display(filled);
+            check(!decoded.partial&&decoded.image.pixels==expected.pixels,"Galaxy short restart");
+            std::shared_ptr<const cpv::JpegDetail> detail;
+            cpv::open_jpeg_view(filled,detail,2);
+            check(bool(detail),"restart index");
+            auto crop=detail->region(2283,23,219,45);
+            for(unsigned y=0;y<crop.height;++y)
+                check(std::equal(crop.pixels.begin()+y*219*4,crop.pixels.begin()+(y+1)*219*4,
+                      expected.pixels.begin()+((23+y)*2507+2283)*4),"restart detail");
+            phone[findMarker(phone,0xda)+12]=1;
+            bool refused=false;
+            try{(void)cpv::decode_jpeg_for_display(phone);}catch(const std::runtime_error&){refused=true;}
+            check(refused,"invalid spectral end");
         }
         for(unsigned extra:{0u,1u}){
             auto restarted=fixture(8,32,0x11,false,false,true);
