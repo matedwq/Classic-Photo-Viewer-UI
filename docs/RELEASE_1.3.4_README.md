@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.3.4
 
-Native C++23 photo viewer by **matedwq**. [Download 1.3.4 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.3.4) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.3.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage38-1.3.4/docs/STAGE_39.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.3.4 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.3.4) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.3.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage39-1.3.4/docs/STAGE_39.md)
 
 | System and architecture | Download | Integration |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 38 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage38-1.3.4) retains the test suites, independent-oracle provenance,
+The [stage 39 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage39-1.3.4) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

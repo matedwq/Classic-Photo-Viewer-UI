@@ -47,6 +47,8 @@ Expand Canon CR2 and CR3, Nikon NEF and NRW, Sony ARW, Fujifilm X-Trans, Panason
 
 ### 39 · Vector graphics and animation
 
+[Implementation, tests, performance and limits](STAGE_39.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage39-1.3.4)
+
 Improve SVG and SVGZ styling, filters, masks, text, gradients and transforms. Cover animated SVG, Lottie, dotLottie, TGS, MNG and ANI. Check GIF, APNG and WebP compositing, disposal, timing, looping and recovery. Test presentation on 60–240 Hz displays while respecting source frame durations. Keep rendering offline with scripts and external resource loads disabled.
 
 ### 40 · Colour and HDR
