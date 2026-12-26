@@ -142,7 +142,11 @@ Frame prepare(Media& m,bool advancing=false){
         f.width=m.flat->width;f.height=m.flat->height;
         f.refinable=true;
     }
-    if(m.preview&&(m.flat||!m.directories.empty()))f.overviewEdge=std::max(im.width,im.height);
+    if(m.jpeg){
+        f.width=m.jpeg->width;f.height=m.jpeg->height;
+        f.refinable=true;
+    }
+    if(m.preview&&(m.flat||m.jpeg||!m.directories.empty()))f.overviewEdge=std::max(im.width,im.height);
     if(m.preview&&!m.directories.empty()){
         const auto& level=m.directories.at(m.page).full;
         f.width=level.width;f.height=level.height;

@@ -1,6 +1,8 @@
 #include "benchmark_encode.hpp"
 #include "diagnostic.hpp"
 #include "jpeg.hpp"
+#include "jpeg_detail.hpp"
+#include "raster_detail.hpp"
 #include "png.hpp"
 #include "thumbnail_decode.hpp"
 #include "thumbnail_test_fixtures.hpp"
@@ -62,6 +64,39 @@ void stills(){
     require(decode_tiff(t).pixels==decode_tiff(fixed).pixels,"TIFF single strip");
     same(decode_thumbnail(t,2).bitmap,decode_thumbnail(fixed,2).bitmap);
 }
+void zoom(){
+    auto bytes=bench::encode::make(0);
+    auto full=decode_jpeg_for_display(bytes).image;
+    std::shared_ptr<const JpegDetail> detail;
+    auto reduced=open_jpeg_view(bytes,detail,2);
+    require(detail&&detail->width==full.width&&detail->height==full.height&&
+            reduced.image.width==full.width/2,"index dimensions");
+    for(auto x:{0u,1777u,full.width-101})for(auto y:{0u,777u,full.height-59}){
+        auto tile=detail->region(x,y,101,59);
+        for(unsigned i=0;i<59;++i)
+            require(std::equal(tile.pixels.begin()+i*404,tile.pixels.begin()+(i+1)*404,
+                               full.pixels.begin()+4*((y+i)*full.width+x)),"JPEG region pixel mismatch");
+    }
+    bool stopped=false;
+    std::stop_source stop;stop.request_stop();
+    try{(void)detail->region(0,0,101,59,stop.get_token());}catch(const std::runtime_error&){stopped=true;}
+    require(stopped,"JPEG zoom cancellation");
+    full={};reduced={};
+    // No full-size 800 MB display buffer should be needed for this frame.
+    auto huge=thumbnail_fixture::jpeg(16000,12500);
+    auto start=std::chrono::steady_clock::now();
+    auto overview=open_jpeg_view(huge,detail);
+    auto loaded=std::chrono::steady_clock::now();
+    require(detail&&detail->width==16000&&detail->height==12500&&overview.reduction>1,"200 MP index");
+    auto crop=detail->region(14973,11987,1027,513);
+    auto done=std::chrono::steady_clock::now();
+    require(crop.width==1027&&crop.height==513,"200 MP edge");
+    for(std::size_t i=0;i<crop.pixels.size();++i)
+        require(crop.pixels[i]==(i%4==3?255:128),"200 MP detail samples");
+    using ms=std::chrono::duration<double,std::milli>;
+    std::cout<<"200 MP synthetic overview ms "<<ms(loaded-start).count()
+             <<" detail ms "<<ms(done-loaded).count()<<'\n';
+}
 void png_rows_test(){
     for(unsigned id:{3,4}){
         auto b=bench::encode::make(id);
@@ -89,6 +124,6 @@ void diagnostic_test(){
 }
 }
 int main()try{
-    stills();png_rows_test();diagnostic_test();
+    stills();png_rows_test();diagnostic_test();zoom();
     std::cout<<"Stage 36 display recovery, thumbnail parity and full diagnostic PASS\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

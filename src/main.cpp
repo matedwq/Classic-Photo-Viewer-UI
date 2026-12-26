@@ -99,6 +99,7 @@ struct TiffDocument {
     cpv::viewport::PageHistory history;
     std::vector<cpv::TiffPage> pages;
     std::optional<cpv::FlatRaster> flat;
+    std::shared_ptr<const cpv::JpegDetail> jpeg;
     std::unique_ptr<cpv::ScenePlayback> book;
     std::string_view photoType;
     std::size_t count() const { return book ? book->pages() : pages.size(); }
@@ -801,7 +802,11 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 next=cpv::decode_extra(data);
                 poster=(data[5]&1)!=0;
             }else if((!quiet||manualNavigation)&&data.size()>=2&&data[0]==255&&data[1]==216&&cpv::camera_signature(data).empty()){
-                auto preview=cpv::decode_jpeg_for_display(data);
+                auto preview=cpv::open_jpeg_view(data,nextDocument.jpeg);
+                if(nextDocument.jpeg){
+                    nextDocument.width=nextDocument.jpeg->width;
+                    nextDocument.height=nextDocument.jpeg->height;
+                }
                 next=std::move(preview.image);partialJpeg=preview.partial;
                 reducedJpeg=preview.reduction!=1;
                 nextHdr.enabled=!partialJpeg&&!reducedJpeg&&cpv::hdr_signature(data);

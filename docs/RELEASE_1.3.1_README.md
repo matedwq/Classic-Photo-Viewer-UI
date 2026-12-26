@@ -14,6 +14,9 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Photo compatibility and diagnostics
 
+Large sequential JPEG photos can start with an overview. When you zoom in, the viewer uses an index of the original compressed rows to recover visible detail at source resolution. This path covers complete single-scan baseline grayscale and three-component JPEG files. Partial files, progressive scans and JPEG XT use the existing display path.
+
+
 Open Diagnostic from the File menu. On Windows, choose files or a folder, or drop them into the window. On macOS, open a file and use Diagnostic for the current image. The default report checks the first display image and the native 256-pixel thumbnail independently. Select the all-frames and pages option for a longer pass through the document or one animation cycle.
 
 Reports include coding details, dimensions, timing in microseconds and the process peak working set in KiB. The peak includes earlier work in the process. File names, paths, free-form metadata and file contents are excluded. Use the standalone Windows build target with `--report` or `--report-all` followed by a new output TXT path and input paths.
