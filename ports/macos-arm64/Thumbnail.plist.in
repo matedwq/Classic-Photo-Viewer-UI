@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.github.matedwq.cpv.thumbnail</string>
+  <key>CFBundleName</key><string>Classic Photo Thumbnail</string>
+  <key>CFBundleExecutable</key><string>ClassicPhotoThumbnail</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>
+  <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+  <key>NSExtension</key><dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.thumbnail</string>
+    <key>NSExtensionPrincipalClass</key><string>CPVThumbnailProvider</string>
+    <key>NSExtensionAttributes</key><dict>
+      <key>QLSupportedContentTypes</key><array>
+        <string>public.image</string><string>public.camera-raw-image</string>
+        <string>public.svg-image</string><string>com.adobe.photoshop-image</string>
+        <string>com.adobe.pdf</string><string>org.webmproject.webp</string>
+      </array>
+    </dict>
+  </dict>
+</dict></plist>

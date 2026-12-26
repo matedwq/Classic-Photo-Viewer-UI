@@ -1,0 +1,152 @@
+# Classic Photo Viewer UI
+
+A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder of photos, play animated images, inspect camera files and read scanned documents in the same window. The viewer includes its own image decoders and can generate thumbnails for File Explorer and Finder.
+
+## Download
+
+| System | Installer | Thumbnails |
+| --- | --- | --- |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.0/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.0/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.0/ClassicPhotoViewer-1.3.0-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+
+[Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
+
+Choose the installer for your operating system and processor. On Windows, use Default Apps to choose which files open in the viewer. On macOS, the package installs the app in `/Applications`. The installers lack verified publisher signatures. The Mac app is ad hoc signed and has no Apple notarization, so Gatekeeper may block installation.
+
+## What you can do
+
+- **Browse photos.** Move through supported files in either direction, wrap around at the ends of a folder, zoom, pan, rotate the view and switch to full screen. On Windows, start a slideshow with **F5**.
+- **Play animations.** Open GIF, APNG, animated WebP and supported AVIF sequences. The viewer also handles selected SVG, Lottie, sticker, cursor and sprite animations.
+- **Inspect camera images.** View supported sensor data, HEIC photos with depth or portrait masks, embedded previews, exposure settings and other available metadata. The viewer applies orientation and supported colour profiles and maps selected HDR images to SDR.
+- **Read documents.** Turn pages independently of folder navigation. For supported PDF and XPS content, zooming redraws visible detail from the page description. A scan retains the resolution of its source pixels.
+- **Check a file.** Open Properties or Checksums from the context menu. Calculate CRC32, MD5, SHA-1, SHA-256 and SHA-512 on demand. Viewing, rotating the view and inspecting a file leave the original unchanged.
+- **Diagnose compatibility.** The diagnostic report records format structure and results for the first image and thumbnail without including the picture, file path or personal metadata. The Windows diagnostic utility is a separate build target.
+- **Measure performance offline.** CPV-2 generates and compresses its test images in memory when you start the benchmark. Compare photo decoding, thumbnail generation and animation with automatic scheduling, a single thread or a multithreaded batch. Export results as text, CSV or JSON.
+
+## Controls
+
+| Action | Windows | macOS |
+| --- | --- | --- |
+| Open a file | Ctrl+O | ⌘O |
+| Previous or next file in the folder | ← / → or Shift+wheel | ← / → |
+| Previous or next page or slice | Page Up / Page Down | Page Up / Page Down or Fn+↑ / Fn+↓ |
+| Zoom in or out | Mouse wheel or keypad + / − | Pinch or ⌘+ / ⌘− |
+| Fit in window / actual size | 0 / 1 | ⌘0 / ⌘1 |
+| Full screen | F11 | ⌘F |
+| Benchmark | F9 | ⌘B |
+
+## Supported files
+
+The [format registry](src/format_registry.hpp) lists **229 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json` and compressed NIfTI volumes in `.nii.gz`.
+
+### What to expect
+
+- **Photos and animations.** Coverage depends on the codec profile, bit depth, frame dependencies and file integrity. Some damaged files yield a partial image. Some sequences yield only a poster or key frame. AV1 and camera frame support is for image inspection. The viewer does not provide general video playback.
+- **RAW and layered artwork.** Camera model and compression determine whether the viewer can develop the sensor image or use an embedded preview. RAW colours are approximate. Design files may display a saved composite or preview. Layer effects, fonts, masks and vector filters can differ from the authoring application.
+- **Documents and scientific data.** Page, slice and zoom support depends on the file layout. Comic books open as image pages. Medical images are for visual inspection only.
+- **Thumbnails.** The shell can use an embedded preview, a reduced decode, the first frame or the first page. It has stricter memory and work limits than the viewer, so some large files open without a shell thumbnail.
+
+### Photos and web images
+
+| Format or family | Extensions |
+| --- | --- |
+| JPEG, stereo pairs, camera thumbnails and Insta360 | `.jpg` `.jpeg` `.jpe` `.jfif` `.jif` `.jfi` `.mpo` `.jps` `.thm` `.insp` |
+| PNG, animated PNG and stereo PNG | `.png` `.apng` `.pns` |
+| GIF and WebP | `.gif` `.webp` |
+| HEIF and HEIC | `.heif` `.heic` `.hif` |
+| AVIF stills and sequences | `.avif` `.avis` `.avifs` |
+| JPEG XL and JPEG XR | `.jxl` `.jxr` `.wdp` `.hdp` |
+| TIFF and BigTIFF | `.tif` `.tiff` `.btf` `.tf8` `.bigtiff` |
+| Windows bitmaps | `.bmp` `.dib` |
+| JPEG 2000, HTJ2K and Motion JPEG 2000 | `.jp2` `.j2k` `.j2c` `.jpc` `.jpx` `.jpf` `.jpm` `.jph` `.jhc` `.mj2` `.mjp2` |
+| JPEG-LS and JPEG XS | `.jls` `.jxs` |
+| BPG and FLIF | `.bpg` `.flif` |
+| AV1 key frames in supported streams | `.av1` `.obu` `.ivf` |
+
+### Camera RAW and specialist cameras
+
+| Format or family | Extensions |
+| --- | --- |
+| Adobe Digital Negative and GoPro | `.dng` `.gpr` |
+| Canon | `.crw` `.cr2` `.cr3` |
+| Nikon | `.nef` `.nrw` |
+| Sony | `.arw` `.sr2` `.srf` |
+| Fujifilm | `.raf` |
+| Olympus and OM System | `.orf` `.ori` |
+| Panasonic and Leica | `.rw2` `.raw` `.rwl` |
+| Pentax and Samsung | `.pef` `.srw` |
+| Sigma and Foveon | `.x3f` |
+| Kodak | `.kdc` `.dcr` `.dcs` `.drf` |
+| Minolta and Epson | `.mrw` `.mdc` `.erf` |
+| Hasselblad and Mamiya | `.3fr` `.fff` `.mef` |
+| Phase One, Leaf and Sinar | `.iiq` `.mos` `.sti` |
+| ARRI still frames and Casio QV | `.ari` `.cam` |
+
+### Design, animation and icons
+
+| Format or family | Extensions |
+| --- | --- |
+| SVG and TinyVG | `.svg` `.svgz` `.tvg` |
+| Windows metafiles and CGM | `.wmf` `.emf` `.wmz` `.emz` `.cgm` |
+| Lottie packages and Telegram stickers | `.lottie` `.tgs` |
+| MNG, JNG, Autodesk Animator and Amiga ANIM | `.mng` `.jng` `.fli` `.flc` `.anim` |
+| Icons and cursors | `.ico` `.icns` `.cur` `.ani` |
+| Adobe Photoshop | `.psd` `.psb` |
+| GIMP, Krita and OpenRaster | `.xcf` `.kra` `.ora` |
+| Procreate, Clip Studio Paint and PaintTool SAI | `.procreate` `.clip` `.sai2` |
+| Affinity Photo, Designer and Publisher | `.afphoto` `.afdesign` `.afpub` |
+| CorelDRAW, PHOTO-PAINT and PaintShop Pro | `.cdr` `.cpt` `.psp` `.pspimage` |
+| Paint.NET and Aseprite | `.pdn` `.ase` `.aseprite` |
+| GIMP brushes and patterns, Photoshop brushes | `.gbr` `.gih` `.pat` `.abr` |
+
+### HDR, film and textures
+
+| Format or family | Extensions |
+| --- | --- |
+| OpenEXR and ACES | `.exr` `.aces` |
+| Radiance and Softimage PIC | `.hdr` `.rgbe` `.xyze` `.pic` |
+| DPX, Cineon, Wavefront and RPF | `.dpx` `.cin` `.rla` `.rpf` |
+| Targa | `.tga` `.vda` `.icb` `.vst` |
+| DirectDraw, Khronos and Basis Universal | `.dds` `.ktx` `.ktx2` `.basis` |
+| ASTC, PowerVR and Ericsson textures | `.astc` `.pvr` `.pkm` |
+| Game textures and asset containers | `.vtf` `.blp` `.wal` `.wad` |
+
+### Documents, comics and scans
+
+| Format or family | Extensions |
+| --- | --- |
+| PDF, DjVu and IW44 | `.pdf` `.djvu` `.djv` `.iw44` |
+| XPS and OpenXPS | `.xps` `.oxps` |
+| PostScript, EPS and Illustrator | `.ps` `.eps` `.epsf` `.ai` |
+| Comic books and FictionBook | `.cbz` `.cbr` `.fb2` |
+| CALS, fax, JBIG and JBIG2 | `.cal` `.cals` `.fax` `.g3` `.jbg` `.jbig` `.jb2` `.jbig2` |
+
+### Scientific and medical images
+
+| Format or family | Extensions |
+| --- | --- |
+| DICOM and ACR-NEMA | `.dcm` `.dicom` `.ima` `.acr` |
+| NIfTI, Analyze, PDS and NRRD | `.nii` `.img` `.nrrd` |
+| MRC volumes and stacks | `.mrc` `.mrcs` `.map` |
+| Zeiss microscopy and Aperio slides | `.czi` `.lsm` `.svs` |
+| FITS and GeoTIFF | `.fits` `.fit` `.fts` `.geotiff` `.geotif` |
+| Netpbm, portable float maps and PGX | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` `.pgx` |
+
+### Other raster and legacy formats
+
+| Format or family | Extensions |
+| --- | --- |
+| QOI, farbfeld and MIFF | `.qoi` `.ff` `.miff` |
+| Paintbrush and multipage Paintbrush | `.pcx` `.dcx` |
+| Sun raster and SGI | `.ras` `.sun` `.sgi` `.rgb` `.rgba` `.bw` |
+| X bitmap, X pixmap and SIXEL | `.xbm` `.xpm` `.six` `.sixel` |
+| Kodak Photo CD and FlashPix | `.pcd` `.fpx` |
+| QuickDraw, MacPaint and QuickTime stills | `.pict` `.pct` `.mac` `.macp` `.qtif` `.qti` |
+| Amiga and IFF bitmaps | `.iff` `.ilbm` `.lbm` |
+| Wireless and Nokia bitmaps | `.wbmp` `.wbm` `.otb` |
+| WordPerfect, Dr. Halo, Khoros and XV thumbnails | `.wpg` `.cut` `.viff` `.xv` |
+
+## Resources
+
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.0_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/STAGE_35.md) · [License](LICENSE)

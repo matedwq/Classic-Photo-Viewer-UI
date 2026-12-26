@@ -1,0 +1,117 @@
+#include <array>
+#include "neon.hpp"
+#include "pixel_scalar.hpp"
+#include "decode_policy.hpp"
+
+namespace cpv::pixel_ops {
+const Features& features() noexcept{
+    // Both supported native ABIs require Advanced SIMD.
+    static constexpr Features neon{false,false,false,false,false,false,false,true};
+    static constexpr Features fallback{};
+    return decode_policy.scalar?fallback:neon;
+}
+Isa best() noexcept{return features().neon?Isa::neon:Isa::scalar;}
+
+void expand_mono(const std::uint8_t* src,std::uint8_t* dst,std::size_t n) noexcept{
+    std::size_t x=0;
+    if(features().neon){
+        static constexpr std::uint8_t bits[]{128,64,32,16,8,4,2,1};
+        auto mask=vld1_u8(bits);
+        for(;x+8<=n;x+=8){
+            auto b=vtst_u8(vdup_n_u8(src[x/8]),mask);
+            uint8x8x4_t pixels;
+            pixels.val[0]=pixels.val[1]=pixels.val[2]=b;
+            pixels.val[3]=vdup_n_u8(255);
+            vst4_u8(dst+4*x,pixels);
+        }
+    }
+    for(;x<n;++x){
+        dst[4*x]=dst[4*x+1]=dst[4*x+2]=(src[x/8]&(128u>>(x%8)))?255:0;
+        dst[4*x+3]=255;
+    }
+}
+void expand24(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,bool rgb) noexcept{
+    if(features().neon){
+        uint8x16x4_t out;
+        out.val[3]=vdupq_n_u8(255);
+        for(;n>=16;src+=48,dst+=64,n-=16){
+            auto channels=vld3q_u8(src);
+            out.val[0]=channels.val[rgb?2:0];
+            out.val[1]=channels.val[1];
+            out.val[2]=channels.val[rgb?0:2];
+            vst4q_u8(dst,out);
+        }
+    }
+    for(;n;--n,src+=3,dst+=4){
+        dst[0]=src[rgb?2:0];dst[1]=src[1];dst[2]=src[rgb?0:2];dst[3]=255;
+    }
+}
+namespace {
+// Reconstruct PNG Sub using a parallel prefix sum. Rotate the last
+// reconstructed pixel into the next block, including the 3/6 byte cases.
+template<int Step>
+std::size_t sub(const std::uint8_t* src,std::uint8_t* dst,std::size_t n){
+    const auto zero=vdupq_n_u8(0);
+    // Form each block's prefix independently. Only the final add and
+    // table lookup depend on the preceding block (even for RGB triples).
+    static constexpr auto repeat=[]{
+        std::array<std::uint8_t,16> index{};
+        for(int i=0;i<16;++i)index[i]=16-Step+i%Step;
+        return index;
+    }();
+    const auto lanes=vld1q_u8(repeat.data());
+    auto carry=zero;
+    std::size_t x=0;
+    for(;x+16<=n;x+=16){
+        auto a=vld1q_u8(src+x);
+        a=vaddq_u8(a,vextq_u8(zero,a,16-Step));
+        if constexpr(Step*2<16)a=vaddq_u8(a,vextq_u8(zero,a,16-2*Step));
+        if constexpr(Step*4<16)a=vaddq_u8(a,vextq_u8(zero,a,16-4*Step));
+        if constexpr(Step*8<16)a=vaddq_u8(a,vextq_u8(zero,a,16-8*Step));
+        a=vaddq_u8(a,carry);
+        carry=vqtbl1q_u8(a,lanes);
+        vst1q_u8(dst+x,a);
+    }
+    return x;
+}
+uint8x8_t composite(uint8x8_t channel,uint8x8_t alpha,unsigned background){
+    auto product=vmull_u8(channel,alpha);
+    if(background)product=vmlal_u8(product,vmvn_u8(alpha),vdup_n_u8(std::uint8_t(background)));
+    // Divide by 255 with exact nearest-integer rounding.
+    auto biased=vaddq_u16(product,vdupq_n_u16(128));
+    return vshrn_n_u16(vaddq_u16(biased,vshrq_n_u16(biased,8)),8);
+}
+}
+void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,unsigned step) noexcept{
+    std::size_t x=0;
+    if(features().neon)switch(step){
+    case 1:x=sub<1>(src,dst,n);break;
+    case 2:x=sub<2>(src,dst,n);break;
+    case 3:x=sub<3>(src,dst,n);break;
+    case 4:x=sub<4>(src,dst,n);break;
+    case 6:x=sub<6>(src,dst,n);break;
+    case 8:x=sub<8>(src,dst,n);break;
+    }
+    for(;x<n;++x)dst[x]=std::uint8_t(src[x]+(x>=step?dst[x-step]:0));
+}
+void convert(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,Op op,Isa isa) noexcept{
+    if(isa==Isa::neon&&features().neon){
+        constexpr unsigned bg[]={249,243,238};
+        for(;n>=16;n-=16,src+=64,dst+=64){
+            auto p=vld4q_u8(src);
+            if(op==Op::swap_rb){
+                auto r=p.val[0];p.val[0]=p.val[2];p.val[2]=r;
+            }else if(vminvq_u8(p.val[3])!=255){
+                for(unsigned i=0;i<3;++i){
+                    auto base=op==Op::white_canvas?bg[i]:0;
+                    p.val[i]=vcombine_u8(composite(vget_low_u8(p.val[i]),vget_low_u8(p.val[3]),base),
+                                         composite(vget_high_u8(p.val[i]),vget_high_u8(p.val[3]),base));
+                }
+                if(op!=Op::premultiply)p.val[3]=vdupq_n_u8(255);
+            }
+            vst4q_u8(dst,p);
+        }
+    }
+    scalar(src,dst,n,op);
+}
+}

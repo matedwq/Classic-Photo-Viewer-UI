@@ -1,0 +1,61 @@
+#pragma once
+#include "bmp.hpp"
+#include <array>
+
+namespace cpv::raw {
+using Matrix=std::array<double,9>;
+using Triple=std::array<double,3>;
+constexpr Matrix identity{1,0,0,0,1,0,0,0,1};
+struct Camera {
+    Matrix color[2]{identity,identity},calibration[2]{identity,identity};
+    Triple neutral{},analog{1,1,1};
+    double illuminant[2]{},exposure=0;
+    bool matrix=false;
+};
+// Row-major, uncropped unsigned sensor raster. All offsets except the CFA
+// phase and black-level repeats are absolute sensor coordinates.
+struct Sensor {
+    unsigned width{},height{},channels{},depth{},orientation=1;
+    unsigned x{},y{},w{},h{},left{},top{},right{},bottom{};
+    unsigned black_w=1,black_h=1;
+    bool stacked_rgb=false;
+    double emerald_gain=1;
+    bool subsampled_rg=false; // Quattro red and green at even sensor positions
+    bool bayer=false,directional=false;
+    bool xtrans=false,super_ccd=false,double_width=false,half_pitch_x=false;
+    std::array<unsigned,16> diamond{};
+    std::array<unsigned,36> mosaic6{};
+    std::array<unsigned,4> pattern{};
+    Triple white{};
+    std::vector<double> black,delta_h,delta_v;
+    std::vector<std::uint16_t> samples,linear;
+    std::array<std::vector<float>,3> curves;
+    struct GainMap{
+        unsigned left{},top{},right{},bottom{};
+        unsigned width{},height{};
+        double scale_x{},scale_y{},origin_x{},origin_y{};
+        std::vector<float> gains;
+    };
+    std::array<GainMap,4> gain_maps;
+    bool has_gains=false;
+    bool fix_constant=false,warp=false,gain_after_warp=false;
+    unsigned bad_sample{};
+    std::vector<unsigned> bad_sites;
+    std::array<std::vector<std::uint16_t>,4> phase_tables;
+    std::array<std::array<double,6>,3> distortion{};
+    double warp_x{},warp_y{};
+    GainMap rgb_gain;
+    // DNG FixVignetteRadial, applied in linear light after demosaicing.
+    std::array<double,5> radial{};
+    double center_x{},center_y{},inverse_radius2{};
+    Camera camera;
+};
+// Four in-file Pentax exposures on the same RGGB grid. The first
+// exposure supplies the crop, camera calibration and motion fallback.
+void combine_pentax(Sensor&,const std::array<std::vector<std::uint16_t>,4>&);
+Image render(const Sensor& sensor,const Image* guide=nullptr);
+Image render_dng_thumbnail(const Sensor&,unsigned edge);
+Image render_bayer_thumbnail(const Sensor&,unsigned edge);
+Image render_rggb_thumbnail(const Sensor& sensor);
+Sensor unpack_dng(std::span<const std::uint8_t> bytes);
+}

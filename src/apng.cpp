@@ -1,0 +1,303 @@
+#include "heif_parallel.hpp"
+#include "deflate.hpp"
+#include "apng.hpp"
+#include "png.hpp"
+#include "asset_pack.hpp"
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+#include <utility>
+namespace cpv {
+namespace {
+using pack::Bytes;using pack::View;
+constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
+constexpr std::size_t retainedLimit=128u*1024u*1024u;
+[[noreturn]] void bad(){throw std::runtime_error("invalid or unsupported APNG");}
+std::uint32_t be32(View b,std::size_t p){
+    if(p>b.size()||b.size()-p<4)bad();
+    return (std::uint32_t(b[p])<<24)|(std::uint32_t(b[p+1])<<16)|(std::uint32_t(b[p+2])<<8)|b[p+3];
+}
+std::uint16_t be16(View b,std::size_t p){
+    if(p>b.size()||b.size()-p<2)bad();
+    return static_cast<std::uint16_t>((unsigned(b[p])<<8)|b[p+1]);
+}
+void put32(Bytes& b,std::uint32_t v){for(int i=24;i>=0;i-=8)b.push_back(static_cast<std::uint8_t>(v>>i));}
+void set32(Bytes& b,std::size_t p,std::uint32_t v){for(unsigned i=0;i<4;++i)b[p+i]=static_cast<std::uint8_t>(v>>(24-8*i));}
+constexpr std::uint32_t IHDR=0x49484452,PLTE=0x504c5445,TRNS=0x74524e53,IDAT=0x49444154,IEND=0x49454e44;
+constexpr std::uint32_t ACTL=0x6163544c,FCTL=0x6663544c,FDAT=0x66644154;
+void chunk(Bytes& b,std::uint32_t tag,View data){
+    if(b.size()>pack::limit-12||data.size()>pack::limit-b.size()-12)bad();
+    put32(b,static_cast<std::uint32_t>(data.size()));auto start=b.size();
+    put32(b,tag);b.insert(b.end(),data.begin(),data.end());put32(b,image_crc32(View(b).subspan(start)));
+}
+}
+bool has_apng_control(View b) noexcept{
+    if(b.size()<sig.size()||!std::equal(sig.begin(),sig.end(),b.begin()))return false;
+    for(std::size_t p=8;p<=b.size()&&b.size()-p>=12;){
+        auto n=be32(b,p),t=be32(b,p+4);
+        if(t==ACTL||t==FCTL||t==FDAT)return true;
+        if(n>b.size()-p-12||t==IEND)return false;
+        p+=std::size_t(n)+12;
+    }
+    return false;
+}
+static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batch=true){
+    if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
+    Apng result;
+    Bytes header,palette,transparency,defaultData,frameData;
+    bool havePalette=false,haveTransparency=false,haveActl=false,haveIdat=false,idatClosed=false,ended=false;
+    bool defaultDecoded=false,active=false,frameUsesIdat=false;
+    std::uint32_t declared=0;std::uint64_t nextSequence=0;
+    std::size_t retained=0;
+    View lastData,control;
+    std::size_t pairSplit=0,pairEnd=0;
+    ApngFrame frame;
+    auto append=[](Bytes& out,View data){
+        if(data.size()>pack::limit-out.size())bad();
+        out.insert(out.end(),data.begin(),data.end());
+    };
+    // The original IDAT and fdAT CRCs were checked on input. Let PNG
+    // borrow the compressed frame, avoiding a second copy and two more
+    // CRC passes. The zlib checksum and scanline validation are unchanged.
+    auto expand=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
+        if(!w||!h||compressed.empty())bad();
+        const auto count=std::uint64_t(w)*h;
+        if(count>pack::limit/4||count>retainedLimit/4)bad();
+        Bytes png(sig.begin(),sig.end()),ihdr=header;
+        set32(ihdr,0,w);set32(ihdr,4,h);
+        chunk(png,IHDR,ihdr);
+        if(havePalette)chunk(png,PLTE,palette);
+        if(haveTransparency)chunk(png,TRNS,transparency);
+        chunk(png,IDAT,{});chunk(png,IEND,{});
+        auto im=decode_png_frame(png,compressed);
+        Bytes().swap(compressed);
+        return im;
+    };
+    auto decode=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
+        if(std::uint64_t(w)*h>(retainedLimit-retained)/4)bad();
+        auto im=expand(w,h,compressed);
+        retained+=im.pixels.size();return im;
+    };
+    struct Job {std::size_t index; Bytes data;};
+    std::vector<Job> jobs;
+    std::size_t buffered=0;
+    auto flush=[&]{
+        heif_parallel_for(0,jobs.size(),3,[&](std::size_t i){
+            auto& job=jobs[i];
+            auto& im=result.frames[job.index].image;
+            im=expand(im.width,im.height,job.data);
+        });
+        jobs.clear();buffered=0;
+    };
+    // A first IDAT frame is independent too. Include it in the initial
+    // batch so parsing the rest need not wait for a full serial decode.
+    auto enqueue=[&](Bytes& compressed){
+        const auto w=frame.image.width,h=frame.image.height;
+        // Charge the full retained size before starting any worker. Leave
+        // exceptional frame layouts and prefix recovery on the serial path.
+        const auto pixels=std::uint64_t(w)*h;
+        if(batch&&!firstOnly&&pixels>=65536&&pixels<=2097152&&compressed.size()<=8u<<20){
+            if(pixels>(retainedLimit-retained)/4)bad();
+            if(buffered+compressed.size()>12u<<20)flush();
+            retained+=pixels*4;
+            buffered+=compressed.size();
+            jobs.push_back({result.frames.size(),std::move(compressed)});
+            compressed.clear();
+            result.frames.push_back(std::move(frame));active=false;
+            if(jobs.size()==6)flush();
+            return true;
+        }
+        return false;
+    };
+    auto finishDefault=[&]{
+        if(defaultDecoded)return;
+        if(!haveIdat)bad();
+        if(result.default_is_frame){
+            if(!active||!frameUsesIdat)bad();
+            if(!enqueue(defaultData)){
+                frame.image=decode(frame.image.width,frame.image.height,defaultData);
+                result.frames.push_back(std::move(frame));active=false;
+            }
+        }else result.poster=decode(result.width,result.height,defaultData);
+        defaultDecoded=true;
+    };
+    auto finishFrame=[&]{
+        if(!active)return;
+        if(frameUsesIdat){finishDefault();return;}
+        if(result.frames.size()>=(recovery?4096u:declared))bad();
+        const auto w=frame.image.width,h=frame.image.height;
+        if(!pairSplit&&enqueue(frameData))return;
+        try{frame.image=decode(w,h,frameData);}
+        catch(const std::runtime_error&){
+            // Some encoders swap sequence numbers but leave the zlib
+            // stream in correct file order. Prefer that order whenever
+            // it decodes. Retry a transposed pair at most once.
+            if(pairSplit&&pairEnd<=frameData.size()){
+                std::rotate(frameData.begin(),frameData.begin()+pairSplit,frameData.begin()+pairEnd);
+                frame.image=decode(w,h,frameData);
+                result.frames.push_back(std::move(frame));active=false;
+                return;
+            }
+            // Some broken encoders declare the wrong rectangle height.
+            // Only accept complete RGBA rows from a verified zlib member.
+            const std::size_t stride=1+4ull*w;
+            if(!recovery||header[8]!=8||header[9]!=6||header[12]||stride*h>8u*1024*1024)throw;
+            const auto size=deflate::inflate_zlib_bounded(frameData,2*stride*h).size();
+            if(!size||size%stride||size/stride==h)throw;
+            frame.image=decode(w,static_cast<std::uint32_t>(size/stride),frameData);
+            if(frame.image.height>h){
+                frame.image.height=h;frame.image.pixels.resize(std::size_t(w)*h*4);
+            }
+            *recovery=true;
+        }
+        result.frames.push_back(std::move(frame));active=false;
+    };
+    auto sequence=[&](View payload){
+        if(payload.size()<4||nextSequence>0xffffffffull)bad();
+        if(be32(payload,0)!=nextSequence){
+            if(!recovery)bad();
+            *recovery=true;
+        }
+        ++nextSequence;
+    };
+    try{
+    for(std::size_t p=8;p<b.size();){
+        if(b.size()-p<12)bad();
+        const std::size_t n=be32(b,p);
+        if(n>0x7fffffffu||n>b.size()-p-12)bad();
+        auto t=be32(b,p+4);auto data=b.subspan(p+8,n);
+        if(image_crc32(b.subspan(p+4,n+4))!=be32(b,p+8+n))bad();
+        for(unsigned i=0;i<4;++i){auto c=b[p+4+i];if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')))bad();}
+        if(b[p+6]&32)bad();
+        if(header.empty()&&t!=IHDR)bad();
+        if(haveIdat&&t!=IDAT)idatClosed=true;
+        if(firstOnly&&idatClosed){
+            if(!result.default_is_frame)bad();
+            finishDefault();return result;
+        }
+        switch(t){
+        case IHDR:
+            if(!header.empty()||n!=13)bad();
+            result.width=be32(data,0);result.height=be32(data,4);
+            if(!result.width||!result.height||std::uint64_t(result.width)*result.height>pack::limit/4)bad();
+            header.assign(data.begin(),data.end());break;
+        case PLTE:
+            if(havePalette||haveIdat||haveTransparency||!n||n>768||n%3)bad();
+            havePalette=true;palette.assign(data.begin(),data.end());break;
+        case TRNS:
+            if(haveTransparency||haveIdat||!n||n>256)bad();
+            haveTransparency=true;transparency.assign(data.begin(),data.end());break;
+        case ACTL:
+            if(haveIdat||n!=8)bad();
+            if(haveActl){
+                if(!recovery||!std::equal(data.begin(),data.end(),control.begin()))bad();
+                *recovery=true;break;
+            }
+            control=data;
+            declared=be32(data,0);result.plays=be32(data,4);
+            if(!declared||declared>4096){
+                if(!recovery)bad();
+                *recovery=true;declared=0;
+            }
+            haveActl=true;result.frames.reserve(declared);break;
+        case FCTL:{
+            if(n!=26)bad();
+            if(!haveActl){
+                if(!recovery||haveIdat||active)bad();
+                *recovery=true;
+            }
+            pairSplit=pairEnd=0;lastData={};
+            sequence(data);
+            if(haveIdat)finishDefault();
+            if(recovery&&active&&!frameUsesIdat&&frameData.empty()){
+                active=false;*recovery=true;
+            }
+            finishFrame();
+            if(result.frames.size()>=(recovery?4096u:declared))bad();
+            auto w=be32(data,4),h=be32(data,8),x=be32(data,12),y=be32(data,16);
+            if(!w||!h||x>result.width||y>result.height||w>result.width-x||h>result.height-y||data[24]>2||data[25]>1)bad();
+            if(!haveIdat){
+                if(result.default_is_frame||x||y)bad();
+                if(w!=result.width||h!=result.height){
+                    if(!recovery)bad();
+                    *recovery=true;
+                }
+                result.default_is_frame=true;
+            }
+            frame={};frame.image.width=w;frame.image.height=h;frame.x=x;frame.y=y;
+            frame.delay_num=be16(data,20);frame.delay_den=be16(data,22);
+            if(!frame.delay_den)frame.delay_den=100;
+            frame.dispose=static_cast<ApngDispose>(data[24]);frame.blend=static_cast<ApngBlend>(data[25]);
+            // First-frame PREVIOUS is interpreted as BACKGROUND by APNG.
+            if(result.frames.empty()&&frame.dispose==ApngDispose::previous)frame.dispose=ApngDispose::background;
+            active=true;frameUsesIdat=!haveIdat;break;
+        }
+        case IDAT:
+            if(!haveActl||idatClosed||defaultDecoded)bad();
+            append(defaultData,data);haveIdat=true;break;
+        case FDAT:
+            if(!haveActl||!haveIdat||!active||frameUsesIdat||n<4)bad();
+            if(recovery&&!lastData.empty()&&std::equal(data.begin(),data.end(),lastData.begin(),lastData.end())){
+                *recovery=true;break;
+            }
+            sequence(data);
+            if(recovery&&!pairEnd&&!lastData.empty()&&frameData.size()==lastData.size()-4&&
+               be32(lastData,0)==nextSequence-1&&be32(data,0)==nextSequence-2){
+                // A single transposed pair at the start of a frame.
+                if(n-4>pack::limit-frameData.size())bad();
+                pairSplit=frameData.size();pairEnd=pairSplit+n-4;
+                *recovery=true;
+            }
+            append(frameData,data.subspan(4));
+            lastData=data;break;
+        case IEND:
+            if(n||!haveActl||!haveIdat||p+12!=b.size())bad();
+            finishDefault();finishFrame();
+            if(result.frames.empty())bad();
+            if(result.frames.size()!=declared){
+                if(!recovery||result.frames.empty())bad();
+                *recovery=true;
+            }
+            ended=true;break;
+        default:if(!(b[p+4]&32))bad();break;
+        }
+        if(ended)break;
+        p+=n+12;
+    }
+    if(!ended)bad();
+    flush();
+    }catch(const std::runtime_error&){
+        // Only the display retry is serial. Every rectangle in its vector
+        // has passed PNG decoding, including the zlib checksum. Never expose
+        // placeholders from a failed parallel batch or replay a broken loop.
+        if(!recovery||batch||firstOnly||!haveActl||!haveIdat)throw;
+        if(active && (frameUsesIdat||!frameData.empty())){
+            try{finishFrame();}catch(const std::runtime_error&){}
+        }
+        if(result.frames.empty())throw;
+        result.plays=1;
+        *recovery=true;
+    }
+    return result;
+}
+Apng decode_apng(View b){return parse_animation(b,nullptr);}
+Apng decode_apng_for_display(View b,bool& recovered){
+    recovered=false;
+    try{return parse_animation(b,&recovered);}
+    catch(const std::runtime_error&){
+        recovered=false;
+        return parse_animation(b,&recovered,false,false);
+    }
+}
+Image apng_first_rectangle(View b){
+    bool recovered=false;
+    auto a=parse_animation(b,&recovered,true);
+    if(!a.default_is_frame||a.frames.empty())bad();
+    auto& frame=a.frames.front().image;
+    if(frame.width==a.width&&frame.height==a.height)return std::move(frame);
+    Image out{a.width,a.height,Bytes(std::size_t(a.width)*a.height*4)};
+    for(unsigned y=0;y<frame.height;++y)
+        std::copy_n(frame.pixels.data()+std::size_t(y)*frame.width*4,frame.width*4,out.pixels.data()+std::size_t(y)*a.width*4);
+    return out;
+}
+}

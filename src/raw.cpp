@@ -1,0 +1,1078 @@
+#include "raw.hpp"
+#include "raw_parallel.hpp"
+#include <cstddef>
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+
+namespace cpv::raw {
+namespace {
+void verify(bool ok){if(!ok)throw std::runtime_error("Invalid RAW calibration");}
+Triple apply3(const Matrix& a,const Triple& b){
+    Triple v{};
+    for(unsigned r=0;r<3;++r)for(unsigned k=0;k<3;++k)v[r]+=a[3*r+k]*b[k];
+    return v;
+}
+Matrix mul(const Matrix& a,const Matrix& b){
+    Matrix out{};
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)
+        for(unsigned k=0;k<3;++k)out[i*3+j]+=a[3*i+k]*b[k*3+j];
+    return out;
+}
+Matrix inverse(const Matrix& a){
+    Matrix b{};
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
+        unsigned r=(i+1)%3,s=(i+2)%3,c=(j+1)%3,d=(j+2)%3;
+        b[3*j+i]=a[3*r+c]*a[3*s+d]-a[3*r+d]*a[3*s+c];
+    }
+    double det=a[0]*b[0]+a[1]*b[3]+a[2]*b[6];
+    verify(std::abs(det)>1e-12);
+    for(double& x:b)x/=det;
+    return b;
+}
+Matrix diagonal(const Triple& a){return {a[0],0,0,0,a[1],0,0,0,a[2]};}
+Matrix interpolate(const Matrix& a,const Matrix& b,double t){
+    Matrix m{};
+    for(unsigned i=0;i<9;++i)m[i]=a[i]+t*(b[i]-a[i]);
+    return m;
+}
+// Map camera neutral to the display white using Bradford chromatic adaptation.
+// Estimate the illuminant in chromaticity space, then interpolate dual
+// calibrations in reciprocal temperature. This is a display rendering.
+Matrix display(const Camera& c){
+    constexpr Triple d65{0.95047,1,1.08883};
+    constexpr Matrix bradford{.8951,.2664,-.1614,-.7502,1.7135,.0367,.0389,-.0685,1.0296};
+    constexpr Matrix rgb{3.2404542,-1.5371385,-.4985314,-.969266,1.8760108,.041556,.0556434,-.2040259,1.0572252};
+    auto n=c.neutral;
+    Matrix result=identity;
+    if(c.matrix){
+        Matrix inv{};
+        Triple white{};
+        double t=0;
+        for(unsigned pass=0;pass<6;++pass){
+            auto m=mul(diagonal(c.analog),mul(interpolate(c.calibration[0],c.calibration[1],t),
+                interpolate(c.color[0],c.color[1],t)));
+            inv=inverse(m);
+            if(!c.neutral[0])n=apply3(m,d65);
+            white=apply3(inv,n);
+            double a=c.illuminant[0],b=c.illuminant[1];
+            if(!a||!b||a==b)break;
+            double sum=white[0]+white[1]+white[2];
+            double denom=.1858*sum-white[1];
+            if(std::abs(denom)<1e-9)break;
+            double v=(white[0]-.332*sum)/denom;
+            double temp=std::clamp(((449*v+3525)*v+6823.3)*v+5520.33,1800.,20000.);
+            t=std::clamp((1/temp-1/a)/(1/b-1/a),0.,1.);
+        }
+        auto src=apply3(bradford,white),dst=apply3(bradford,d65);
+        for(unsigned i=0;i<3;++i){verify(src[i]>0);dst[i]/=src[i];}
+        result=mul(rgb,mul(inverse(bradford),mul(diagonal(dst),mul(bradford,inv))));
+    }else if(n[0]){
+        for(unsigned i=0;i<3;++i)result[4*i]=1/n[i];
+    }else n={1,1,1};
+    double scale=*std::max_element(n.begin(),n.end())*std::exp2(c.exposure);
+    for(auto& x:result){x*=scale;verify(std::abs(x)<1e6);}
+    return result;
+}
+using Transfer = std::array<std::uint8_t,16385>;
+const Transfer& standard_curve(){
+    static const auto lut=[]{
+        std::array<std::uint8_t,16385> a{};
+        for(unsigned i=0;i<a.size();++i){
+            double x=i/16384.;
+            a[i]=static_cast<std::uint8_t>(255*(x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055)+.5);
+        }
+        return a;
+    }();
+    return lut;
+}
+std::uint8_t srgb(float value,const Transfer& lut=standard_curve()){
+    return lut[unsigned(std::clamp(value,0.f,1.f)*16384+.5f)];
+}
+using Pixel=std::array<float,3>;
+// Super CCD samples occupy alternate locations of a diagonal lattice.
+// Reconstruct on the native square pitch before applying the color matrix.
+struct Diamond {
+    struct Tap{int dx,dy;unsigned channel;float weight;};
+    struct Kernel{std::array<Tap,25> taps{};unsigned count{};};
+    std::array<Kernel,64> kernels{};
+    const Sensor& s;
+    explicit Diamond(const Sensor& sensor):s(sensor){
+        for(int y=0;y<8;++y)for(int x=0;x<8;++x){
+            auto& k=kernels[y*8+x];
+            for(int j=-3;j<=3;++j)for(int i=-3;i<=3;++i){
+                int u=x+8+i,v=y+8+j;
+                if((u^v)&1)continue;
+                if(s.double_width)u/=2;else v/=2;
+                auto c=s.diamond[(v%4)*4+u%4];
+                k.taps[k.count++]={i,j,c,1.f/float(std::max(1,i*i+j*j))};
+            }
+        }
+    }
+    Pixel sample(unsigned x,unsigned y)const{
+        auto& k=kernels[(y%8)*8+x%8];
+        Pixel values{},weights{};
+        unsigned exact=3;
+        auto data=s.samples.data()+s.y*s.width+s.x;
+        for(unsigned i=0;i<k.count;++i){
+            auto& tap=k.taps[i];
+            unsigned u=x+tap.dx,v=y+tap.dy;
+            if(u>=s.w||v>=s.h)continue;
+            if(s.double_width)u/=2;else v/=2;
+            unsigned c=tap.channel;
+            float value=float(data[v*s.width+u]);
+            if(!tap.dx&&!tap.dy){
+                exact=c;values[c]=value;weights[c]=1;
+            }else if(c!=exact){
+                values[c]+=value*tap.weight;
+                weights[c]+=tap.weight;
+            }
+        }
+        for(unsigned i=0;i<3;++i){
+            verify(weights[i]>0&&s.white[i]>s.black[0]);
+            values[i]=float(std::clamp((values[i]/weights[i]-s.black[0])/(s.white[i]-s.black[0]),0.,1.));
+        }
+        return values;
+    }
+};
+struct Lines {
+    const Sensor& s;
+    std::vector<float> ring;
+    std::span<const float> levels;
+    std::span<const float> phases;
+    explicit Lines(const Sensor& sensor):s(sensor),ring(std::size_t(s.width)*(s.xtrans?5:s.half_pitch_x?4:3)){if(s.xtrans)init6();}
+    float level(unsigned x,unsigned y,unsigned c)const{
+        unsigned ax=x-s.left,ay=y-s.top;
+        double black=s.black[((ay%s.black_h)*s.black_w+ax%s.black_w)*s.channels+c];
+        if(!s.delta_h.empty())black+=s.delta_h[ax];
+        if(!s.delta_v.empty())black+=s.delta_v[ay];
+        verify(black<s.white[c]);
+        auto raw=s.samples[(std::size_t(y)*s.width+x)*s.channels+c];
+        float v=float(std::clamp((raw-black)/(s.white[c]-black),0.,1.));
+        if(s.emerald_gain!=1 && !(ax%2 || ay%2))v=float(v*s.emerald_gain);
+        if(s.has_gains){
+            auto& map=s.gain_maps[(ay%2)*2+ax%2];
+            if(!map.gains.empty()){
+                double u=std::clamp((ax+.5)*map.scale_x-map.origin_x,0.,double(map.width-1));
+                double vpos=std::clamp((ay+.5)*map.scale_y-map.origin_y,0.,double(map.height-1));
+                unsigned i=unsigned(u),j=unsigned(vpos);
+                auto row=[&](unsigned r){
+                    auto p=map.gains.data()+r*map.width;
+                    return p[i]+(p[std::min(i+1,map.width-1)]-p[i])*(u-i);
+                };
+                double a=row(j),b=row(std::min(j+1,map.height-1));
+                v=static_cast<float>(std::min(1.,v*(a+(b-a)*(vpos-j))));
+            }
+        }
+        if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
+        return v;
+    }
+    float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
+    void load(unsigned y){
+        auto p=line(y);
+        if(!levels.empty()){
+            const auto input=s.samples.data()+std::size_t(y)*s.width;
+            for(unsigned x=s.left;x<s.right;++x)p[x]=levels[input[x]];
+            return;
+        }
+        if(!phases.empty()){
+            const auto input=s.samples.data()+std::size_t(y)*s.width;
+            const auto base=phases.data()+((y-s.top)&1)*131072;
+            for(unsigned x=s.left;x<s.right;++x)p[x]=base[65536*((x-s.left)&1)+input[x]];
+            return;
+        }
+        if (s.emerald_gain != 1 && s.channels == 1 && s.black_w == 2 && s.black_h == 2 &&
+            s.black.size() == 4 && !s.has_gains && s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty()) {
+            // Sony RGBE uses two alternating black levels in each row.
+            // Retain the float rounding before applying the emerald gain.
+            const unsigned phase = (y - s.top) % 2;
+            const double a = s.black[2 * phase], b = s.black[2 * phase + 1];
+            const double ar = s.white[0] - a, br = s.white[0] - b;
+            verify(ar > 0 && br > 0);
+            const auto input = s.samples.data() + std::size_t(y) * s.width;
+            for (unsigned x = s.left; x < s.right; x += 2)
+                p[x] = float(std::clamp((input[x] - a) / ar, 0., 1.));
+            for (unsigned x = s.left + 1; x < s.right; x += 2)
+                p[x] = float(std::clamp((input[x] - b) / br, 0., 1.));
+            if (!phase)
+                for (unsigned x = s.left; x < s.right; x += 2)
+                    p[x] = float(p[x] * s.emerald_gain);
+        } else if(!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
+            const double black=s.black[0],range=s.white[0]-black;
+            verify(range>0);
+            auto input=s.samples.data()+std::size_t(y)*s.width;
+            for(unsigned x=s.left;x<s.right;++x)p[x]=float(std::clamp((input[x]-black)/range,0.,1.));
+        }else for(unsigned x=s.left;x<s.right;++x)p[x]=level(x,y,0);
+    }
+    struct Tap{int dx,dy;unsigned channel;float weight;};
+    struct Kernel{std::array<Tap,24> taps{};unsigned count{};};
+    std::array<Kernel,36> kernels{};
+    // Interior X-Trans pixels repeat every six columns. Map their taps to
+    // the five-row ring once, preserving the accumulation order per channel.
+    struct Interior {
+        struct Entry { int delta; float weight; };
+        std::array<Entry,24> taps{};
+        struct Axis {
+            int lo{},hi{};
+            float leftWeight{},inverseDistance{};
+            float estimate(const float* base,float& gradient) const {
+                const float a=base[lo],b=base[hi];
+                gradient=std::abs(a-b)*inverseDistance;
+                return b+(a-b)*leftWeight;
+            }
+        };
+        Axis horizontal{},vertical{};
+        unsigned count[3]{};
+        Pixel denominator{};
+    };
+    std::vector<Interior> interior;
+    void init6(){
+        interior.resize(36*5);
+        // Precompute the local interpolation stencil once for each of
+        // the 36 X-Trans phases. Preserve the measured channel exactly.
+        for(int y=0;y<6;++y)for(int x=0;x<6;++x){
+            auto phase=y*6+x;
+            auto& kernel=kernels[phase];
+            for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i){
+                auto c=s.mosaic6[((y+j+6)%6)*6+(x+i+6)%6];
+                if(c==s.mosaic6[phase])continue;
+                kernel.taps[kernel.count++]={i,j,c,1.f/float(i*i+j*j)};
+            }
+            for(int row=0;row<5;++row){
+                auto& fast=interior[row*36+phase];
+                // A red/blue photosite can have asymmetric green brackets
+                // (one step on one side, two on the other). Find both
+                // brackets once per phase, including ring wrap.
+                if(s.mosaic6[phase]!=1){
+                    auto bracket=[&](int dx,int dy,Interior::Axis& axis){
+                        auto green=[&](int i){return s.mosaic6[((y+dy*i+6)%6)*6+(x+dx*i+6)%6]==1;};
+                        int l=green(-1)?1:2,r=green(1)?1:2;
+                        if(!green(-l)||!green(r))return;
+                        auto delta=[&](int i){return ((row+5+dy*i)%5)*int(s.width)+dx*i;};
+                        axis={delta(-l),delta(r),float(r)/float(l+r),1.f/float(l+r)};
+                    };
+                    bracket(1,0,fast.horizontal);bracket(0,1,fast.vertical);
+                }
+                unsigned next=0;
+                for(unsigned c=0;c<3;++c){
+                    for(unsigned i=0;i<kernel.count;++i){
+                        const auto& t=kernel.taps[i];
+                        if(t.channel!=c)continue;
+                        fast.taps[next++]={((row+5+t.dy)%5)*int(s.width)+t.dx,t.weight};
+                        fast.denominator[c]+=t.weight;
+                    }
+                    fast.count[c]=next;
+                    verify(c==s.mosaic6[phase]||fast.denominator[c]>0);
+                }
+            }
+        }
+    }
+    Pixel fuji(unsigned x,unsigned y){
+        unsigned phase=((y-s.top)%6)*6+(x-s.left)%6;
+        const auto& kernel=kernels[phase];
+        Pixel v{},weights{};
+        auto measured=s.mosaic6[phase];
+        v[measured]=line(y)[x];weights[measured]=1;
+        if(x>=s.left+2&&x+2<s.right&&y>=s.top+2&&y+2<s.bottom){
+            const auto& k=interior[(y%5)*36+phase];
+            auto base=ring.data()+x;
+            auto sum=[&](unsigned c){
+                unsigned i=c?k.count[c-1]:0,end=k.count[c];
+                float result=0;
+                // Ordinary X-Trans filters use exactly 4, 5, 6 or 14
+                // samples. Keep the accumulation order, including on
+                // uncommon CFA layouts which take the counted loop.
+                auto add=[&](){const auto& t=k.taps[i++];result+=t.weight*base[t.delta];};
+                switch(end-i){
+                case 14: add();add();add();add();add();add();add();add(); [[fallthrough]];
+                case 6: add(); [[fallthrough]];
+                case 5: add(); [[fallthrough]];
+                case 4: add();add();add();add();break;
+                default: while(i<end)add();break;
+                }
+                return result/k.denominator[c];
+            };
+            if(measured!=0)v[0]=sum(0);
+            if(measured!=2)v[2]=sum(2);
+            if(measured!=1){
+                // Use a linear estimate along a clear edge. Weak texture,
+                // ties and unusual mosaics keep the full 5x5 estimate.
+                if(k.horizontal.inverseDistance&&k.vertical.inverseDistance){
+                    float h,g;
+                    const auto across=k.horizontal.estimate(base,h),along=k.vertical.estimate(base,g);
+                    if(h+g<.003f&&std::abs(across-along)<.003f)v[1]=.5f*(across+along);
+                    else if(h*3+.015f<g)v[1]=across;
+                    else if(g*3+.015f<h)v[1]=along;
+                    else v[1]=sum(1);
+                }else v[1]=sum(1);
+            }
+            return v;
+        }
+        for(unsigned i=0;i<kernel.count;++i){
+            const auto& tap=kernel.taps[i];
+            unsigned u=x+tap.dx,t=y+tap.dy;
+            if(u<s.left||u>=s.right||t<s.top||t>=s.bottom)continue;
+            v[tap.channel]+=tap.weight*line(t)[u];
+            weights[tap.channel]+=tap.weight;
+        }
+        for(unsigned k=0;k<3;++k){
+            verify(weights[k]>0);
+            v[k]/=weights[k];
+        }
+        return v;
+    }
+    template<int color=-1,int across=-1>
+    Pixel bayer(unsigned x,unsigned y,const float* a,const float* b,const float* d){
+        // Reflect borders without changing CFA phase. Interpolate in linear light.
+        unsigned l=x==s.left?x+1:x-1,r=x+1==s.right?x-1:x+1;
+        unsigned phase=((y-s.top)%2)*2+(x-s.left)%2;
+        unsigned c=color<0?s.pattern[phase]:unsigned(color);
+        Pixel v{};v[c]=b[x];
+        if(c==1){
+            if(s.emerald_gain!=1){
+                // Reconstruct both green responses at the same location.
+                // Without this step the distinct RGBE sensitivities form
+                // a visible checkerboard even in a uniform color patch.
+                v[1]=.5f*b[x]+.125f*(a[l]+a[r]+d[l]+d[r]);
+            }
+            auto h=across<0?s.pattern[phase^1]:unsigned(across);
+            v[h]=(b[l]+b[r])*.5f;v[2-h]=(a[x]+d[x])*.5f;
+        }else{
+            v[1]=(b[l]+b[r]+a[x]+d[x])*.25f;
+            v[2-c]=(a[l]+a[r]+d[l]+d[r])*.25f;
+            if(s.directional){
+                // Compare differences within one color. Keep the isotropic
+                // estimate in noise and at ties, so flat fields stay flat.
+                auto pair=[](float l0,float l1,float r0,float r1,float average){
+                    const float h=std::abs(l0-l1),v=std::abs(r0-r1);
+                    if(h*2+.002f<v)return (l0+l1)*.5f;
+                    if(v*2+.002f<h)return (r0+r1)*.5f;
+                    return average;
+                };
+                v[1]=pair(b[l],b[r],a[x],d[x],v[1]);
+                v[2-c]=pair(a[l],d[r],a[r],d[l],v[2-c]);
+            }
+        }
+        return v;
+    }
+    Pixel mosaic(unsigned x,unsigned y){
+        return bayer(x,y,line(y==s.top?y+1:y-1),line(y),line(y+1==s.bottom?y-1:y+1));
+    }
+};
+}
+namespace {
+// Apply the DNG stage-three operations in camera space before sRGB encoding.
+// The thumbnail path stores only its reduced linear raster.
+void rgb_gain(const Sensor& s,double x,double y,Pixel& v){
+    const auto& g=s.rgb_gain;
+    if(g.right&&(x<g.left||y<g.top||x>=g.right||y>=g.bottom))return;
+    double u=std::clamp(x*g.scale_x-g.origin_x,0.,double(g.width-1));
+    double t=std::clamp(y*g.scale_y-g.origin_y,0.,double(g.height-1));
+    unsigned i=unsigned(u),j=unsigned(t);
+    for(unsigned k=0;k<3;++k){
+        auto at=[&](unsigned row){
+            auto p=g.gains.data()+3*row*g.width+k;
+            return std::lerp(double(p[i*3]),double(p[3*std::min(i+1,g.width-1)]),u-i);
+        };
+        v[k]=float(std::clamp(v[k]*std::lerp(at(j),at(std::min(j+1,g.height-1)),t-j),0.,1.));
+    }
+}
+void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Image& out){
+    const double sx=double(s.w)/w,sy=double(s.h)/h;
+    const double ox=s.x-s.left,oy=s.y-s.top,aw=s.right-s.left,ah=s.bottom-s.top;
+    const double cx=aw*s.warp_x,cy=ah*s.warp_y;
+    const double radius=std::hypot(std::max(cx,aw-cx),std::max(cy,ah-cy));
+    const auto matrix=display(s.camera);
+    if(s.rgb_gain.width&&!s.gain_after_warp){
+        rows(h,w,[&](unsigned start,unsigned end){
+            for(unsigned y=start;y<end;++y)for(unsigned x=0;x<w;++x)
+                rgb_gain(s,ox+(x+.5)*sx,oy+(y+.5)*sy,linear[std::size_t(y)*w+x]);
+        });
+    }
+    rows(h,w,[&](unsigned start,unsigned end){
+        for(unsigned j=start;j<end;++j)for(unsigned i=0;i<w;++i){
+            const double px=ox+(i+.5)*sx,py=oy+(j+.5)*sy;
+            const double x=(px-cx)/radius,y=(py-cy)/radius,r=x*x+y*y;
+            Pixel v=linear[std::size_t(j)*w+i];
+            if(s.warp)for(unsigned c=0;c<3;++c){
+                const auto& k=s.distortion[c];
+                auto scale=k[0]+r*(k[1]+r*(k[2]+r*k[3]));
+                auto dx=x*scale+2*k[4]*x*y+k[5]*(r+2*x*x);
+                auto dy=y*scale+2*k[5]*x*y+k[4]*(r+2*y*y);
+                double u=std::clamp((cx+radius*dx-ox)/sx-.5,0.,double(w-1));
+                double t=std::clamp((cy+radius*dy-oy)/sy-.5,0.,double(h-1));
+                unsigned a=unsigned(u),b=unsigned(t);
+                auto at=[&](unsigned row){
+                    const auto p=linear.data()+std::size_t(row)*w;
+                    return std::lerp(p[a][c],p[std::min(a+1,w-1)][c],float(u-a));
+                };
+                v[c]=std::lerp(at(b),at(std::min(b+1,h-1)),float(t-b));
+            }
+            if(s.gain_after_warp)rgb_gain(s,px,py,v);
+            auto o=s.orientation;
+            unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i,t=(o==3||o==4||o==6||o==7)?h-1-j:j;
+            if(o>=5)std::swap(u,t);
+            auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+            for(unsigned c=0;c<3;++c)
+                dst[2-c]=srgb(float(matrix[3*c]*v[0]+matrix[3*c+1]*v[1]+matrix[3*c+2]*v[2]));
+            dst[3]=255;
+        }
+    });
+}
+}
+// The reduced CRX track is an even RGGB raster. Combine complete
+// quads in linear light before the display transform and final area resize.
+// Integrate complete CFA cells before applying the camera matrix and
+// transfer function. No full-size BGRA raster or demosaicing pass.
+Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
+    verify(s.bayer&&s.width>=2&&s.height>=2&&!s.xtrans&&!s.super_ccd&&s.black.size()==1&&
+           s.white[0]>s.black[0]&&s.samples.size()==std::size_t(s.width)*s.height);
+    const unsigned step=std::max(1u,std::max(s.width,s.height)/(2*std::clamp(edge,1u,4096u)));
+    const unsigned w=(s.width/2+step-1)/step,h=(s.height/2+step-1)/step;
+    Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    if(s.orientation>=5)std::swap(out.width,out.height);
+    auto matrix=display(s.camera);
+    rows(h,s.width*step*2,[&](unsigned begin,unsigned end){
+        for(unsigned y=begin;y<end;++y)for(unsigned x=0;x<w;++x){
+            const unsigned r1=std::min((y+1)*step,s.height/2),c1=std::min((x+1)*step,s.width/2);
+            double total[4]{};
+            for(unsigned r=y*step;r<r1;++r){
+                auto a=s.samples.data()+2*r*s.width;
+                auto b=a+s.width;
+                for(unsigned c=x*step;c<c1;++c){
+                    total[0]+=a[2*c];total[1]+=a[2*c+1];
+                    total[2]+=b[2*c];total[3]+=b[2*c+1];
+                }
+            }
+            double cells=double(r1-y*step)*(c1-x*step);
+            Triple v{};
+            for(unsigned k=0;k<4;++k)v[s.pattern[k]]+=std::max(0.,total[k]/cells-s.black[0])/(s.white[0]-s.black[0]);
+            v[1]*=.5;
+            auto rgb=apply3(matrix,v);
+            auto o=s.orientation;
+            unsigned u=(o==2||o==3||o==7||o==8)?w-1-x:x,t=((o>=3&&o<=4)||o==6||o==7)?h-1-y:y;
+            if(o>=5)std::swap(u,t);
+            auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+            for(unsigned k=0;k<3;++k)dst[2-k]=srgb(float(rgb[k]));
+            dst[3]=255;
+        }
+    });
+    return out;
+}
+// A DNG thumbnail needs all sensor sites, but no full BGRA surface. Sum
+// calibrated samples over output cells, normalizing each CFA channel before
+// applying the camera transform. Use crop coordinates for odd CFA phases.
+Image render_dng_thumbnail(const Sensor& s,unsigned edge){
+    verify(s.w && s.h && edge && !s.xtrans && !s.super_ccd);
+    const unsigned step=std::max(1u,std::max(s.w,s.h)/edge);
+    const unsigned w=std::max(1u,s.w/step),h=std::max(1u,s.h/step);
+    verify(!s.bayer || (s.w/w>=2 && s.h/h>=2));
+    const bool mono=!s.bayer && s.channels==1;
+    const auto transform=mono?identity:display(s.camera);
+    const double exposure=std::exp2(s.camera.exposure);
+    Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
+    if(s.orientation>=5)std::swap(out.width,out.height);
+    std::vector<Pixel> linear;
+    if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(w)*h);
+    // Use identical per-site rounding for repeated levels in calibrated Bayer data.
+    std::vector<float> levels;
+    if(s.bayer&&!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
+       s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
+        const double black=s.black[0],range=s.white[0]-black;
+        verify(range>0);
+        levels.resize(65536);
+        for(unsigned i=0;i<levels.size();++i)levels[i]=float(std::clamp((i-black)/range,0.,1.));
+    }
+    // Parallelize by sensor work, even for a small requested thumbnail.
+    rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
+        Lines samples(s);
+        const bool plain=s.bayer && !s.has_gains && s.black.size()==1 &&
+            s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty();
+        if(plain)verify(s.white[0]>s.black[0]);
+        for(unsigned j=begin;j<end;++j){
+            unsigned y0=s.y+unsigned(std::uint64_t(j)*s.h/h);
+            unsigned y1=s.y+unsigned(std::uint64_t(j+1)*s.h/h);
+            for(unsigned i=0;i<w;++i){
+                unsigned x0=s.x+unsigned(std::uint64_t(i)*s.w/w);
+                unsigned x1=s.x+unsigned(std::uint64_t(i+1)*s.w/w);
+                Triple sum{};
+                unsigned count[3]{};
+                if(plain){
+                    // Process equal CFA phases together. Keep the same per-site
+                    // clipping and float conversion as the generic reader.
+                    const double black=s.black[0],range=s.white[0]-black;
+                    for(unsigned y=y0;y<y1;++y){
+                        auto row=s.samples.data()+std::size_t(y)*s.width;
+                        for(unsigned a=x0;a<x0+2;++a){
+                            unsigned k=s.pattern[2*((y-s.top)&1)+((a-s.left)&1)];
+                            double acc=0;
+                            if(!levels.empty()){
+                                for(unsigned x=a;x<x1;x+=2)acc+=levels[row[x]];
+                            }else for(unsigned x=a;x<x1;x+=2)acc+=float(std::clamp((row[x]-black)/range,0.,1.));
+                            sum[k]+=acc;
+                            count[k]+=(x1-a+1)/2;
+                        }
+                    }
+                }else for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
+                    const auto phase=2*((y-s.top)&1)+((x-s.left)&1);
+                    for(unsigned c=0;c<s.channels;++c){
+                        const unsigned k=s.bayer?s.pattern[phase]:c;
+                        sum[k]+=samples.level(x,y,c);
+                        ++count[k];
+                    }
+                }
+                if(mono)sum.fill(exposure*sum[0]/count[0]);
+                else for(unsigned c=0;c<3;++c)sum[c]/=count[c];
+                if(s.inverse_radius2){
+                    double dx=(x0+x1)*.5-s.center_x,dy=(y0+y1)*.5-s.center_y;
+                    double r=(dx*dx+dy*dy)*s.inverse_radius2,gain=0;
+                    for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
+                    for(auto& v:sum)v=std::clamp(v*(1+gain),0.,1.);
+                }
+                if(!linear.empty()){
+                    linear[std::size_t(j)*w+i]={float(sum[0]),float(sum[1]),float(sum[2])};
+                    continue;
+                }
+                const auto rgb=apply3(transform,sum);
+                const auto o=s.orientation;
+                unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i;
+                unsigned v=(o==3||o==4||o==6||o==7)?h-1-j:j;
+                if(o>=5)std::swap(u,v);
+                auto dst=out.pixels.data()+4*(std::size_t(v)*out.width+u);
+                for(unsigned c=0;c<3;++c)dst[2-c]=srgb(float(rgb[c]));
+                dst[3]=255;
+            }
+        }
+    });
+    if(!linear.empty())rectify(s,linear,w,h,out);
+    return out;
+}
+Image render_rggb_thumbnail(const Sensor& s){
+    verify(s.bayer&&s.pattern==std::array<unsigned,4>{0,1,1,2}&&s.width%2==0&&s.height%2==0&&
+           s.black.size()==1&&s.white[0]>s.black[0]&&s.samples.size()==std::size_t(s.width)*s.height);
+    auto matrix=display(s.camera);
+    std::array<float,9> m{};
+    for(unsigned i=0;i<9;++i)m[i]=float(matrix[i]/(s.white[0]-s.black[0]));
+    Image image{s.width/2,s.height/2,{}};
+    image.pixels.resize(s.samples.size());
+    auto black=float(s.black[0]);
+    rows(image.height,image.width,[&](unsigned begin,unsigned end){
+        for(unsigned y=begin;y<end;++y){
+            auto in=s.samples.data()+2*y*s.width;
+            auto dst=image.pixels.data()+4*y*image.width;
+            for(unsigned x=0;x<image.width;++x,in+=2,dst+=4){
+                float r=std::max(0.f,in[0]-black);
+                float g=std::max(0.f,.5f*(in[1]+in[s.width])-black);
+                float b=std::max(0.f,in[s.width+1]-black);
+                for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[3*k]*r+m[3*k+1]*g+m[3*k+2]*b);
+                dst[3]=255;
+            }
+        }
+    });
+    return image;
+}
+// Older RGBE and stacked sensors do not provide the usual DNG illuminant
+// matrices. Estimate a display white from the upper tail of each layer.
+// Even sampling positions keep the two lower-resolution Quattro layers
+// aligned. Only the rendering matrix changes, never the unpacked samples.
+static Matrix sensor_display(const Sensor& s){
+    const bool sony=s.emerald_gain!=1;
+    const unsigned step=std::max(2u,(std::max(s.w,s.h)/256u)&~1u);
+    std::array<std::vector<unsigned>,3> levels;
+    for(unsigned y=s.y;y+1<s.y+s.h;y+=step){
+        for(unsigned x=s.x;x+1<s.x+s.w;x+=step){
+            auto i=std::size_t(y)*s.width+x;
+            if(sony){
+                levels[0].push_back(s.samples[i+1]);
+                double emerald=s.emerald_gain*(s.samples[i]-s.black[0])+s.black[0];
+                levels[1].push_back(unsigned(std::max(0.,(s.samples[i+s.width+1]+emerald)*.5)));
+                levels[2].push_back(s.samples[i+s.width]);
+            }else{
+                for(unsigned c=0;c<3;++c)levels[c].push_back(s.samples[3*i+c]);
+            }
+        }
+    }
+    Matrix result=sony?Matrix{1.5,-.45,-.05,-.15,1.35,-.20,-.05,-.35,1.40}
+                      :Matrix{2.1,-1.3,.2,-.75,2.30,-.55,.10,-1.15,2.05};
+    constexpr unsigned rgbSites[]{1,3,2};
+    for(unsigned c=0;c<3;++c){
+        auto& data=levels[c];
+        verify(!data.empty());
+        auto high=data.begin()+data.size()*98/100;
+        std::nth_element(data.begin(),high,data.end());
+        double black=s.black[sony?rgbSites[c]:c];
+        double scale=std::clamp((sony?.90:.72)*(s.white[c]-black)/std::max(1.,*high-black),.25,sony?2.4:24.);
+        for(unsigned j=0;j<3;++j)result[j*3+c]*=scale;
+    }
+    return result;
+}
+// Fit a global matrix and monotone display curve. Neither geometry nor detail is taken
+// from the reference. Reject a stale preview using held-out patches.
+static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &prior, Transfer &curve) {
+    const unsigned w = guide.width, h = guide.height;
+    if (w < 64 || h < 48 || s.w < 128 || s.h < 96)
+        return prior;
+    const bool sony = !s.stacked_rgb;
+    const double aspect = double(s.w) / s.h;
+    unsigned gw = w, gh = h, rw = s.w, rh = s.h;
+    if (double(w) / h < aspect * .98) {
+        // Sigma often pads the 3:2 image inside a 4:3 JPEG. Other cameras
+        // save a center crop, so distinguish black bars from scene pixels.
+        const unsigned inner = unsigned(w / aspect + .5);
+        if (!inner || inner > h)
+            return prior;
+        auto bar = [&](unsigned row) {
+            const auto p = guide.pixels.data() + 4 * row * w;
+            unsigned dark = 0;
+            for (unsigned x = 0; x < w; ++x)
+                dark += p[x * 4] + p[x * 4 + 1] + p[x * 4 + 2] < 42;
+            return dark * 10 >= 9 * w;
+        };
+        if (bar((h - inner) / 4) && bar(h - 1 - (h - inner) / 4))
+            gh = inner;
+        else
+            rw = unsigned(double(s.h) * w / h);
+    } else if (double(w) / h > aspect * 1.02)
+        rh = unsigned(double(s.w) * h / w);
+    if (rw < s.w / 2 || rh < s.h / 2)
+        return prior;
+    struct Patch {
+        Triple raw{}, target{};
+    };
+    std::vector<Patch> patches;
+    Lines lines(s);
+    auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+    for (unsigned j = 1; j < 23; ++j)
+        for (unsigned i = 1; i < 31; ++i) {
+            Patch patch;
+            for (unsigned b = 0; b < 6; ++b)
+                for (unsigned a = 0; a < 6; ++a) {
+                    double u = (i + (a + .5) / 6) / 32, v = (j + (b + .5) / 6) / 24;
+                    unsigned x = s.x + (((s.w - rw) / 2 + unsigned(rw * u)) & ~1u);
+                    unsigned y = s.y + (((s.h - rh) / 2 + unsigned(rh * v)) & ~1u);
+                    if (sony) {
+                        patch.raw[0] += lines.level(x + 1, y, 0);
+                        patch.raw[1] += .5 * (lines.level(x, y, 0) + lines.level(x + 1, y + 1, 0));
+                        patch.raw[2] += lines.level(x, y + 1, 0);
+                    } else
+                        for (unsigned c = 0; c < 3; ++c)
+                            patch.raw[c] += lines.level(x, y, c);
+                    auto pixel = guide.pixels.data() +
+                                 4 * (((h - gh) / 2 + unsigned(v * gh)) * w + (w - gw) / 2 + unsigned(u * gw));
+                    for (unsigned c = 0; c < 3; ++c)
+                        patch.target[c] += pixel[2 - c];
+                }
+            for (auto &c : patch.raw)
+                c /= 36;
+            for (auto &c : patch.target)
+                c = linear(c / (255 * 36));
+            if (*std::max_element(patch.target.begin(), patch.target.end()) < .975)
+                patches.push_back(patch);
+        }
+    if (patches.size() < 120)
+        return prior;
+    Matrix fit = prior;
+    auto error = [](const Patch &p, const Matrix &m) {
+        auto prediction = apply3(m, p.raw);
+        double sum = 0;
+        for (unsigned c = 0; c < 3; ++c)
+            sum += std::abs(std::sqrt(std::clamp(prediction[c], 0., 1.)) - std::sqrt(p.target[c]));
+        return sum / 3;
+    };
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        Matrix gram{}, cross{};
+        for (unsigned n = 0; n < patches.size(); ++n) {
+            if (n % 4 == 0)
+                continue;
+            auto &p = patches[n];
+            double weight = 1 / (.05 + p.target[1]);
+            if (pass)
+                weight *= std::min(1., .04 / std::max(.001, error(p, fit)));
+            for (unsigned r = 0; r < 3; ++r)
+                for (unsigned k = 0; k < 3; ++k) {
+                    gram[3 * r + k] += weight * p.raw[r] * p.raw[k];
+                    cross[3 * r + k] += weight * p.target[r] * p.raw[k];
+                }
+        }
+        double penalty = std::max(.0005, (gram[0] + gram[4] + gram[8]) * .00012);
+        for (unsigned i = 0; i < 9; ++i) {
+            gram[i] += penalty * identity[i];
+            cross[i] += penalty * prior[i];
+        }
+        fit = mul(cross, inverse(gram));
+        for (auto v : fit)
+            if (!std::isfinite(v) || std::abs(v) > 96)
+                return prior;
+    }
+    double before = 0, after = 0;
+    for (unsigned n = 0; n < patches.size(); n += 4) {
+        before += error(patches[n], prior);
+        after += error(patches[n], fit);
+    }
+    const auto matrix = after < before * .97 && after < .12 * ((patches.size()+3)/4) ? fit : prior;
+    // Estimate a single shared tone curve in display space. Regularize
+    // towards identity in poorly sampled regions and preserve both endpoints.
+    constexpr unsigned bins=16;
+    std::array<double,bins+1> residual{}, weight{}, knots{};
+    auto visit=[&](bool validation, auto sample) {
+        for(unsigned n=0;n<patches.size();++n) {
+            if((n%4==0)!=validation) continue;
+            auto rgb=apply3(matrix,patches[n].raw);
+            for(unsigned k=0;k<3;++k)
+                sample(srgb(float(rgb[k]))/255.,srgb(float(patches[n].target[k]))/255.);
+        }
+    };
+    visit(false,[&](double x,double y) {
+        if(x==0 || x==1) return;
+        const unsigned i=unsigned(x*bins);
+        for(unsigned k=i;k<=i+1;++k) {
+            const double w=(1-std::abs(x*bins-k))/std::max(1.,std::abs(x-y)*8);
+            residual[k]+=w*std::clamp(y-x,-.20,.20);
+            weight[k]+=w;
+        }
+    });
+    knots[bins]=1;
+    for(unsigned i=1;i<bins;++i){
+        double offset=(residual[i-1]+2*residual[i]+residual[i+1])/
+                      (24+weight[i-1]+2*weight[i]+weight[i+1]);
+        knots[i]=std::clamp(double(i)/bins+offset,knots[i-1]+.25/bins,1-.25*(bins-i)/bins);
+    }
+    auto mapped=[&](double v){
+        const auto i=std::min(unsigned(v*bins),bins-1);
+        return knots[i]+(knots[i+1]-knots[i])*(v*bins-i);
+    };
+    double baseline=0,corrected=0,bias=0,newBias=0;
+    visit(true,[&](double x,double y) {
+        bias+=x-y;newBias+=mapped(x)-y;
+        baseline+=std::abs(x-y);
+        corrected+=std::abs(mapped(x)-y);
+    });
+    const auto samples=3*((patches.size()+3)/4);
+    // Avoid a tonal change when the improvement is within quantization noise.
+    if(baseline-corrected>samples*2./255 && std::abs(newBias)<std::abs(bias) && corrected<baseline*.88 && corrected<.105*3*((patches.size()+3)/4)) {
+        for(unsigned i=0;i<curve.size();++i){
+            double x=double(i)/(curve.size()-1);
+            curve[i]=std::uint8_t(255*mapped(x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055)+.5);
+        }
+    }
+    return matrix;
+}
+void combine_pentax(Sensor& s,const std::array<std::vector<std::uint16_t>,4>& frames){
+    const unsigned w=s.width,h=s.height;
+    verify(w>=4&&h>=4&&std::uint64_t(w)*h<=40ull*1024*1024&&s.bayer&&s.channels==1&&
+           s.pattern==std::array<unsigned,4>{0,1,1,2}&&!(s.left%2||s.top%2)&&
+           !s.black.empty()&&s.white[0]>s.black[0]&&
+           std::all_of(s.black.begin(),s.black.end(),[&](double b){return b==s.black.front();}));
+    for(auto& f:frames)verify(f.size()==std::size_t(w)*h);
+    s.samples.resize(std::size_t(w)*h*3);
+    // Physical sensor positions relative to exposure zero are (0,0),
+    // (0,1), (1,1), (1,0). Reflect the last site with matching CFA phase.
+    rows(h,w,[&](unsigned first,unsigned last){
+        for(unsigned y=first;y<last;++y){
+            unsigned v=y+1<h?y+1:y-1;
+            auto dst=s.samples.data()+3*y*w;
+            for(unsigned x=0;x<w;++x,dst+=3){
+                unsigned u=x+1<w?x+1:x-1;
+                unsigned q=(y%2)*2+x%2;
+                unsigned values[4];
+                values[q]=frames[0][y*w+x];
+                values[q^2]=frames[1][v*w+x];
+                values[q^3]=frames[2][v*w+u];
+                values[q^1]=frames[3][y*w+u];
+                // A disagreement between the two green measurements can
+                // indicate motion. In that case interpolate locally from
+                // the first exposure instead of averaging moving objects.
+                if(unsigned(std::abs(int(values[1])-int(values[2])))>64+(values[1]+values[2])/12){
+                    const auto& a=frames[0];
+                    unsigned l=x?x-1:1,t=y?y-1:1;
+                    values[q^1]=(a[y*w+l]+a[y*w+u]+1)/2;
+                    values[q^2]=(a[t*w+x]+a[v*w+x]+1)/2;
+                    values[q^3]=(a[t*w+l]+a[t*w+u]+a[v*w+l]+a[v*w+u]+2)/4;
+                    if(q==1||q==2)values[q^3]=values[q];
+                }
+                dst[0]=std::uint16_t(values[0]);dst[1]=std::uint16_t((values[1]+values[2]+1)/2);
+                dst[2]=std::uint16_t(values[3]);
+            }
+        }
+    });
+    s.black_w=s.black_h=1;s.black.assign(3,double(s.black.front()));
+    s.white.fill(s.white[0]);s.channels=3;s.bayer=false;
+}
+
+Image render(const Sensor &s, const Image *guide) {
+    bool mono=!s.bayer&&s.channels==1;
+    auto transform=mono?identity:(s.stacked_rgb||s.emerald_gain!=1)?sensor_display(s):display(s.camera);
+    std::optional<Transfer> custom;
+    if(guide&&(s.stacked_rgb||s.emerald_gain!=1))
+        transform=match_camera(s,*guide,transform,custom.emplace(standard_curve()));
+    const auto &curve=custom?*custom:standard_curve();
+    std::array<float,9> m{};
+    for(unsigned i=0;i<9;++i)m[i]=static_cast<float>(transform[i]);
+    float exposure=float(std::exp2(s.camera.exposure));
+    // D1X photosites are twice as tall as they are wide. Interpolate
+    // the intermediate scanline in linear light, before the sRGB transfer.
+    const unsigned height=s.half_pitch_x?2*s.h:s.h;
+    Image out{s.w,height,{}};
+    if(s.orientation>=5)std::swap(out.width,out.height);
+    out.pixels.resize(std::size_t(s.w)*height*4);
+    std::vector<Pixel> linear;
+    // A gain map alone needs no second full-frame linear raster.
+    if(s.warp)linear.resize(std::size_t(s.w)*height);
+    std::optional<Diamond> diamond;
+    if(s.super_ccd)diamond.emplace(s);
+    // Amortize the exact double-to-float normalization over the frame.
+    // Keep per-site calibration for DNG gain maps, curves and RGBE.
+    std::vector<float> levels;
+    if(s.bayer&&!diamond&&s.black.size()==1&&!s.has_gains&&s.emerald_gain==1&&
+       s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
+        const double black=s.black[0],range=s.white[0]-black;
+        verify(range>0);
+        levels.resize(65536);
+        for(unsigned i=0;i<levels.size();++i)levels[i]=float(std::clamp((i-black)/range,0.,1.));
+    }
+    // Two black levels per row, alternating with CFA phase. Keep the
+    // same normalization and rounding as level() for every 16-bit input.
+    std::vector<float> phases;
+    if(s.bayer&&!diamond&&!s.has_gains&&s.emerald_gain==1&&s.black.size()==4&&
+       s.black_w==2&&s.black_h==2&&s.delta_h.empty()&&s.delta_v.empty()&&
+       s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
+        phases.resize(4*65536);
+        for(unsigned p=0;p<4;++p){
+            const double black=s.black[p],range=s.white[0]-black;
+            verify(range>0);
+            for(unsigned i=0;i<65536;++i)
+                phases[p*65536+i]=float(std::clamp((i-black)/range,0.,1.));
+        }
+    }
+    // Linear DNG and merged Pixel Shift can have different per-channel
+    // endpoints and response curves. Tabulate the exact level() arithmetic
+    // once, leaving spatial operations and orientation in the normal path.
+    std::array<std::vector<float>,3> channels;
+    if(!s.bayer&&!s.stacked_rgb&&!s.subsampled_rg&&s.channels>=3&&s.black.size()==s.channels&&
+       s.black_w==1&&s.black_h==1&&!s.has_gains&&s.delta_h.empty()&&s.delta_v.empty()&&
+       std::uint64_t(s.w)*s.h>=1024*1024){
+        for(unsigned c=0;c<3;++c){
+            const double black=s.black[c],range=s.white[c]-black;
+            verify(range>0);
+            channels[c].resize(65536);
+            for(unsigned i=0;i<65536;++i){
+                float v=float(std::clamp((i-black)/range,0.,1.));
+                if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
+                channels[c][i]=v;
+            }
+        }
+    }
+    // A single saturated channel can be estimated on a neutral highlight
+    // if both surviving channels agree after white balance. Do this before
+    // the color matrix so a clipped green site cannot tint the result pink.
+    const auto& neutral=s.camera.neutral;
+    const bool highlights=s.bayer&&s.camera.matrix&&!s.has_gains&&!s.inverse_radius2&&
+        !s.warp&&!s.rgb_gain.width&&s.curves[0].empty()&&
+        std::all_of(neutral.begin(),neutral.end(),[](double n){return n>=.05&&n<=8;});
+    auto recover=[&](Pixel& v){
+        if(!highlights||std::max({v[0],v[1],v[2]})<1.f)return;
+        const unsigned c=v[0]>=1?0:v[1]>=1?1:2,l=(c+1)%3,r=(c+2)%3;
+        if(v[l]>=.995f||v[r]>=.995f)return;
+        const double a=v[l]/neutral[l],b=v[r]/neutral[r];
+        const double estimate=.5*(a+b)*neutral[c];
+        if(estimate<=1)return;
+        const double weight=std::max(0.,1-25*std::abs(a-b)/(a+b));
+        v[c]=float(1+weight*std::min(estimate-1,.25));
+    };
+    rows(height,s.w,[&](unsigned begin,unsigned end){
+        Lines lines(s);
+        lines.levels=levels;lines.phases=phases;
+        unsigned radius=s.xtrans?2:1;
+        if(s.bayer&&!s.super_ccd){
+            const unsigned start=s.y+(s.half_pitch_x?begin/2:begin);
+            for(unsigned t=std::max(s.top+radius,start)-radius;t<std::min(s.bottom,start+radius);++t)
+                lines.load(t);
+        }
+        for(unsigned j=begin;j<end;++j){
+            unsigned y=s.y+(s.half_pitch_x?j/2:j);
+            if(s.bayer&&!s.super_ccd&&y+radius<s.bottom)lines.load(y+radius);
+            if(s.half_pitch_x&&y+2<s.bottom)lines.load(y+2);
+            // Foveon storage is interleaved with a constant black level.
+            // Avoid the generic per-site DNG calibration and modulo work.
+            // Hoist the orientation transform out of each camera row.
+            // Offset each pixel from the row origin so reversed scans
+            // never create a pointer before the beginning of the image.
+            const auto orientation=s.orientation;
+            const bool reverse=orientation==2||orientation==3||orientation==7||orientation==8;
+            const bool bottom=orientation==3||orientation==4||orientation==6||orientation==7;
+            const unsigned start=reverse?s.w-1:0,destination=bottom?height-1-j:j;
+            const std::ptrdiff_t step=(reverse?-4:4)*(orientation>=5?std::ptrdiff_t(out.width):1);
+            auto first=out.pixels.data()+4*(orientation>=5?std::size_t(start)*out.width+destination:
+                                                          std::size_t(destination)*out.width+start);
+            auto write=[&](unsigned i,const Pixel& v){
+                auto dst=first+step*i;
+                for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                dst[3]=255;
+            };
+            if (s.stacked_rgb) {
+                const auto pixels = s.samples.data();
+                const float black = float(s.black[0]), scale = 1.f / float(s.white[0] - black);
+                auto row = [&](unsigned r) { return pixels + 3 * std::size_t(r) * s.width; };
+                auto level = [&](unsigned v) { return std::clamp((float(v) - black) * scale, 0.f, 1.f); };
+                auto src=row(y)+3*s.x;
+                if(!s.subsampled_rg){
+                    for(unsigned i=0;i<s.w;++i,src+=3)
+                        write(i,{level(src[0]),level(src[1]),level(src[2])});
+                    continue;
+                }
+                // Quattro stores red and green on an even two-pixel grid.
+                // Carry the right column into the next pair. At a horizontal
+                // or vertical midpoint there are only two different sites.
+                struct Site { float r,g; int blue; };
+                auto load=[&](const std::uint16_t* p){return Site{level(p[0]),level(p[1]),p[2]};};
+                const int threshold=std::max(4,int((s.white[0]-black)/32));
+                auto guide=[](float average,float nearest){
+                    return std::abs(nearest-average)>.015625f?nearest:average;
+                };
+                auto midpoint=[&](Site a,Site b,int blue,bool horizontal){
+                    // Keep the order of the four-tap sum for exact rounding.
+                    auto mean=[&](float l,float r){
+                        return horizontal?.25f*(l+r+l+r):.25f*(l+l+r+r);
+                    };
+                    Pixel v{mean(a.r,b.r),mean(a.g,b.g),level(blue)};
+                    const auto left=std::abs(a.blue-blue),right=std::abs(b.blue-blue);
+                    if(4*std::min(left,right)+threshold<std::max(left,right)){
+                        const auto& nearest=left<right?a:b;
+                        v[0]=guide(v[0],nearest.r);v[1]=guide(v[1],nearest.g);
+                    }
+                    return v;
+                };
+                auto center=[&](Site a,Site b,Site c,Site d,int blue){
+                    Pixel v{.25f*(a.r+b.r+c.r+d.r),.25f*(a.g+b.g+c.g+d.g),level(blue)};
+                    auto l=std::abs(a.blue-blue),r=std::abs(b.blue-blue);
+                    auto u=std::abs(c.blue-blue),z=std::abs(d.blue-blue);
+                    int nearValue=std::min({l,r,u,z}),farValue=std::max({l,r,u,z});
+                    if(4*nearValue+threshold<farValue){
+                        // Require contrast in the sparse layer too. A
+                        // blue-only edge must not invent red or green.
+                        float red=0,green=0,n=0;
+                        auto include=[&](Site site,int distance){
+                            if(distance<=nearValue+threshold/2){red+=site.r;green+=site.g;n+=1;}
+                        };
+                        include(a,l);include(b,r);include(c,u);include(d,z);
+                        v[0]=guide(v[0],red/n);v[1]=guide(v[1],green/n);
+                    }
+                    return v;
+                };
+                // The X3F reader checks even origins and storage dimensions.
+                auto top=row(y&~1u)+3*s.x;
+                auto l=load(top);
+                if(!(y&1)){
+                    for(unsigned i=0;i<s.w;i+=2){
+                        write(i,{l.r,l.g,level(l.blue)});
+                        if(i+1==s.w)break;
+                        auto r=s.x+i+2<s.width?load(top+3*i+6):l;
+                        write(i+1,midpoint(l,r,src[3*i+5],true));
+                        l=r;
+                    }
+                }else{
+                    auto bottom=row(std::min(y+1,s.height-2))+3*s.x;
+                    auto u=load(bottom);
+                    for(unsigned i=0;i<s.w;i+=2){
+                        write(i,midpoint(l,u,src[3*i+2],false));
+                        if(i+1==s.w)break;
+                        auto r=s.x+i+2<s.width?load(top+3*i+6):l;
+                        auto z=s.x+i+2<s.width?load(bottom+3*i+6):u;
+                        write(i+1,center(l,r,u,z,src[3*i+5]));
+                        l=r;u=z;
+                    }
+                }
+                continue;
+            }
+            // Ordinary Bayer rows share their interpolation neighbourhood.
+            // Keep the original float operation order and the same transfer LUT.
+            if(s.bayer&&!diamond&&!s.half_pitch_x&&!s.inverse_radius2&&!s.rgb_gain.width&&linear.empty()){
+                if(s.xtrans){
+                    for(unsigned i=0;i<s.w;++i){
+                        auto v=lines.fuji(s.x+i,y);
+                        recover(v);write(i,v);
+                    }
+                    continue;
+                }
+                auto a=lines.line(y==s.top?y+1:y-1);
+                auto b=lines.line(y);
+                auto d=lines.line(y+1==s.bottom?y-1:y+1);
+                if(orientation==1){
+                    auto dst=first;
+                    for(unsigned i=0;i<s.w;++i,dst+=4){
+                        auto v=lines.bayer(s.x+i,y,a,b,d);
+                        recover(v);
+                        for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                        dst[3]=255;
+                    }
+                    continue;
+                }
+                // The chromatic site and its horizontal green neighbour
+                // always alternate, including odd active-area offsets.
+                const unsigned phase=((y-s.top)&1)*2+((s.x-s.left)&1);
+                auto pair=[&]<int c>(){
+                    unsigned i=0;
+                    auto green=[&](){auto v=lines.bayer<1,c>(s.x+i,y,a,b,d);recover(v);write(i++,v);};
+                    auto color=[&](){auto v=lines.bayer<c>(s.x+i,y,a,b,d);recover(v);write(i++,v);};
+                    if(s.pattern[phase]==1)green();
+                    while(i+1<s.w){color();green();}
+                    if(i<s.w)color();
+                };
+                const auto c=s.pattern[phase]==1?s.pattern[phase^1]:s.pattern[phase];
+                if(!c)pair.template operator()<0>();
+                else pair.template operator()<2>();
+                continue;
+            }
+            for(unsigned i=0;i<s.w;++i){
+                unsigned x=s.x+i;
+                Pixel v{};
+                if(diamond)v=diamond->sample(i,j);
+                else if(s.bayer)v=s.xtrans?lines.fuji(x,y):lines.mosaic(x,y);
+                else if(!channels[0].empty()){
+                    const auto src=s.samples.data()+(std::size_t(y)*s.width+x)*s.channels;
+                    for(unsigned c=0;c<3;++c)v[c]=channels[c][src[c]];
+                }
+                else if(mono)v.fill(lines.level(x,y,0)*exposure);
+                else for(unsigned c=0;c<3;++c)v[c]=lines.level(x,y,c);
+                recover(v);
+                if(s.half_pitch_x&&(j&1)&&y+1<s.bottom){
+                    auto next=lines.mosaic(x,y+1);
+                    for(unsigned k=0;k<3;++k)v[k]=.5f*(v[k]+next[k]);
+                }
+                if(s.inverse_radius2){
+                    double dx=x+.5-s.center_x,dy=y+.5-s.center_y;
+                    double r=(dx*dx+dy*dy)*s.inverse_radius2;
+                    double gain=0;
+                    for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
+                    for(auto& channel:v)channel=std::clamp(channel*float(1+gain),0.f,1.f);
+                }
+                if(s.rgb_gain.width&&!s.warp){
+                    rgb_gain(s,x-s.left+.5,y-s.top+.5,v);
+                    const auto o=s.orientation;
+                    unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i,t=(o==3||o==4||o==6||o==7)?height-1-j:j;
+                    if(o>=5)std::swap(u,t);
+                    auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+                    for(unsigned c=0;c<3;++c)
+                        dst[2-c]=srgb(float(transform[3*c]*v[0]+transform[3*c+1]*v[1]+transform[3*c+2]*v[2]));
+                    dst[3]=255;
+                    continue;
+                }
+                if(!linear.empty()){
+                    linear[std::size_t(j)*s.w+i]=v;
+                    continue;
+                }
+                auto o=s.orientation;
+                unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i;
+                unsigned t=(o==3||o==4||o==6||o==7)?height-1-j:j;
+                if(o>=5)std::swap(u,t);
+                auto p=out.pixels.data()+(std::size_t(t)*out.width+u)*4;
+                for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                p[3]=255;
+            }
+        }
+    });
+    if(!linear.empty())rectify(s,linear,s.w,height,out);
+    return out;
+}
+}

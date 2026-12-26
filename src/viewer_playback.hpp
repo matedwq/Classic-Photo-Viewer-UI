@@ -1,0 +1,51 @@
+#pragma once
+#include "scene.hpp"
+#include "svg.hpp"
+#include "jxl.hpp"
+#include "heif_playback.hpp"
+#include "avif_playback.hpp"
+#include "apng_playback.hpp"
+#include "gif_playback.hpp"
+#include "webp_playback.hpp"
+#include <variant>
+#include <chrono>
+
+namespace cpv {
+// Anchor the next deadline to presentation time, not decode completion.
+// Absorb normal jitter. Rebase after a missed interval rather than flashing
+// through the backlog, keeping the newly displayed frame for its duration.
+template<class Clock,class D,class N>
+auto frame_deadline(std::chrono::time_point<Clock,D> previous,
+                    std::chrono::time_point<Clock,N> now,std::chrono::nanoseconds duration){
+    auto target=previous+duration;
+    if(target>now)return target;
+    if(now-target>=duration)return now+duration;
+    return decltype(target){now};
+}
+class ViewerPlayback {
+    std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::HeifPlayback,cpv::SvgPlayback,cpv::ScenePlayback> model_;
+public:
+    explicit ViewerPlayback(cpv::ScenePlayback&& a):model_(std::move(a)){}
+    explicit ViewerPlayback(cpv::SvgPlayback&& a):model_(std::move(a)){}
+    explicit ViewerPlayback(cpv::HeifPlayback&& a):model_(std::move(a)){}
+    explicit ViewerPlayback(cpv::AvifPlayback&& a):model_(std::move(a)){}
+    explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
+    explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
+    explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
+    explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
+    const cpv::GifPlayback* gif() const noexcept{return std::get_if<cpv::GifPlayback>(&model_);}
+    const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
+    std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
+    std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
+    bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}
+    std::uint32_t delay_ms() const noexcept{return std::visit([](const auto& p){return p.delay_ms();},model_);}
+    // Preserve sub-millisecond durations until the platform timer is armed.
+    std::uint64_t presentation_ns() const noexcept {
+        if(const auto* apng=std::get_if<ApngPlayback>(&model_))return apng->presentation_ns();
+        if(const auto* scene=std::get_if<ScenePlayback>(&model_))return scene->presentation_ns();
+        const auto ms=delay_ms();
+        return std::uint64_t(ms<10?10:ms)*1000000;
+    }
+    bool advance(){return std::visit([](auto& p){return p.advance();},model_);}
+};
+}
