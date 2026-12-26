@@ -1,4 +1,5 @@
 #include "av1_raster_prediction.hpp"
+#include "decode_policy.hpp"
 #include "av1_intra_prediction.hpp"
 #include "av1_filter_intra.hpp"
 #include "av1_directional_prediction.hpp"
@@ -41,7 +42,30 @@ Av1RasterPredictionResult av1_predict_raster_intra(const Av1PredictionPlane& p,
         ready(px,y-1);
         return p.saved_top.empty()?p.pixels[std::size_t(y-1)*p.stride+px]:p.saved_top[px];
     };
-    std::array<std::uint16_t,128> top{},left{};
+    if(!coded&&!delta&&!decode_policy.scalar){
+        // DC needs only the nominal edges. Keep the readiness and range
+        // checks on permitted extension samples and the corner as well.
+        unsigned used=0,sum=0,mask=ht&&hl?get_top(x-1):0;
+        auto add=[&](unsigned count,unsigned nominal,auto load){
+            if(!count)return;
+            const auto n=std::min(count,nominal);
+            for(unsigned i=0;i<n;++i){
+                auto value=load(i);
+                sum+=value;mask|=value;
+            }
+            if(n<nominal)sum+=(nominal-n)*load(n-1);
+            for(unsigned i=n;i<count;++i)mask|=load(i);
+            used+=nominal;
+        };
+        add(nt,w,[&](unsigned i){return get_top(x+i);});
+        add(nl,h,[&](unsigned i){return get(x-1,y+i);});
+        if(mask>>depth)throw std::runtime_error("AV1 edge sample range");
+        auto dc=used?(sum+used/2)/used:1u<<(depth-1);
+        std::fill(dst.begin(),dst.end(),static_cast<std::uint16_t>(dc));
+        using M=Av1PreparedMode;
+        return {ht?(hl?M::dc:M::dc_top):(hl?M::dc_left:M::dc_mid),0};
+    }
+    std::array<std::uint16_t,128> top,left;
     for(unsigned i=0;i<nt;++i)top[i]=get_top(x+i);
     for(unsigned i=0;i<nl;++i)left[i]=get(x-1,y+i);
     const auto corner=ht&&hl?get_top(x-1):std::uint16_t{};

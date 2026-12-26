@@ -56,15 +56,19 @@ template <class T> auto hash(const T &image) {
 }
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
     using namespace cpv;
+    const bool large=argc==2&&std::strcmp(argv[1],"--large-flat-stream")==0;
+    if(argc!=1&&!large)return 2;
+    ThumbnailLimits limits;
+    limits.large_flat_stream=large;
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
 #endif
     std::vector<std::uint8_t> bytes;
     std::array<std::uint8_t, 8192> block;
     while (auto n=std::fread(block.data(),1,block.size(),stdin)) {
-        if (bytes.size()+n>128u*1024*1024) return 2;
+        if (bytes.size()+n>(large?384u:128u)*1024*1024) return 2;
         bytes.insert(bytes.end(),block.begin(),block.begin()+n);
     }
     if (std::ferror(stdin) || bytes.empty()) return 2;
@@ -82,7 +86,7 @@ int main() {
         stream.b=bytes;
         start=Clock::now();
         try {
-            auto result=decode_thumbnail_stream(stream,edge);
+            auto result=decode_thumbnail_stream(stream,edge,limits);
             auto& image=result.bitmap;
             if (std::max(image.width,image.height)>edge) return 2;
             std::cout<<' '<<image.width<<"x"<<image.height<<' '<<hash(image)<<' '<<elapsed(start);

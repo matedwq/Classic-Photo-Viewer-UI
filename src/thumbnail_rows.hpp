@@ -37,7 +37,7 @@ class ThumbnailRows {
         dispatch_group_t group=lane.count()>1?dispatch_group_create():nullptr;
         std::vector<std::uint8_t> data;
         ThumbnailRows* owner{};
-        unsigned first{},last{},target{};
+        unsigned first{},target{},end{};
         void join(){
             if(group)dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
         }
@@ -47,19 +47,24 @@ class ThumbnailRows {
         }
     };
     std::unique_ptr<Pending> pending;
+    unsigned batchFirst=0,batchTarget=0;
     template<unsigned Step,bool Alpha>
-    void enqueue(unsigned first,unsigned last){
+    void enqueue(unsigned first,unsigned target,unsigned end){
         auto& job=*pending;
         job.join();
         job.data.swap(strip);
-        job.owner=this;job.first=first;job.last=last;job.target=dy;
+        job.owner=this;job.first=first;job.target=target;job.end=end;
         dispatch_group_async_f(job.group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),
                                &job,[](void* argument){
             auto& current=*static_cast<Pending*>(argument);
             auto& r=*current.owner;
             // All storage, including the column sums, is preallocated.
-            r.vertical<Step,false,Alpha>(current.data.data(),r.width*Step,current.first,
-                current.last,current.target,r.columnScratch,&r.out.has_alpha);
+            const unsigned stride=r.width*Step;
+            for(auto t=current.target;t<current.end;++t){
+                const unsigned a=t*r.height/r.out.height,b=((t+1)*r.height-1)/r.out.height;
+                r.vertical<Step,false,Alpha>(current.data.data()+(a-current.first)*stride,
+                    stride,a,b,t,r.columnScratch,&r.out.has_alpha);
+            }
         });
     }
 #endif
@@ -108,41 +113,69 @@ public:
         integrate<Step,Alpha>(bytes,y,dy,sums,out.has_alpha);
         ++y;
     }
-    // Native PNG rows arrive in order. Hold just one vertical footprint
-    // (including the shared boundary scanline), never a second full raster.
+    // Native PNG rows arrive in order. Keep the fractional boundary
+    // scanline between strips, with a bounded pair of buffers on Apple.
     template<unsigned Step,bool Alpha>
     void png_row(std::span<const std::uint8_t> line){
 #ifdef CPV_ARM64
         constexpr unsigned maxStrip=2u<<20;
         const auto stride=width*Step;
         const auto capacity=(height+out.height-1)/out.height+1;
-        if(!decode_policy.scalar && width>=4*out.width && height>=4*out.height &&
+#ifdef __APPLE__
+        // Each of the two interior sums receives at most ceil(n/2)
+        // columns. Widen both before combining colour times alpha.
+        constexpr unsigned ratio=2;
+        const unsigned group=Alpha?(width/out.width+1)/2:width/out.width;
+#else
+        constexpr unsigned ratio=4;
+        const unsigned group=width/out.width;
+#endif
+        if(!decode_policy.scalar && width>=ratio*out.width && height>=ratio*out.height &&
            height<=256*out.height && Wide(capacity)*stride<=maxStrip &&
-           Wide(width/out.width)*height<=(Alpha?65536u:16777216u) && height<=65536){
+           Wide(group)*height<=(Alpha?65536u:16777216u) && height<=65536){
             cancel.check();
             if(y>=height||dy>=out.height||line.size()!=stride)
                 throw ThumbnailError(ThumbnailFailure::invalid,"Invalid PNG row");
             if(strip.empty()){
-                strip.resize(capacity*stride);
+                unsigned count=capacity;
 #ifdef __APPLE__
                 if(!decode_policy.serial&&Wide(width)*height>=2097152&&
                    capacity*stride<=maxStrip/2){
                     pending=std::make_unique<Pending>();
                     if(pending->group){
-                        pending->data.resize(strip.size());
+                        // Amortise a dispatch across complete destination
+                        // rows. Never exceed the original 2 MiB strip cap.
+                        count=std::max(capacity,std::min(height/2,(maxStrip/2)/stride));
+                        pending->data.resize(count*stride);
                         columnScratch.resize(width*4);
                     }
                 }
 #endif
+                strip.resize(count*stride);
             }
             const auto first=dy*height/out.height,last=((dy+1)*height-1)/out.height;
+#ifdef __APPLE__
+            if(pending&&pending->group){
+                auto* dest=strip.data()+(y-batchFirst)*stride;
+                std::copy_n(line.data(),stride,dest);
+                if(y==last){
+                    ++dy;
+                    const auto next=dy*height/out.height;
+                    if(dy==out.height||next-batchFirst+capacity>strip.size()/stride){
+                        enqueue<Step,Alpha>(batchFirst,batchTarget,dy);
+                        batchTarget=dy;
+                        batchFirst=next;
+                        // dest now belongs to the read-only worker buffer.
+                        if(next==y)std::copy_n(dest,stride,strip.data());
+                    }
+                }
+                ++y;
+                return;
+            }
+#endif
             auto* dest=strip.data()+(y-first)*stride;
             std::copy_n(line.data(),stride,dest);
             if(y==last){
-#ifdef __APPLE__
-                if(pending&&pending->group)enqueue<Step,Alpha>(first,last);
-                else
-#endif
                 vertical<Step,false,Alpha>(strip.data(),stride,first,last,dy,columnScratch,&out.has_alpha);
                 ++dy;
                 if(dy<out.height && dy*height/out.height==y)
@@ -251,14 +284,17 @@ private:
                 interior=vaddq_u32(interior,vld1q_u32(scratch.data()+4*x));
                 other=vaddq_u32(other,vld1q_u32(scratch.data()+4*x+4));
             }
-            interior=vaddq_u32(interior,other);
             if(x<c.last)interior=vaddq_u32(interior,vld1q_u32(scratch.data()+4*x));
-            auto finish=[&](uint32x2_t l,uint32x2_t r,uint32x2_t mid){
+            auto finish=[&](uint32x2_t l,uint32x2_t r,uint32x2_t mid,uint32x2_t second){
                 auto pair=vmlal_n_u32(vmull_n_u32(l,c.left),r,c.right);
-                return vmlal_n_u32(pair,mid,out.width);
+#ifdef __APPLE__
+                if constexpr(Alpha)
+                    return vmlal_n_u32(vmlal_n_u32(pair,mid,out.width),second,out.width);
+#endif
+                return vmlal_n_u32(pair,vadd_u32(mid,second),out.width);
             };
-            auto lo=finish(vget_low_u32(a),vget_low_u32(b),vget_low_u32(interior));
-            auto hi=finish(vget_high_u32(a),vget_high_u32(b),vget_high_u32(interior));
+            auto lo=finish(vget_low_u32(a),vget_low_u32(b),vget_low_u32(interior),vget_low_u32(other));
+            auto hi=finish(vget_high_u32(a),vget_high_u32(b),vget_high_u32(interior),vget_high_u32(other));
             const auto& divide=Alpha?weighted:opaque;
             dst[0]=divide(vgetq_lane_u64(lo,0));dst[1]=divide(vgetq_lane_u64(lo,1));
             dst[2]=divide(vgetq_lane_u64(hi,0));

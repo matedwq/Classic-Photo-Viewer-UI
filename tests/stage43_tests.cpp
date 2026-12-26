@@ -1,6 +1,7 @@
 #include "artwork_test_zip.hpp"
 #include "av1_inverse_transform.hpp"
 #include "av1_coeff_scan.hpp"
+#include "av1_raster_prediction.hpp"
 #include "decode_policy.hpp"
 #include "deflate.hpp"
 #include "image_decode.hpp"
@@ -193,13 +194,32 @@ void streamedPng(){
     }
     chunk(b,"IDAT",deflate::encode_zlib(scan,4,deflate::BlockMode::stored));
     chunk(b,"IEND",{});
-    auto result=decode_thumbnail(b,251).bitmap;
-    auto policy=decode_policy;policy.scalar=true;policy.serial=true;
-    ScopedDecodePolicy scope(policy);
-    auto reference=decode_thumbnail(b,251).bitmap;
-    expect(reference.pixels==result.pixels&&reference.has_alpha&&result.has_alpha,"PNG streaming parity");
+    for(unsigned edge:{32,251,789}){
+        auto result=decode_thumbnail(b,edge).bitmap;
+        auto policy=decode_policy;policy.scalar=true;policy.serial=true;
+        ScopedDecodePolicy scope(policy);
+        auto reference=decode_thumbnail(b,edge).bitmap;
+        expect(reference.pixels==result.pixels&&reference.has_alpha&&result.has_alpha,"PNG streaming parity");
+    }
 }
 void transforms(){
+    for(unsigned d:{8,10,12}){
+        std::array<std::uint16_t,24*24> samples;
+        std::array<std::uint8_t,36> ready;
+        ready.fill(1);
+        for(unsigned i=0;i<samples.size();++i)samples[i]=std::uint16_t((i*617u)&((1u<<d)-1));
+        Av1PredictionPlane plane{samples,24,24,24,ready,0,0,24,24,{}};
+        for(unsigned x:{0,4,20})for(unsigned y:{0,4,20}){
+            std::array<std::uint16_t,128> a,b;
+            auto predict=[&](auto& out){return av1_predict_raster_intra(
+                plane,d,x,y,16,8,0,0,true,true,false,false,out);};
+            const auto fast=predict(a);
+            auto policy=decode_policy;policy.scalar=true;
+            ScopedDecodePolicy scope(policy);
+            const auto ref=predict(b);
+            expect(a==b&&fast.mode==ref.mode&&fast.angle==ref.angle,"AV1 DC edge prediction");
+        }
+    }
     for(unsigned d:{8,10,12})for(unsigned i=0;i<19;++i){
         auto g=av1_coeff_geometry(i);
         unsigned w=g.width,h=g.height,side=std::max(w,h);
