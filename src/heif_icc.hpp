@@ -7,6 +7,13 @@
 namespace cpv {
 // Normalized source samples to linear sRGB for higher precision decoders.
 struct RgbLut;
+// Straight ink coverage, 0 for paper and 1 for solid ink. Store only BGR.
+struct CmykIcc {
+    std::shared_ptr<const RgbLut> lut;
+    explicit operator bool()const noexcept{return bool(lut);}
+    void store(std::uint8_t* dst,double c,double m,double y,double k)const;
+};
+CmykIcc read_cmyk_icc(std::span<const std::uint8_t> bytes);
 // Assemble complete, ordered APP2 ICC chunks, including out-of-order streams.
 std::vector<std::uint8_t> jpeg_profile(std::span<const std::uint8_t> bytes);
 void manage_jpeg(Image& image,std::span<const std::uint8_t> bytes);

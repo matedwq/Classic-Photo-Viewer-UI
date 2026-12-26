@@ -225,6 +225,7 @@ struct Decoder {
     IndexedJpeg* indexing{};
     const Window* crop{};
     Cursor c;
+    const CmykIcc* tiffInk{};
     std::array<std::array<unsigned,64>,4> quant{};
     std::array<bool,4> haveQuant{},wideQuant{};
     std::array<Huffman,4> dc{},ac{};
@@ -979,6 +980,13 @@ struct Decoder {
             if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
                 fail("JPEG unsupported four-component color layout");
         }
+#ifdef CPV_PIXEL_OPS
+        CmykIcc ink;
+        if(ncomp==4&&!blp){
+            if(!tiff)ink=read_cmyk_icc(jpeg_profile(c.data));
+            else if(tiffPhoto==5&&tiffInk)ink=*tiffInk;
+        }
+#endif
         const unsigned outw=outputWidth(),outh=outputHeight();
         const bool shared=comp[0].sharedRow;
         Image out{outw,outh,{}};
@@ -1049,6 +1057,18 @@ struct Decoder {
                     else if(ncomp==4){
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
                         if(blp){d[0]=a;d[1]=b;d[2]=z;d[3]=k;continue;}
+#ifdef CPV_PIXEL_OPS
+                        if(ink){
+                            if(!tiff&&adobe==2){
+                                const int cb=int(b)-128,cr=int(z)-128;
+                                ink.store(d,sample(a+1.402*cr)/255.,sample(a-.344136*cb-.714136*cr)/255.,
+                                          sample(a+1.772*cb)/255.,(255-k)/255.);
+                            }else if(!tiff&&adobe==0)
+                                ink.store(d,(255-a)/255.,(255-b)/255.,(255-z)/255.,(255-k)/255.);
+                            else ink.store(d,a/255.,b/255.,z/255.,k/255.);
+                            d[3]=255;continue;
+                        }
+#endif
                         if(tiff&&tiffPhoto==5){
                             // TIFF Separated uses normal ink amounts, independent of APP14.
                             const auto black=static_cast<Byte>(255-k);
@@ -1324,10 +1344,10 @@ Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominat
     return image;
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
-                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio){
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio,const CmykIcc* ink){
     if(bytes.size()<4||bytes.size()>budget||tables.size()>1024u*1024u)fail("TIFF JPEG input");
     Decoder d(bytes);d.tiff=true;d.tiffWidth=width;d.tiffHeight=height;d.tiffPhoto=photo;
-    d.tiffStudio=studio;d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
+    d.tiffInk=ink;d.tiffStudio=studio;d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
     return d.run();
 }
 }

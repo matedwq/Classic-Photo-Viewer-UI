@@ -24,6 +24,47 @@ struct Selection {
     int r, g, b, a;
     Str label;
 };
+// Derive RGB -> XYZ once per part, then adapt its white to D65. Keep
+// imaginary primaries (negative y is valid in some scene-linear spaces).
+using Colour = std::array<double,3>;
+using Matrix3 = std::array<Colour,3>;
+Colour transform(const Matrix3& m,Colour v){
+    Colour out{};
+    for(unsigned i=0;i<3;++i)out[i]=m[i][0]*v[0]+m[i][1]*v[1]+m[i][2]*v[2];
+    return out;
+}
+bool deriveGamut(B data,Matrix3& result){
+    auto xy=[&](unsigned i){return double(std::bit_cast<float>(dword(data,4*i,true)));};
+    Matrix3 rgb{};
+    for(unsigned i=0;i<3;++i){
+        double x=xy(i*2),y=xy(i*2+1);
+        rgb[i]={x,y,1-x-y};
+    }
+    const double x=xy(6),y=xy(7);
+    if(!(x>0&&y>1e-6&&x+y<1))return false;
+    const Colour white{x/y,1,(1-x-y)/y};
+    auto det=[](Colour a,Colour b,Colour c){
+        return a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]);
+    };
+    const double volume=det(rgb[0],rgb[1],rgb[2]);
+    if(!(std::abs(volume)>1e-8))return false;
+    constexpr Matrix3 bradford{{{.8951,.2664,-.1614},{-.7502,1.7135,.0367},{.0389,-.0685,1.0296}}};
+    constexpr Matrix3 inverse{{{.9869929,-.1470543,.1599627},{.4323053,.5183603,.0492912},{-.0085287,.0400428,.9684867}}};
+    constexpr Matrix3 toRGB{{{3.24096994,-1.53738318,-.49861076},{-.96924364,1.8759675,.04155506},{.05563008,-.20397696,1.05697151}}};
+    const auto from=transform(bradford,white),to=transform(bradford,{.3127/.329,1,.3583/.329});
+    for(double value:from)if(!(value>1e-6))return false;
+    for(unsigned c=0;c<3;++c){
+        double scale=det(white,rgb[(c+1)%3],rgb[(c+2)%3])/volume;
+        auto cone=transform(bradford,rgb[c]);
+        for(unsigned j=0;j<3;++j)cone[j]*=scale*to[j]/from[j];
+        auto column=transform(toRGB,transform(inverse,cone));
+        for(unsigned j=0;j<3;++j){
+            if(!(std::abs(column[j])<32))return false;
+            result[j][c]=column[j];
+        }
+    }
+    return true;
+}
 struct Header {
     unsigned w{}, h{}, tw{}, th{}, levelMode{}, codec = 255, stride{}, rows{}, depth{}, chunks{}, index{};
     int ymin{}, z = -1;
@@ -34,6 +75,7 @@ struct Header {
     Str partName;
     bool gray = false, multi = false, deep = false, subsampled = false;
     unsigned gamut = 0;
+    Matrix3 custom{};
     bool acesContainer=false;
     void layout(B data) {
         Reader list{data};
@@ -162,6 +204,9 @@ struct Header {
                    close(2,.1596f)&&close(3,.8404f)&&close(4,.0366f)&&close(5,.0001f)){
                     gamut=6; // linear ProPhoto primaries with D50 white
                 }
+                const bool srgb=close(0,.64f)&&close(1,.33f)&&close(2,.30f)&&close(3,.60f)&&
+                    close(4,.15f)&&close(5,.06f)&&close(6,.3127f)&&close(7,.329f);
+                if(!gamut&&!srgb&&type=="chromaticities"&&deriveGamut(data,custom))gamut=7;
             } else if (key == "acesImageContainerFlag" && data.size() == 4 && dword(data, 0, true) == 1)
                 acesContainer=true;
             else if (key == "dataWindow") {
@@ -235,7 +280,10 @@ struct Header {
             display.store(p,2.03408f*r-.72733f*g-.30675f*b,
                           -.22881f*r+1.23173f*g-.00292f*b,
                           -.00857f*r-.15329f*g+1.16186f*b,a);
-        else
+        else if(gamut==7){
+            const auto rgb=transform(custom,{r,g,b});
+            display.store(p,float(rgb[0]),float(rgb[1]),float(rgb[2]),a);
+        }else
             display.store(p, r, g, b, a);
     }
 };
@@ -730,6 +778,7 @@ Image exr(B b, ProfessionalInfo &info, bool render, unsigned edge, ProfessionalV
             : hdr.gamut == 4 ? "Linear BT.2020"
             : hdr.gamut == 5 ? "Linear Adobe RGB"
             : hdr.gamut == 6 ? "Linear ProPhoto"
+            : hdr.gamut == 7 ? "Custom linear RGB"
             : hdr.subsampled ? "Y RY BY"
             : hdr.gray       ? "Single channel"
                              : "Linear RGB",

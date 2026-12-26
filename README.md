@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.4/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.4/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.4/ClassicPhotoViewer-1.3.4-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.5/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.5/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.3.5/ClassicPhotoViewer-1.3.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -103,6 +103,10 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 | Paint.NET and Aseprite | `.pdn` `.ase` `.aseprite` |
 | GIMP brushes and patterns, Photoshop brushes | `.gbr` `.gih` `.pat` `.abr` |
 
+### Colour and HDR
+
+The viewer reads embedded RGB and grayscale profiles and supports CMYK printer profiles with compatible lookup tables in JPEG, TIFF, JPEG XR and boxed JPEG 2000 images. Without a usable ink profile, colours are approximate. Supported Ultra HDR JPEG gain maps and PQ or HLG images can use a linear HDR surface when the display and operating system allow it. SDR output and thumbnails are available on standard displays. OpenEXR can use the saved chromaticities and white point.
+
 ### HDR, film and textures
 
 | Format or family | Extensions |
@@ -152,4 +156,4 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.4_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage39-1.3.4/docs/STAGE_39.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.3.5_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage40-1.3.5/docs/STAGE_40.md) · [License](LICENSE)

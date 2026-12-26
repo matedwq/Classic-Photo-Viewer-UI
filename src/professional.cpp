@@ -332,10 +332,14 @@ Xt readXt(B b){
         }
         require(seq==1&&size==8+payload.size());
         if(match(type,"ftyp")){
-            require(!brand&&payload.size()==12&&match(payload,"jpxt"));
-            auto code=payload.subspan(8);
-            xt.floating=match(code,"xrad");
-            require(xt.floating||match(code,"irfp"));
+            require(!brand&&payload.size()>=12&&payload.size()%4==0&&match(payload,"jpxt"));
+            bool integer=false;
+            for(Size i=8;i<payload.size();i+=4){
+                auto code=payload.subspan(i,4);
+                xt.floating|=match(code,"xrad");
+                integer|=match(code,"irfp");
+            }
+            require(integer!=xt.floating);
             brand=true;
         }else if(match(type,"TONE")){
             require(xt.tone.empty()&&payload.size()==513&&payload[0]==8);
@@ -554,7 +558,12 @@ Gain gainMetadata(B b) {
         Size entry=dword(mp,p+8,le);
         Size len=dword(mp,entry+20,le);
         Size start=Size(mp.data()-b.data())+dword(mp,entry+24,le);
-        require(start>=2 && word(b,start-2)==0xffd9 && len<=64u*1024*1024);
+        // MP offsets are authoritative. Accept zero padding for alignment,
+        // but never search entropy data for an unreferenced second SOI.
+        require(start<=b.size()&&len<=64u*1024*1024);
+        Size end=start;
+        while(end>2&&start-end<4096&&!b[end-1])--end;
+        require(end>=2&&word(b,end-2)==0xffd9);
         g.data=part(b,start,len);
         break;
     }
@@ -608,7 +617,7 @@ Image gainImage(B b,ProfessionalView view) {
     }
     bool base=false;
     auto src=phone?decode_heif_image_primary(b,&base):decode_jpeg(b);
-    if(!view.linear && !view.shoulder && view.exposure==1){
+    if(!g.reverse && !view.linear && !view.shoulder && view.exposure==1){
         if(!phone&&!g.icc.empty())manage_jpeg(src,b);
         return src;
     }
@@ -617,7 +626,7 @@ Image gainImage(B b,ProfessionalView view) {
     if(phone){
         g=phoneGain(b,&gain,&maximum);
         if(!maximum){phone=false;maximum=255;}
-    }else if(g.weight(view.headroom)!=0)gain=decode_jpeg(g.data);
+    }else if(g.weight(view.linear||view.shoulder?view.headroom:1.f)!=0)gain=decode_jpeg(g.data);
     require(gain.width<=src.width && gain.height<=src.height);
     // All source channels are consumed before writing the output pixel.
     Display display(src,view);
@@ -642,8 +651,9 @@ Image gainImage(B b,ProfessionalView view) {
         double v=std::clamp((i+.5)*m/n-.5,0.,double(m-1));
         return Sample{unsigned(v),std::min(unsigned(v)+1,m-1),float(v-unsigned(v))};
     };
-    const float weight=g.weight(view.headroom);
-    std::vector<Sample> columns(weight==0?0:src.width);
+    const float weight=g.weight(view.linear||view.shoulder?view.headroom:1.f);
+    const bool direct=weight!=0&&gain.width==src.width&&gain.height==src.height&&!phone;
+    std::vector<Sample> columns(weight==0||direct?0:src.width);
     for(unsigned x=0;x<columns.size();++x)columns[x]=sample(x,src.width,gain.width);
     // One gain sample and exponent per pixel when the map and
     // the three transfer functions are identical.
@@ -656,11 +666,21 @@ Image gainImage(B b,ProfessionalView view) {
         }
         return false;
     }()));
+    // At 1:1 the interpolation fractions are exactly zero. Tabulate every
+    // possible code with the same transfer and exponent, without quantizing.
+    auto multiplier=[&](unsigned c,float t){
+        const auto k=g.channels[c];
+        if(k.gamma!=1)t=std::pow(t,1/k.gamma);
+        return std::exp2(weight*std::lerp(k.lo,k.hi,t));
+    };
+    std::array<std::array<float,256>,3> factors;
+    if(direct)for(unsigned c=0;c<(shared?1u:3u);++c)
+        for(unsigned i=0;i<256;++i)factors[c][i]=multiplier(c,i/255.f);
     heif_parallel_for(0,src.height,Size(src.width)*src.height>=262144?4:1,[&](Size rowIndex){
         const unsigned y=unsigned(rowIndex);
-        auto v=weight==0?Sample{}:sample(y,src.height,gain.height);
+        auto v=columns.empty()?Sample{}:sample(y,src.height,gain.height);
         for(unsigned x=0;x<src.width;++x){
-            auto u=weight==0?Sample{}:columns[x];
+            auto u=columns.empty()?Sample{}:columns[x];
             auto p=src.pixels.data()+4*(Size(y)*src.width+x);
             float rgb[3]{};
             float factor=1;
@@ -674,9 +694,8 @@ Image gainImage(B b,ProfessionalView view) {
                 };
                 auto k=g.channels[c];
                 if(weight!=0&&(!shared||!c)){
-                    float t=std::lerp(line(v.lo),line(v.hi),v.f)/maximum;
-                    if(k.gamma!=1)t=std::pow(t,1/k.gamma);
-                    factor=std::exp2(weight*std::lerp(k.lo,k.hi,t));
+                    if(direct)factor=factors[c][gain.pixels[4*(Size(y)*src.width+x)+2-c]];
+                    else factor=multiplier(c,std::lerp(line(v.lo),line(v.hi),v.f)/maximum);
                 }
                 float value=weight==0?transfer[c][p[2-c]]:(transfer[c][p[2-c]]+k.base)*factor-k.alternate;
                 for(unsigned j=0;j<3;++j)rgb[j]+=float(matrix[c][j])*value;

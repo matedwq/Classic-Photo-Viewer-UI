@@ -123,6 +123,13 @@ struct PngColor {
     unsigned primaries=1,transfer=13;
     double range;
     std::vector<double> table;
+    std::vector<std::array<double,3>> decoded;
+    double curveValue(unsigned c,double v)const{
+        const double x=v*4096;
+        const auto i=std::min(4095u,unsigned(x));
+        const auto& curve=profile->curves[c];
+        return std::lerp(curve[i],curve[i+1],x-i);
+    }
     PngColor(Image& im,ProfessionalView view,unsigned maximum,View cicp,View iccp,bool gray)
         :display(im,view),range(maximum){
         if(!cicp.empty()){
@@ -134,6 +141,13 @@ struct PngColor {
                     auto bytes=deflate::inflate_zlib_bounded(iccp.subspan(i+2),4u<<20);
                     profile=std::make_unique<MatrixIcc>();
                     read_matrix_icc(*profile,bytes,gray);
+                    // Cache exact source codes. Never reduce 16-bit samples to
+                    // 8 bits or allocate a large table for a small preview.
+                    if(!profile->lut&&im.pixels.size()/4>maximum*2){
+                        decoded.resize(maximum+1);
+                        for(unsigned i=0;i<=maximum;++i)for(unsigned c=0;c<3;++c)
+                            decoded[i][c]=curveValue(c,i/range);
+                    }
                     return;
                 }catch(const std::runtime_error&){profile.reset();}
             }
@@ -159,14 +173,13 @@ struct PngColor {
     void store(std::uint8_t* out,unsigned r,unsigned g,unsigned b,unsigned alpha)const{
         std::array<double,3> rgb{};
         if(profile){
-            std::array<double,3> v{r/range,g/range,b/range};
-            if(profile->lut)rgb=profile->lookup(v);
-            else for(unsigned c=0;c<3;++c){
-                double x=v[c]*4096;
-                auto i=std::min(4095u,unsigned(x));
-                const auto& curve=profile->curves[c];
-                double t=std::lerp(curve[i],curve[i+1],x-i);
-                for(unsigned j=0;j<3;++j)rgb[j]+=profile->columns[c][j]*t;
+            if(profile->lut)rgb=profile->lookup({r/range,g/range,b/range});
+            else{
+                const unsigned code[]{r,g,b};
+                for(unsigned c=0;c<3;++c){
+                    const double t=decoded.empty()?curveValue(c,code[c]/range):decoded[code[c]][c];
+                    for(unsigned j=0;j<3;++j)rgb[j]+=profile->columns[c][j]*t;
+                }
             }
         }else{
             auto value=[&](unsigned i){return table.empty()?linear(i/range):table[i];};
