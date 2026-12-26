@@ -5,6 +5,7 @@
 #include "jpeg.hpp"
 #include "heif_parallel.hpp"
 #include "scene.hpp"
+#include "scientific.hpp"
 #include "extra_formats.hpp"
 #include "lz4_block.hpp"
 #include "av1_color.hpp"
@@ -1244,7 +1245,7 @@ void casio(B b,Output& o){
 void read(B b, Output &o) {
     if (b.size() < 4)
         return;
-    check(b.size() <= 256 * 1024 * 1024);
+    check(science::within_viewer_limit(b));
     S prefix(reinterpret_cast<const char *>(b.data()), std::min<size_t>(b.size(), 4096));
     if (prefix.starts_with("QOIR"))return qoir::decode(b,o);
     if (prefix.starts_with("SFW9"))return filmWorks(b,o);

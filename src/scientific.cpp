@@ -94,14 +94,14 @@ struct Plane {
     Kind kind = Kind::uint;
     bool bgr = false, big = false, flip = false, mirror = false, planar = false, invert = false, ybr = false,
          complex = false;
-    bool sigmoid=false, wideRgb=false, partialYbr=false;
+    bool sigmoid=false, astroPlane=false, partialYbr=false;
     double gain = 1, bias = 0, lo = nanValue, hi = nanValue, blank = nanValue;
     size_t bytesPerPlane() const { return size_t(w) * h * channels * bytes; }
     void validate() const {
-        check(w && h && w <= 65536 && h <= 65536 && Size(w) * h <= 32u * 1024 * 1024 && count && count <= 65536);
+        check(w && h && w <= 65536 && h <= 65536 && Size(w) * h <= (astroPlane?64u:32u) * 1024 * 1024 && count && count <= 65536);
         check((bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8) && precision + shift <= bytes * 8 &&
               channels >= 1 && (channels <= 4 || (complex && channels==6 && !planar)));
-        check(std::isfinite(gain) && gain && std::isfinite(bias) && bytesPerPlane() <= (wideRgb?384u:256u) << 20);
+        check(std::isfinite(gain) && gain && std::isfinite(bias) && bytesPerPlane() <= (astroPlane&&channels==3&&bytes==4?384u:256u) << 20);
     }
     double value(const uint8_t *src) const {
         Size u = 0;

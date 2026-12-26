@@ -1368,7 +1368,7 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 if(science::signature(header)){
                     auto volume=science::parse(input);
                     ThumbnailDecodeInfo info;
-                    info.format=volume.info.format;info.path="scientific-plane";
+                    info.format=volume.info.format;info.path=volume.preview?"scientific-thumbnail":"scientific-plane";
                     info.source_width=volume.info.width;info.source_height=volume.info.height;
                     work(info.admitted_work_pixels,geometry(volume.info.width,volume.info.height,limits.jpeg_coded_pixels,limits),limits);
                     auto im=volume.poster(std::min(edge,limits.output_edge));

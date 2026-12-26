@@ -8,13 +8,18 @@ struct Frame {
     U shuffle{};
     std::vector<std::pair<U,U>> blocks;
     V inlineData;
+    std::shared_ptr<Frame> preview;
     Image draw(TiffInput input,U edge) const {
+        // The shell stream has a 64 MiB read budget. Use the embedded
+        // image only when the selected attachment cannot fit. Never enlarge
+        // it and never substitute it for an open or a zoom operation.
+        if(edge&&input.read&&length>(64u<<20)&&preview)return preview->draw(input,edge);
         V stored,decoded;
         B data=inlineData;
         if(data.empty()){
             if(length<=256u<<20)data=fetch(input,plane.offset,length,stored);
             else {
-                check(plane.wideRgb&&codec.empty());
+                check(plane.astroPlane&&codec.empty());
                 if(input.read){
                     stored.resize(length);
                     input.read(input.context,plane.offset,stored);
@@ -138,13 +143,14 @@ Frame image(S attrs,S body,Size first,Size total){
     if(mode=="attachment"){
         f.plane.offset=number<Size>(next(loc,":"));f.length=number<Size>(loc);
         check(p.offset>=first&&p.offset<=total&&f.length&&f.length<=total-p.offset);
-        p.wideRgb=comp.empty()&&p.channels==3&&p.bytes==4;
+        p.astroPlane=true;
     }else{
         check(mode=="inline");
         f.inlineData=inlineBytes(body,loc);
         f.length=f.inlineData.size();
     }
     p.validate();
+    if(!comp.empty())check(p.bytesPerPlane()<=256u<<20);
     if(comp.empty())check(f.length==p.bytesPerPlane());
     else{
         check(f.length<=256u<<20);
@@ -218,11 +224,25 @@ Scene xisf(TiffInput input){
             check(frames.size()<4096);
             frames.push_back(astro::image(tag,single?S{}:xml.substr(0,xml.find('<')),16+n,input.length));
         }
+        if(stack.size()==2&&stack.back()=="Image"&&name=="Thumbnail"&&!frames.empty()&&
+           frames.back().length>(64u<<20)&&!frames.back().preview){
+            auto& parent=frames.back();
+            try{
+                auto small=astro::image(tag,single?S{}:xml.substr(0,xml.find('<')),16+n,input.length);
+                auto& a=parent.plane;
+                auto& b=small.plane;
+                if(b.w<=a.w&&b.h<=a.h&&b.w<=4096&&b.h<=4096&&a.channels==b.channels&&
+                   std::abs(double(b.w)*a.h-double(b.h)*a.w)<=std::max(a.w,a.h)&&
+                   small.length<=(16u<<20)&&b.bytesPerPlane()<=(32u<<20))
+                    parent.preview=std::make_shared<astro::Frame>(std::move(small));
+            }catch(const std::runtime_error&){ /* Optional preview, master remains valid. */ }
+        }
         if(!single)stack.push_back(name);
     }
     check(stack.empty()&&!frames.empty());
     Scene result{{"XISF",frames.front().plane.w,frames.front().plane.h}};
     result.pages=U(frames.size());
+    result.preview=input.read&&bool(frames.front().preview);
     result.draw=[input,frames=std::move(frames)](U page,U edge){
         check(page<frames.size());
         return frames[page].draw(input,edge);

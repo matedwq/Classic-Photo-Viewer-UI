@@ -794,7 +794,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         bool savedComposite=false,partialBmp=false,documentPreview=false,reducedJpeg=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
         bool heifBase=false,heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         if(!next.width){
-            auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::image_input_limit,&nextSnapshot);
+            auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::science::xisf_limit,&nextSnapshot);
             cpv::science::resolve_pair(absolutePath,data,[](const auto& path){return cpv::read_image_bytes(path,cpv::image_input_limit);});
             const auto avif=cpv::avif_kind(data);
             if(cpv::alternative_raster(data)){

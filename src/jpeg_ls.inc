@@ -219,6 +219,8 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
     U w = 0, h = 0, depth = 0, count = 0, restart = 0, hp = 0, seen = 0;
     std::array<int, 5> params{};
     byte ids[4]{};
+    U sx[4]{},sy[4]{},mx=0,my=0;
+    bool sampled=false;
     OpaqueRows rows(o);
     size_t pos = 2;
     for (U marker = 0; marker < 4096; ++marker) {
@@ -244,7 +246,11 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
             check(count>=1 && count<=4 && s.size() == 6 + 3 * count && depth >= 2 && depth <= 16);
             for (U i = 0; i < count; ++i) {
                 ids[i] = s[6 + 3 * i];
-                check(s[7 + 3 * i] == 17 && !s[8 + 3 * i]);
+                auto factors=s[7+3*i];
+                sx[i]=factors>>4;sy[i]=factors&15;
+                check(sx[i]&&sx[i]<=4&&sy[i]&&sy[i]<=4&&!s[8+3*i]);
+                mx=std::max(mx,sx[i]);my=std::max(my,sy[i]);
+                sampled|=factors!=17;
             }
             if(!words.empty())check(count==1&&depth>=precision&&depth<=width*8&&
                                     (width==1||width==2)&&words.size()==size_t(w)*h*width);
@@ -267,7 +273,7 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
             check((nc == 1 || nc == count) && s.size() == 4 + 2 * nc);
             U mode = s[2 * nc + 2];
             check(mode <= 2 && (mode == 0) == (nc == 1) && s.back() == 0);
-            if (!seen&&words.empty()) rows.start(nc == count && (count&1));
+            if (!seen&&words.empty()) rows.start(!sampled&&nc == count && (count&1));
             U channel[4]{};
             Plane p[4];
             for (U i = 0; i < nc; ++i) {
@@ -281,6 +287,45 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
             }
             Scan scan(b, pos, int(depth), s[2 * nc + 1], params);
             check(!hp || (nc == 3 && (depth == 8 || depth == 16) && scan.maxv == (1 << depth) - 1));
+            if(sampled){
+                // Each component contributes Vi lines per MCU row. Keep
+                // separate predictors and run indices, but share contexts.
+                check(!hp&&count==3&&mode<=1&&words.empty());
+                auto reset=[&]{
+                    for(U i=0;i<nc;++i){
+                        auto c=channel[i];
+                        check(mx%sx[c]==0&&my%sy[c]==0);
+                        p[i].reset((w*sx[c]+mx-1)/mx);
+                    }
+                };
+                reset();
+                const U group=mode?my:my/sy[channel[0]];
+                for(U y=0;y<h;y+=group){
+                    const U row=y/group;
+                    if(row&&restart&&row%restart==0){
+                        scan.bits.end();
+                        check(be(b,scan.bits.p,2)==0xffd0+((row/restart-1)&7));
+                        scan.bits.p+=2;scan.clear();reset();
+                    }
+                    for(U i=0;i<nc;++i){
+                        auto c=channel[i];
+                        const U dx=mx/sx[c],dy=my/sy[c];
+                        for(U j=y;j<std::min(h,y+group);j+=dy){
+                            scan.row(p+i,(w+dx-1)/dx,1);
+                            for(U k=j;k<std::min(h,j+dy);++k){
+                                auto dst=rows.line(k);
+                                for(U x=0;x<w;++x){
+                                    dst[4*x+2-c]=scale(p[i].line[1+x/dx],scan.maxv);
+                                    dst[4*x+3]=255;
+                                }
+                            }
+                            p[i].line.swap(p[i].prev);
+                        }
+                    }
+                }
+                scan.bits.end();pos=scan.bits.p;
+                continue;
+            }
             for (U y = 0; y < h; ++y) {
                 if (y && restart && y % restart == 0) {
                     scan.bits.end();

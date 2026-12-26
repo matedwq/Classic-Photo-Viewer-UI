@@ -44,6 +44,20 @@ void astronomy(){
     rejects([&]{decode_image(xisf(image+"location='attachment:0:4'/>"));});
     rejects([&]{decode_image(xisf(image+"location='url:https://invalid'/>"));});
     rejects([&]{decode_image(xisf(image+"location='inline:hex'>0000ffzz</Image>"));});
+    // Simulate a large master with a single embedded thumbnail. Indexing
+    // and the shell must not try to read the large attachment.
+    auto prefix=xisf("<Image geometry='9576:6388:1' sampleFormat='UInt16' location='attachment:4096:122342976'>"
+                     "<Thumbnail geometry='2:1:1' sampleFormat='UInt8' location='attachment:1024:2'/>"
+                     "</Image>");
+    prefix.resize(4096);prefix[1025]=255;
+    TiffInput input{122342976+4096,&prefix,[](void* ctx,std::uint64_t pos,std::span<std::uint8_t> out){
+        auto& src=*static_cast<Bytes*>(ctx);
+        expect(pos<=src.size()&&out.size()<=src.size()-pos,"large attachment overread");
+        std::copy_n(src.data()+pos,out.size(),out.begin());
+    }};
+    auto preview=science::parse(input);
+    expect(preview.preview&&preview.info.width==9576&&preview.poster(256).pixels==bw,"XISF preview");
+    expect(preview.info.height==6388,"XISF master size");
     Bytes fits;
     auto unit=[&](std::initializer_list<const char*> cards){
         for(auto card:cards){auto at=fits.size();add(fits,bytes(card));fits.resize(at+80,32);}
@@ -95,6 +109,11 @@ void medical(){
     for(float v:{3.f,4.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,5.f,0.f})word(czi,std::bit_cast<unsigned>(v));
     verify(czi,{255,0,0,255,0,0,255,255});
     verify(jls(2,8),Bytes(8));
+    Bytes sampled{255,216};
+    marker(sampled,247,Bytes{8,0,2,0,2,3,1,34,0,2,33,0,3,17,0});
+    marker(sampled,218,Bytes{3,1,0,2,0,3,0,0,1,0});
+    add(sampled,{254,255,217});
+    verify(sampled,{0,0,0,255,0,0,0,255,0,0,0,255,0,0,0,255});
     Bytes dicom(128);add(dicom,bytes("DICM"));
     auto tag=[&](unsigned g,unsigned t){word(dicom,g,2);word(dicom,t,2);};
     auto element=[&](unsigned t,const Bytes& data){
