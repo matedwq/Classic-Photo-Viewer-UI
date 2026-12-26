@@ -9,12 +9,81 @@ struct Frame {
     std::vector<std::pair<U,U>> blocks;
     V inlineData;
     std::shared_ptr<Frame> preview;
-    Image draw(TiffInput input,U edge) const {
+    bool flat16() const {
+        return codec.empty()&&inlineData.empty()&&plane.channels==1&&plane.count==1&&
+               plane.bytes==2&&plane.kind==Kind::uint;
+    }
+    // Read at most 32 rows at a time. Integer codes are mapped to display
+    // bytes before area weighting, exactly as in render's UInt16 LUT.
+    Image reduce16(TiffInput input,U edge) const {
+        U w=plane.w,h=plane.h,longest=std::max(w,h);
+        auto scale=[&](U n){return std::max(1u,(n*edge+longest/2)/longest);};
+        U tw=scale(w),th=scale(h);
+        Image im{tw,th,V(size_t(tw)*th*4,255)};
+        std::vector<Size> sums(tw);
+        Size area=Size(w)*h;
+        V rows;
+        for(U y=0;y<h;y+=32){
+            U count=std::min(32u,h-y);
+            auto data=fetch(input,plane.offset+2*Size(y)*w,2*Size(count)*w,rows);
+            for(U j=0;j<count;++j){
+                auto line=data.data()+size_t(2)*w*j;
+                const U bottom=(y+j+1)*th;
+                for(U top=(y+j)*th;top<bottom;){
+                    U r=top/h,end=std::min(bottom,(r+1)*h);
+                    for(U i=0;i<tw;++i){
+                        U left=i*w,right=left+w,a=left/tw,b=(right-1)/tw;
+                        auto sample=[&](U x){
+                            auto p=line+2*x;
+                            U n=plane.big?p[0]*256u+p[1]:p[1]*256u+p[0];
+                            return (n+128)/257;
+                        };
+                        U v=0;
+                        for(U k=a+1;k<b;++k)v+=sample(k);
+                        v=v*tw+sample(a)*(std::min(right,(a+1)*tw)-left);
+                        if(b!=a)v+=sample(b)*(right-b*tw);
+                        sums[i]+=Size(v)*(end-top);
+                        if(end==(r+1)*h){
+                            auto dst=im.pixels.data()+4*(size_t(r)*tw+i);
+                            dst[0]=dst[1]=dst[2]=uint8_t((sums[i]+area/2)/area);
+                            sums[i]=0;
+                        }
+                    }
+                    top=end;
+                }
+            }
+        }
+        return im;
+    }
+    Image draw(TiffInput input,U edge,U page=0) const {
+        check(page<plane.count);
+        const Size single=plane.bytesPerPlane(),total=single*plane.count;
+        auto picture=[&](B samples){
+            check(samples.size()==total);
+            if(plane.count==1||!plane.planar||plane.channels==1)
+                return render(plane,samples.subspan(page*single,single),edge);
+            V interleaved(single);
+            const Size channel=single/plane.channels;
+            for(U c=0;c<plane.channels;++c)
+                std::memcpy(interleaved.data()+c*channel,samples.data()+(c*plane.count+page)*channel,channel);
+            return render(plane,interleaved,edge);
+        };
         // The shell stream has a 64 MiB read budget. Use the embedded
         // image only when the selected attachment cannot fit. Never enlarge
         // it and never substitute it for an open or a zoom operation.
-        if(edge&&input.read&&length>(64u<<20)&&preview)return preview->draw(input,edge);
+        if(!page&&edge&&input.read&&length>(64u<<20)&&preview)return preview->draw(input,edge);
+        if(edge&&edge<=1024&&edge<std::max(plane.w,plane.h)&&input.read&&flat16())
+            return reduce16(input,edge);
         V stored,decoded;
+        if(input.read&&plane.count>1&&codec.empty()&&inlineData.empty()){
+            V slice(single);
+            const U channels=plane.planar?plane.channels:1u;
+            const auto stride=single/channels;
+            for(U c=0;c<channels;++c)
+                input.read(input.context,plane.offset+(c*plane.count+page)*stride,
+                           std::span(slice).subspan(c*stride,stride));
+            return render(plane,slice,edge);
+        }
         B data=inlineData;
         if(data.empty()){
             if(length<=256u<<20)data=fetch(input,plane.offset,length,stored);
@@ -31,7 +100,7 @@ struct Frame {
             }
         }
         if(!codec.empty()){
-            decoded.reserve(plane.bytesPerPlane());
+            decoded.reserve(total);
             for(auto [packed,plain]:blocks){
                 auto src=data.first(packed);
                 data=data.subspan(packed);
@@ -46,7 +115,7 @@ struct Frame {
                     decoded.insert(decoded.end(),part.begin(),part.end());
                 }
             }
-            check(data.empty()&&decoded.size()==plane.bytesPerPlane());
+            check(data.empty()&&decoded.size()==total);
             data=decoded;
             if(shuffle>1){
                 const auto count=data.size()/shuffle;
@@ -54,10 +123,10 @@ struct Frame {
                 for(U k=0;k<shuffle;++k)
                     for(size_t i=0;i<count;++i)pixels[i*shuffle+k]=data[k*count+i];
                 std::copy(data.begin()+count*shuffle,data.end(),pixels.begin()+count*shuffle);
-                return render(plane,pixels,edge);
+                return picture(pixels);
             }
         }
-        return render(plane,data,edge);
+        return picture(data);
     }
 };
 S attr(S s,S name){
@@ -106,15 +175,21 @@ V inlineBytes(S s,S encoding){
     check(!out.empty()&&bitsLeft==2*pad&&!(acc&((1u<<bitsLeft)-1)));
     return out;
 }
-Frame image(S attrs,S body,Size first,Size total){
+Frame image(S attrs,S body,Size first,Size total,S dataTag={}){
     Frame f;
     auto& p=f.plane;
     auto geometry=attr(attrs,"geometry");
     p.w=number<U>(next(geometry,":"));
-    p.h=number<U>(next(geometry,":"));
+    p.h=geometry.find(':')==S::npos?1:number<U>(next(geometry,":"));
+    unsigned axes=2;
+    while(geometry.find(':')!=S::npos){
+        const auto n=number<U>(next(geometry,":"));
+        check(n&&p.count<=65536/n&&++axes<=8);
+        p.count*=n;
+    }
     p.channels=number<U>(geometry);
     const auto color=attr(attrs,"colorSpace");
-    check(p.channels<3?(color.empty()||color=="Gray"):color=="RGB");
+    check(p.channels<3?(color.empty()||color=="Gray"):(color.empty()||color=="RGB"));
     auto storage=attr(attrs,"pixelStorage"),order=attr(attrs,"byteOrder");
     check(storage.empty()||storage=="Planar"||storage=="Normal");
     p.planar=storage!="Normal";
@@ -139,24 +214,26 @@ Frame image(S attrs,S body,Size first,Size total){
     }
     auto loc=attr(attrs,"location");
     auto mode=next(loc,":");
-    auto comp=attr(attrs,"compression");
+    auto properties=mode=="embedded"?dataTag:attrs;
+    auto comp=attr(properties,"compression");
     if(mode=="attachment"){
         f.plane.offset=number<Size>(next(loc,":"));f.length=number<Size>(loc);
         check(p.offset>=first&&p.offset<=total&&f.length&&f.length<=total-p.offset);
         p.astroPlane=true;
     }else{
-        check(mode=="inline");
-        f.inlineData=inlineBytes(body,loc);
+        check(mode=="inline"||(mode=="embedded"&&!dataTag.empty()));
+        f.inlineData=inlineBytes(body,mode=="embedded"?attr(dataTag,"encoding"):loc);
         f.length=f.inlineData.size();
     }
     p.validate();
-    if(!comp.empty())check(p.bytesPerPlane()<=256u<<20);
-    if(comp.empty())check(f.length==p.bytesPerPlane());
+    auto extent=mul(p.bytesPerPlane(),p.count);
+    check(extent<=(comp.empty()&&p.count==1?384u:256u)<<20);
+    if(comp.empty())check(f.length==extent);
     else{
         check(f.length<=256u<<20);
         auto codec=next(comp,":");
         Size raw=number<Size>(next(comp,":"));
-        check(raw==p.bytesPerPlane());
+        check(raw==extent);
         if(codec.ends_with("+sh")){
             codec.remove_suffix(3);
             f.shuffle=number<U>(comp);
@@ -164,12 +241,13 @@ Frame image(S attrs,S body,Size first,Size total){
         }else check(comp.empty());
         check(codec=="lz4"||codec=="lz4hc"||codec=="zlib"||codec=="zstd");
         f.codec=codec;
-        auto parts=attr(attrs,"subblocks");
+        auto parts=attr(properties,"subblocks");
         Size remaining=f.length;
         if(parts.empty())f.blocks.emplace_back(U(remaining),U(raw));
         else{
             while(!parts.empty()){
-                auto a=number<U>(next(parts,":")),b=number<U>(next(parts,":"));
+                auto pair=next(parts,":");
+                auto a=number<U>(next(pair,",")),b=number<U>(pair);
                 check(a&&b&&a<=remaining&&b<=raw&&f.blocks.size()<65536);
                 f.blocks.emplace_back(a,b);
                 remaining-=a;raw-=b;
@@ -180,15 +258,18 @@ Frame image(S attrs,S body,Size first,Size total){
     return f;
 }
 } // namespace astro
-Scene xisf(TiffInput input){
+Scene xisf(TiffInput input,bool* flat16){
     V tmp;
     auto header=fetch(input,0,16,tmp);
     auto n=bits(header,8,4);
-    check(n&&n<=16u<<20&&!bits(header,12,4));
+    // Some producers fill the reserved bytes with ASCII zeros.
+    auto reserved=bits(header,12,4);
+    check(n&&n<=16u<<20&&(!reserved||reserved==0x30303030));
     auto xml=text(fetch(input,16,n,tmp));
     std::vector<astro::Frame> frames;
     std::vector<S> stack;
     bool root=false;
+    S pending;
     while(!xml.empty()){
         auto start=xml.find('<');
         if(start==S::npos)break;
@@ -211,7 +292,12 @@ Scene xisf(TiffInput input){
         check(!tag.empty()&&tag[0]!='!');
         if(tag.front()=='/'){
             check(!stack.empty()&&trim(tag.substr(1))==stack.back());
-            stack.pop_back();continue;
+            check(stack.size()!=2||pending.empty());
+            stack.pop_back();
+            // A monolithic header can be followed by an XML signature.
+            // It supplies no display data. This reader makes no trust claims.
+            if(stack.empty())break;
+            continue;
         }
         bool single=tag.ends_with('/');
         if(single)tag.remove_suffix(1);
@@ -222,9 +308,16 @@ Scene xisf(TiffInput input){
             root=true;
         }else if(stack.size()==1&&name=="Image"){
             check(frames.size()<4096);
-            frames.push_back(astro::image(tag,single?S{}:xml.substr(0,xml.find('<')),16+n,input.length));
+            if(astro::attr(tag,"location")=="embedded"){
+                check(!single);
+                pending=tag;
+            }else frames.push_back(astro::image(tag,single?S{}:xml.substr(0,xml.find('<')),16+n,input.length));
+        }else if(stack.size()==2&&stack.back()=="Image"&&name=="Data"&&!pending.empty()){
+            check(!single);
+            frames.push_back(astro::image(pending,xml.substr(0,xml.find('<')),16+n,input.length,tag));
+            pending={};
         }
-        if(stack.size()==2&&stack.back()=="Image"&&name=="Thumbnail"&&!frames.empty()&&
+        if(stack.size()==2&&pending.empty()&&stack.back()=="Image"&&name=="Thumbnail"&&!frames.empty()&&
            frames.back().length>(64u<<20)&&!frames.back().preview){
             auto& parent=frames.back();
             try{
@@ -241,11 +334,19 @@ Scene xisf(TiffInput input){
     }
     check(stack.empty()&&!frames.empty());
     Scene result{{"XISF",frames.front().plane.w,frames.front().plane.h}};
-    result.pages=U(frames.size());
+    result.pages=0;
+    for(const auto& f:frames){
+        check(f.plane.count<=65536-result.pages);
+        result.pages+=f.plane.count;
+    }
     result.preview=input.read&&bool(frames.front().preview);
+    if(flat16)*flat16=frames.size()==1&&!result.preview&&frames.front().flat16();
     result.draw=[input,frames=std::move(frames)](U page,U edge){
-        check(page<frames.size());
-        return frames[page].draw(input,edge);
+        for(const auto& f:frames){
+            if(page<f.plane.count)return f.draw(input,edge,page);
+            page-=f.plane.count;
+        }
+        throw std::runtime_error("XISF page index");
     };
     return result;
 }

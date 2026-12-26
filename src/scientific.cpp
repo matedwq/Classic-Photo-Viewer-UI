@@ -414,13 +414,14 @@ bool signature(B b) noexcept {
         return true;
     return nifti(b) || (s.size() > 348 && s.substr(344, 4) == S("ana\0", 4) && paired(b));
 }
-Scene parse(TiffInput input) {
+Scene parse(TiffInput input,bool* flat16) {
+    if(flat16)*flat16=false;
     check(input.length && input.length <= Size(1) << 42);
     V tmp;
     auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
     auto s = text(head);
     if (s.starts_with("XISF0100"))
-        return xisf(input);
+        return xisf(input,flat16);
     if (s.starts_with("SIMPLE  ="))
         return fits(input);
     if (s.starts_with("ZISRAWFILE"))

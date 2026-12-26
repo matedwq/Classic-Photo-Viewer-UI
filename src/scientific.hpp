@@ -14,5 +14,7 @@ inline bool within_viewer_limit(SceneBytes b) noexcept{
 bool signature(SceneBytes) noexcept;
 bool paired(SceneBytes) noexcept;
 std::vector<std::uint8_t> join(std::vector<std::uint8_t>, std::vector<std::uint8_t>);
-Scene parse(TiffInput);
+// Report a verified single, contiguous UInt16 XISF plane to the shell
+// only after checking all byte ranges and the source pixel budget.
+Scene parse(TiffInput,bool* flat16=nullptr);
 } // namespace cpv::science

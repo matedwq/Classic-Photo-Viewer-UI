@@ -35,9 +35,13 @@ void astronomy(){
     verify(b,bw);
     auto s=parse_scene(b);
     expect(s.pages==2&&s.draw(1,0).pixels==Bytes{0,0,255,64},"XISF image index");
+    verify(xisf(image+"location='embedded'><Data encoding='base64'>AAD//w==</Data></Image>"),bw);
+    auto cube=xisf("<Image geometry='2:1:2:1' sampleFormat='UInt8' location='inline:hex'>00ffff00</Image>");
+    auto sequence=parse_scene(cube);
+    expect(sequence.pages==2&&sequence.draw(1,0).pixels[0]==255,"XISF cube");
     auto compressed=deflate::encode_zlib(Bytes{0,255,0,255});
     auto payload=std::to_string(compressed.size());
-    b=xisf(image+"location='attachment:512:"+payload+"' compression='zlib+sh:4:2'/>");
+    b=xisf(image+"location='attachment:512:"+payload+"' compression='zlib+sh:4:2' subblocks='"+payload+",4'/>");
     b.resize(512);add(b,compressed);
     verify(b,bw);
     b.pop_back();rejects([&]{decode_image(b);});
@@ -58,6 +62,16 @@ void astronomy(){
     auto preview=science::parse(input);
     expect(preview.preview&&preview.info.width==9576&&preview.poster(256).pixels==bw,"XISF preview");
     expect(preview.info.height==6388,"XISF master size");
+    auto raw=xisf("<Image geometry='117:103:1' sampleFormat='UInt16' byteOrder='big' location='attachment:512:24102'/>");
+    std::fill_n(raw.begin()+12,4,'0');
+    raw.resize(512);
+    for(unsigned i=0;i<117*103;++i)word(raw,i*3137u,2);
+    input.length=raw.size();input.context=&raw;
+    bool flat=false;
+    auto streamed=science::parse(input,&flat);
+    auto memory=parse_scene(raw);
+    for(unsigned e:{1,17,52,96,116})
+        expect(flat&&streamed.poster(e).pixels==memory.poster(e).pixels,"XISF raw strip rounding");
     Bytes fits;
     auto unit=[&](std::initializer_list<const char*> cards){
         for(auto card:cards){auto at=fits.size();add(fits,bytes(card));fits.resize(at+80,32);}

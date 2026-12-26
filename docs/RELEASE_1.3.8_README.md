@@ -14,7 +14,7 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Scientific images and textures
 
-Open monolithic XISF 1.0 grayscale and RGB images with inline or attached samples. Attached images can use LZ4, LZ4HC, zlib or Zstandard with optional byte shuffling. Inspect spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
+Open monolithic XISF 1.0 grayscale and RGB images with inline, embedded or attached samples and page through multidimensional arrays. LZ4, LZ4HC, zlib and Zstandard blocks can use byte shuffling and multiple subblocks. Shell thumbnails can read uncompressed single-plane UInt16 grayscale attachments in strips or use a stored preview. Large files and individual planes remain subject to memory and pixel limits. Inspect spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. JPEG-LS includes integral component subsampling with separate or line-interleaved scans. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
 
 Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices in KTX2 and Basis images with different mip chains. ECW, MrSID and WSQ are unsupported.
 
