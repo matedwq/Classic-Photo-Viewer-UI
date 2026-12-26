@@ -116,9 +116,16 @@ bool hpSignature(S b) {
     if (!(q=="IN"||q=="SP"||q=="PA"||q=="PU"||q=="PD"||q=="DF"||q=="BP"||q=="OP"||
           q=="SC"||q=="IP"||b.starts_with("\033.")||b.starts_with(";\nCO")))return false;
     if (b.find_first_of(";\r\n")==S::npos)return false;
-    for (size_t i=0;i+2<b.size();++i)
-        if(upper(b[i])=='P' && (upper(b[i+1])=='D'||upper(b[i+1])=='U') &&
-           (i==0||b[i-1]==';'||space(b[i-1])))return true;
+    // Require an actual pen-up/down token. In particular PDS_VERSION_ID
+    // starts with the same two letters as pen-down.
+    for (size_t i=0;i+2<b.size();++i) {
+        if (i && b[i-1]!=';' && !space(b[i-1]))continue;
+        if (upper(b[i])!='P' || (upper(b[i+1])!='D' && upper(b[i+1])!='U'))continue;
+        char c=b[i+2];
+        if (space(c) || c==';' || c==',' || c=='+' || c=='-' || c=='.' ||
+            (c>='0' && c<='9'))return true;
+        if (upper(c)=='P' && i+3<b.size() && S("ARUD").find(upper(b[i+3]))!=S::npos)return true;
+    }
     return false;
 }
 void hpgl(S input,Output& out) {
