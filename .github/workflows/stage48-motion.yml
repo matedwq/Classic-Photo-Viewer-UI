@@ -1,0 +1,49 @@
+name: Stage 48 paired animation and JPEG XL timings
+on:
+  push:
+    branches: ['stage48-1.4.3']
+    paths: ['.github/workflows/stage48-motion.yml','tools/stage48_timing.cpp']
+permissions:
+  contents: read
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Build both native codecs for the same Apple CPU
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 9c8b00eefc239886cf48baa325418c3a3a0c985eb4f09c177692e80b6fbacd55
+          git -C baseline checkout --detach FETCH_HEAD
+          for dir in old new; do
+            tree=.
+            test "$dir" = old && tree=baseline
+            cmake -S "$tree" -B "$dir" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$dir" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" tools/stage48_timing.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$dir/test-pair"
+          done
+      - name: Interleave the builds and check all reference pixels
+        run: |
+          set -euo pipefail
+          for i in 13 14 15 11 12; do
+            for run in old new new old new old old new old new new old new old old new; do
+              printf '%s ' "$run" >> paired.txt
+              "$run/test-pair" "$i" >> paired.txt
+            done
+          done
+          test "$(wc -l < paired.txt)" -eq 80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-${{ matrix.os }}
+          path: paired.txt
+          if-no-files-found: error
