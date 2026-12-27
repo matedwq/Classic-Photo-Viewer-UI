@@ -193,7 +193,7 @@ void reports(App& a){
         require(fs::is_regular_file(file)&&fs::file_size(file)>1024,"Missing report");
         std::ifstream stream(file,std::ios::binary);
         std::string s(std::istreambuf_iterator<char>(stream),{});
-        require(s.find("MPix/s")!=s.npos&&s.find("FPS")!=s.npos&&s.find("thumb/s")!=s.npos,"Missing rates");
+        require(s.find("GPix/s")!=s.npos&&s.find("FPS")==s.npos&&s.find("thumb/s")==s.npos,"Missing rates");
     }
     choose(a,ID_BENCH_COMPARE,"standard.json");
     require(a.text(ID_BENCH_STATUS).starts_with(L"Previous: "),"Compare failed");
@@ -212,6 +212,12 @@ int wmain(int argc,wchar_t** argv)try{
     auto menu=GetMenu(a.main);
     require(GetMenuItemCount(menu)==5&&GetMenuItemID(menu,2)==119,"Menu placement");
     a.open(true);
+    auto automatic=a.text(ID_BENCH_ISAS);
+    require(automatic.starts_with(L"Instructions    ")&&automatic.size()>16,"Auto instructions");
+    a.select(ID_BENCH_SIMD,1);
+    require(a.text(ID_BENCH_ISAS)==L"Instructions    Scalar","Scalar instructions");
+    a.select(ID_BENCH_SIMD,0);
+    require(a.text(ID_BENCH_ISAS)==automatic,"Restored instructions");
     require(a.text(ID_BENCH_SUITE).starts_with(L"CPV-2")&&!IsWindowEnabled(a.item(ID_BENCH_JOBS)),"Offline suite");
     a.select(ID_BENCH_SUITE,1);
     a.select(ID_BENCH_MODE,3);

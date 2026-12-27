@@ -53,7 +53,7 @@ struct State{
     struct Patch{Picture pixels;CGRect clip;};
     std::vector<Patch> detail;
     std::stop_source refinement,opening;
-    id report{},text{},score{},threads{},mode{},isa{},format{},tasks{},saveAs{};
+    id report{},text{},score{},instructions{},threads{},mode{},isa{},format{},tasks{},saveAs{};
     id suite{},runButton{},stopButton{},exportButton{},compareButton{};
     unsigned benchTicket{};
     bool running=false;
@@ -374,8 +374,13 @@ id popup(id parent,double x,double y,double w,std::initializer_list<const char*>
     for(auto item:items)send(p,"addItemWithTitle:",string(item));
     send(parent,"addSubview:",p);send(p,"release");return p;
 }
+bench::Simd bench_isa(){
+    auto i=send<long>(ui().isa,"indexOfSelectedItem");
+    return i==2?bench::Simd::neon:bench::Simd(i);
+}
 void bench_controls(){
     auto& s=ui();
+    send(s.instructions,"setStringValue:",string("Instructions    "+bench::selected_instructions(bench_isa())));
     bool idle=!s.running,custom=send<long>(s.mode,"indexOfSelectedItem")==long(bench::Mode::custom);
     for(id item:{s.mode,s.threads,s.isa,s.suite,s.runButton})send(item,"setEnabled:",BOOL(idle));
     send(s.stopButton,"setEnabled:",BOOL(!idle));
@@ -417,6 +422,7 @@ void benchmark(){
         auto view=send<id>(s.report,"contentView");
         auto title=label(view,CGRectMake(16,552,133,22));
         send(title,"setStringValue:",string("Benchmark suite"));
+        s.instructions=label(view,CGRectMake(305,552,515,22));
         s.suite=popup(view,150,551,130,{"CPV-2","CPV-3"});
         send(s.suite,"setTag:",long(ChangeSuite));send(s.suite,"setTarget:",s.delegate);
         send(s.suite,"setAction:",sel_registerName("perform:"));
@@ -431,15 +437,17 @@ void benchmark(){
         s.threads=popup(view,160,53,192,{"Auto (Viewer)","Single Thread","Multi Thread (Batch)"});
         s.isa=popup(view,358,53,106,{"Auto","Scalar","NEON"});
         s.format=popup(view,470,53,172,{"All formats"});
-        send(s.mode,"setTag:",long(ChangeMode));send(s.mode,"setTarget:",s.delegate);
-        send(s.mode,"setAction:",sel_registerName("perform:"));
+        for(id item:{s.mode,s.isa}){
+            send(item,"setTag:",long(ChangeMode));send(item,"setTarget:",s.delegate);
+            send(item,"setAction:",sel_registerName("perform:"));
+        }
         s.tasks=popup(view,648,53,188,{"All tasks","Photos","Thumbnails","Animation"});
         s.runButton=button(view,"Run",Run,CGRectMake(12,11,100,32));
         s.stopButton=button(view,"Stop",Cancel,CGRectMake(113,11,100,32));
         s.compareButton=button(view,"Compare…",Compare,CGRectMake(220,11,130,32));
         s.saveAs=popup(view,585,13,104,{"TXT","CSV","JSON"});
         s.exportButton=button(view,"Export…",Export,CGRectMake(694,11,144,32));
-        for(id item:{title,s.suite})send(item,"setAutoresizingMask:",12ul);
+        for(id item:{title,s.suite,s.instructions})send(item,"setAutoresizingMask:",12ul);
         choose_suite();
     }
     send(s.report,"makeKeyAndOrderFront:",id{});
@@ -458,8 +466,7 @@ void run_bench(){
     cfg.suite=bench::Suite(selection(s.suite));
     cfg.execution=bench::Threads(selection(s.threads));
     cfg.mode=bench::Mode(selection(s.mode));
-    auto isa=selection(s.isa);
-    cfg.isa=isa==2?bench::Simd::neon:bench::Simd(isa);
+    cfg.isa=bench_isa();
     if(cfg.mode==bench::Mode::custom){
         if(auto f=selection(s.format))cfg.selected=1u<<(f-1);
         if(auto task=selection(s.tasks);task&&cfg.suite==bench::Suite::cpv2)cfg.tasks=1u<<(task-1);
@@ -743,6 +750,12 @@ int main(int argc,char** argv)try{
         benchmark();
         if(!s.view||!s.report||!s.front.image||!s.status||!t.width||!t.height)return 3;
         if(send<long>(s.suite,"indexOfSelectedItem")!=0)return 4;
+        for(long idx:{0L,1L,2L,0L}){
+            send(s.isa,"selectItemAtIndex:",idx);
+            bench_controls();
+            auto expected=string(idx==1?"Instructions    Scalar":"Instructions    NEON");
+            if(!send<BOOL>(send<id>(s.instructions,"stringValue"),"isEqualToString:",expected))return 8;
+        }
         send(s.suite,"selectItemAtIndex:",1L);
         choose_suite();
         if(send<long>(s.suite,"indexOfSelectedItem")!=1||send<long>(s.format,"numberOfItems")!=11)return 5;

@@ -90,6 +90,7 @@ struct Progress {
 using Notify=std::function<void(const Progress&)>;
 struct Cancelled {};
 Machine system_info();
+std::string selected_instructions(Simd);
 bool supported(Simd isa);
 Report run(const Config&,std::stop_token stop={},const Notify& notify={});
 std::string performance(const Result&);

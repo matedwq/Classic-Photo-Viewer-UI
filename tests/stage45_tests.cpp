@@ -34,7 +34,7 @@ int main()try{
         auto& row=rows.emplace_back();
         row.index=i;row.task=workload;
         row.rate=v3::latency(w)?w.ms:1000*v3::units(w)/w.ms;
-        affirm(performance(row).find(v3::unit(w))!=std::string::npos,"Performance unit");
+        affirm(performance(row).ends_with(" GPix/s"),"Performance unit");
     }
     affirm(std::abs(score(rows).overall-10000)<1e-6,"Reference score");
     rows.back().rate*=2;
@@ -54,7 +54,24 @@ int main()try{
         affirm(r.complete&&r.rows.size()==10&&r.scores.overall>0,"Incomplete run");
         auto json=serialize(r,Output::json);
         std::cout<<json<<"\n";
-        affirm(read_comparison(json,r).rows.size()==10,"JSON round trip");
+        auto restored=read_comparison(json,r);
+        affirm(restored.rows.size()==10&&std::abs(restored.scores.overall-r.scores.overall)<1e-6,"JSON round trip");
+        auto legacy=json;
+        std::size_t at=0;
+        for(auto& row:r.rows){
+            const auto& w=v3::tests[row.index];
+            at=legacy.find("\"rate\":",at);
+            const auto end=legacy.find(",\"performance\"",at);
+            auto ms=legacy.find("\"median_ms\":",legacy.rfind('{',at))+12;
+            auto old=v3::latency(w)?legacy.substr(ms,legacy.find(',',ms)-ms):std::to_string(row.rate);
+            legacy.replace(at,end-at,"\"rate\":"+old+",\"unit\":\""+v3::legacy_unit(w)+"\"");
+            ++at;
+        }
+        affirm(read_comparison(legacy,r).rows.size()==10,"Legacy CPV-3");
+        auto wrong=json;
+        wrong.replace(wrong.find("GPix/s"),6,"FPS");
+        reject(wrong,r);
+        if(isa==Simd::scalar)affirm(json.contains("\"instructions\":\"Scalar\""),"Selected instructions");
         for(auto fmt:{Output::text,Output::csv})
             affirm(serialize(r,fmt).find("CPV-3")!=std::string::npos,"Export suite");
         auto other=r;

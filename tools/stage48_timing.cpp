@@ -1,5 +1,6 @@
 #include "benchmark_decode.hpp"
 #include "benchmark_encode.hpp"
+#include "benchmark_data.hpp"
 #include "benchmark_reference.hpp"
 #include "decode_policy.hpp"
 #include <iostream>
@@ -12,7 +13,8 @@ int main(int argc,char** argv)try{
     const auto i=std::stoul(argv[1]);
     if(i<11||i>15)return 2;
     const auto data=encode::make(unsigned(i));
-    const auto& c=cases[i];
+    if(data.size()!=sizes.at(i))throw std::runtime_error("encoded size mismatch");
+    const auto& c=cases.at(i);
     const auto expected=detail::reference[i][0].digest;
     auto one=[&]{
         auto result=detail::decode(data,c,c.frames>1?animation:photo,{});

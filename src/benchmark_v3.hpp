@@ -31,7 +31,7 @@ inline constexpr std::array<Work,10> tests{{
 }};
 static_assert(names.size()==tests.size()&&names.size()==formats.size());
 inline bool latency(const Work& w){return w.group==first||w.group==navigation;}
-inline const char* unit(const Work& w){
+inline const char* legacy_unit(const Work& w){
     if(latency(w))return "ms";
     return w.group==photos||w.group==animations||w.group==hdr?"Gpix/s":"Mpix/s";
 }

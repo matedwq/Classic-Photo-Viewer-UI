@@ -43,8 +43,27 @@ int main(int argc,char** argv)try{
     auto text=serialize(ref,Output::json);
     auto read=read_comparison(text,ref);
     require(std::abs(read.scores.overall-10000)<1e-6);
-    require(serialize(ref,Output::text).find("thumb/s")!=std::string::npos);
-    require(serialize(ref,Output::csv).find("FPS")!=std::string::npos);
+    require(selected_instructions(Simd::automatic)==ref.machine.features);
+    require(selected_instructions(Simd::scalar)=="Scalar");
+    if(supported(Simd::avx2)){
+        auto allowed=selected_instructions(Simd::avx2);
+        require(allowed.contains("AVX2")&&!allowed.contains("AVX-512"));
+    }
+    auto legacy=text;
+    std::size_t at=0;
+    for(const auto& row:ref.rows){
+        at=legacy.find("\"rate\":",at);
+        const auto end=legacy.find(",\"performance\"",at);
+        const auto unit=row.task==photo?"MPix/s":row.task==thumb?"thumb/s":"FPS";
+        legacy.replace(at,end-at,"\"rate\":"+std::to_string(row.rate)+",\"unit\":\""+unit+"\"");
+        ++at;
+    }
+    require(std::abs(read_comparison(legacy,ref).scores.overall-10000)<.01);
+    for(auto fmt:{Output::csv,Output::json,Output::text}){
+        auto report=serialize(ref,fmt);
+        require(report.contains("GPix/s")&&!report.contains("MPix/s")&&!report.contains("thumb/s")&&!report.contains("FPS"));
+        require(report.contains("Instructions")||report.contains("instructions"));
+    }
     rejected([&]{read_comparison(text+"!",ref);});
     rejected([&]{read_comparison(text.substr(0,40),ref);});
     for(auto key:{"CPV-2","Auto (Viewer)","\"requested_jobs\":0","\"workers\":1"}){
@@ -67,7 +86,7 @@ int main(int argc,char** argv)try{
     auto row=ref.rows[0];row.rate=1000;
     require(performance(row)=="1.000 GPix/s");
     row.rate=999;
-    require(performance(row)=="999.00 MPix/s");
+    require(performance(row)=="0.9990 GPix/s");
     std::stop_source source;
     source.request_stop();
     bool stopped=false;

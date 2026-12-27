@@ -1,5 +1,9 @@
 #include "webp_lossless.hpp"
 #include "decode_policy.hpp"
+#include "build_architecture.hpp"
+#ifdef CPV_ARM64
+#include "arch/arm64/neon.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -314,23 +318,44 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             unsigned used=0,g;
             if(!group.green.short_symbol(word,used,g))break;
             auto* dst=out.pixels.data()+4*pos;
+            std::uint32_t pixel;
+            unsigned count=0;
             if(g<256){
-                const auto pixel=literal(unsigned(word>>used),g);
-                std::memcpy(dst,&pixel,4);
-                ++pos;
-                at+=used+24;
+                pixel=literal(unsigned(word>>used),g);
+                count=1;used+=24;
+#ifdef CPV_ARM64
+                // A literal and a distance-one run fit together (at most
+                // 9+24+9+10 bits, with at least 57 available). Peek without
+                // committing the second code until its length is checked.
+                if(horizontal){
+                    unsigned next=used,run;
+                    if(group.green.short_symbol(word,next,run)&&run>=256&&run<280){
+                        g=run;used=next;
+                    }
+                }
+#endif
             }else{
                 if(!horizontal||!pos||g>=280)break;
-                const unsigned code=g-256,extra=code<4?0:(code-2)/2;
-                const unsigned n=code<4?code+1:
-                    ((2+(code&1))<<extra)+(unsigned(word>>used)&((1u<<extra)-1))+1;
-                if(n>total-pos)break;
-                std::uint32_t pixel;
                 std::memcpy(&pixel,dst-4,4);
-                for(unsigned j=0;j<n;j++)std::memcpy(dst+4*j,&pixel,4);
-                pos+=n;
-                at+=used+extra;
             }
+            if(g>=256){
+                const unsigned code=g-256,extra=code<4?0:(code-2)/2;
+                count+=code<4?code+1:
+                    ((2+(code&1))<<extra)+(unsigned(word>>used)&((1u<<extra)-1))+1;
+                if(count>total-pos)break;
+                used+=extra;
+            }
+#ifdef CPV_ARM64
+            if(count>=4){
+                const auto v=vreinterpretq_u8_u32(vdupq_n_u32(pixel));
+                // Overlap the last store, never the next pixel or frame.
+                for(unsigned j=0;j<count-4;j+=4)vst1q_u8(dst+4*j,v);
+                vst1q_u8(dst+4*(count-4),v);
+            }else
+#endif
+            for(unsigned j=0;j<count;++j)std::memcpy(dst+4*j,&pixel,4);
+            pos+=count;
+            at+=used;
         }
         bits.resume(at);
     }

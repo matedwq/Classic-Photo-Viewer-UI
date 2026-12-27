@@ -43,6 +43,15 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
                 std::uint32_t colour;
                 std::memcpy(&colour,&p[src[0]],4);
                 auto flat=vreinterpretq_u8_u32(vdupq_n_u32(colour));
+                // Long flat regions are common in indexed animations. Reuse
+                // the lookup for another 16 indices only after checking all.
+                while(n>=24){
+                    const auto same=vceqq_u8(vld1q_u8(src+8),vdupq_n_u8(src[0]));
+                    if(vminvq_u8(same)!=255)break;
+                    vst1q_u8(dst,flat);vst1q_u8(dst+16,flat);
+                    vst1q_u8(dst+32,flat);vst1q_u8(dst+48,flat);
+                    n-=16;src+=16;dst+=64;
+                }
                 vst1q_u8(dst,flat);
                 vst1q_u8(dst+16,flat);
                 continue;

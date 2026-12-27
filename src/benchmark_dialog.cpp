@@ -178,6 +178,7 @@ struct Dialog {
     }
     void controls(){
         bool idle=!job;
+        text(ID_BENCH_ISAS,L"Instructions    "+wide(selected_instructions(choices.at(selection(ID_BENCH_SIMD)))));
         auto mode=Mode(selection(ID_BENCH_MODE));
         for(int id:{ID_BENCH_SUITE,ID_BENCH_MODE,ID_BENCH_THREADS,ID_BENCH_SIMD,ID_BENCH_RUN})
             enable(id,idle);
@@ -193,7 +194,7 @@ struct Dialog {
         RECT bounds{};
         GetClientRect(list,&bounds);
         const int width=bounds.right-GetSystemMetrics(SM_CXVSCROLL)-6;
-        constexpr int shares[]={216,147,137,88,80,81,144,107};
+        constexpr int shares[]={204,175,110,88,80,75,172,96};
         for(int i=0;i<8;++i)ListView_SetColumnWidth(list,i,width*shares[i]/1000);
     }
     void init(){
@@ -202,7 +203,6 @@ struct Dialog {
         auto m=system_info();
         text(ID_BENCH_MACHINE,wide(m.cpu)+L"     "+std::to_wstring(m.cores)+L" cores / "+
             std::to_wstring(m.logical)+L" threads     "+decimal(m.ram_mib/1024.,1)+L" GiB");
-        text(ID_BENCH_ISAS,L"SIMD    "+wide(m.features));
         auto combo=[&](int id,const auto& names){
             for(auto name:names)SendDlgItemMessageW(dlg,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(wide(name).c_str()));
             SendDlgItemMessageW(dlg,id,CB_SETCURSEL,0,0);
@@ -219,7 +219,7 @@ struct Dialog {
         list=GetDlgItem(dlg,ID_BENCH_LIST);
         ListView_SetExtendedListViewStyle(list,LVS_EX_DOUBLEBUFFER|LVS_EX_FULLROWSELECT|LVS_EX_LABELTIP);
         int col=0;
-        for(auto name:{L"Test",L"Performance",L"Rate",L"Time (ms)",L"P95",L"MiB",L"Previous",L"Change"}){
+        for(auto name:{L"Test",L"Performance",L"Task",L"Time (ms)",L"P95",L"MiB",L"Previous",L"Change"}){
             LVCOLUMNW column{};
             column.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_FMT;column.cx=80;column.pszText=const_cast<wchar_t*>(name);
             column.fmt=col?LVCFMT_RIGHT:LVCFMT_LEFT;
@@ -245,7 +245,7 @@ struct Dialog {
             double factor=relative_speed(r);
             bars[i]=factor/(1+factor); // 50% means equal to the frozen baseline.
             cell(1,wide(performance(r)));
-            cell(2,r.task==workload?wide(v3::groups[v3::tests[r.index].group]):r.task==photo?L"—":decimal(r.rate,1)+(r.task==animation?L" FPS":L" thumb/s"));
+            cell(2,r.task==workload?wide(v3::groups[v3::tests[r.index].group]):r.task==photo?L"Photo":r.task==thumb?L"Thumbnail":L"Animation");
             cell(3,decimal(r.median_ms));cell(4,decimal(r.p95_ms));cell(5,decimal(r.working_set/1048576.,1));
             if(previous){
                 auto& old=previous->rows.at(i);
@@ -260,7 +260,7 @@ struct Dialog {
     void scores(){
         auto show=[](double n){return n>0?decimal(n,0):std::wstring(L"—");};
         auto& s=report->scores;
-        text(ID_BENCH_SCORE,wide(suites.at(unsigned(report->config.suite)))+L"    Photo  "+show(s.photos)+L"    Thumbnail  "+show(s.thumbnails)+
+        text(ID_BENCH_SCORE,wide(suites.at(unsigned(report->config.suite)))+L" / "+wide(simd.at(unsigned(report->config.isa)))+L"    Photo  "+show(s.photos)+L"    Thumbnail  "+show(s.thumbnails)+
             L"    Animation  "+show(s.animations)+L"    Peak  "+decimal(report->peak_bytes/1048576.,1)+L" MiB");
         text(ID_BENCH_OVERALL,L"Overall    "+show(s.overall));
     }
@@ -389,6 +389,7 @@ INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM w,LPARAM l)try{
                 s->controls();
             }
             return TRUE;
+        case ID_BENCH_SIMD:
         case ID_BENCH_THREADS:if(HIWORD(w)==CBN_SELCHANGE)s->controls();return TRUE;
         case ID_BENCH_RUN:s->start();return TRUE;
         case ID_BENCH_STOP:s->stop(false);return TRUE;
