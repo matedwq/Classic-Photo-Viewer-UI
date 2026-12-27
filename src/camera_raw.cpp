@@ -488,6 +488,26 @@ struct Layout{
     Sensor s;
     Payload p,reduced;
     Field tile_offsets,tile_sizes;
+    // Physical order need not match logical row order. Retain checked
+    // spans only, never a second packed copy of the entire sensor.
+    std::vector<Bytes> strips;
+    void sensor_strips(const Ifd& raw,unsigned stride){
+        auto offsets=raw.field(273),sizes=raw.field(279);
+        const auto rows=raw.num(278,s.height);
+        require(rows && stride && s.height && s.height<=65536 && offsets &&
+                offsets.count()==sizes.count() && offsets.count()<=32768 &&
+                offsets.count()==1+(s.height-1)/rows);
+        std::vector<std::pair<size_t,size_t>> ranges;
+        for(unsigned i=0;i<offsets.count();++i){
+            auto offset=offsets.at(i),len=sizes.at(i);
+            require(offset && len==std::uint64_t(stride)*std::min(rows,s.height-i*rows));
+            strips.push_back(part(raw.file.b,offset,len));
+            ranges.emplace_back(offset,size_t(offset)+len);
+        }
+        std::sort(ranges.begin(),ranges.end());
+        for(size_t j=1;j<ranges.size();++j)require(ranges[j-1].second<=ranges[j].first);
+        p.stream=strips.front();
+    }
     Data row_black{},column_black{};
     unsigned split_x{},split_y{};
     unsigned sony_origin{};
@@ -514,7 +534,8 @@ struct Layout{
     // Optional single-strip camera RGB for Explorer. Invalid optional
     // metadata must not prevent development of the main sensor.
     void rgb_preview(const Ifd& d){
-        if(info.format!="3FR"&&info.format!="MEF"&&info.format!="FFF"&&info.format!="IIQ")return;
+        if(info.format!="3FR"&&info.format!="MEF"&&info.format!="FFF"&&info.format!="IIQ"&&
+           info.format!="ERF"&&info.format!="SR2"&&info.format!="DCR"&&info.format!="KDC")return;
         try{
             if(d.num(259)!=1||d.num(262)!=2||d.num(277)!=3||d.num(284,1)!=1)return;
             auto depth=d.field(258);
@@ -943,6 +964,11 @@ struct Layout{
             }
             else p.version=1;
             if(raw.num(259)==1&&s.depth==16){
+                if(raw.field(273).count()>1){
+                    require(s.width<=65536);
+                    p.packing=1;
+                    return sensor_strips(raw,s.width*2);
+                }
                 require(raw.num(279)==2ull*s.width*s.height);
                 p.stream=part(b,raw.num(273),raw.num(279));p.packing=1;return;
             }
@@ -971,6 +997,17 @@ struct Layout{
         }
         auto offsets=raw.field(273),sizes=raw.field(279);
         require(offsets&&sizes.count()==offsets.count()&&offsets.count()<=32768);
+        if(offsets.count()>1 && s.width<=65536 && s.width%2==0){
+            if(info.format=="ERF" && p.packing==32769 && s.depth==12 && s.width%10==0)
+                return sensor_strips(raw,s.width/10*16);
+            if(info.format=="MEF" && p.packing==1 && s.depth==12 && sizes.at()==
+               std::uint64_t(s.width)*3/2*std::min(s.height,raw.num(278,s.height)))
+                return sensor_strips(raw,s.width*3/2);
+            if(info.format=="SR2" && p.packing==1 && s.depth==14){
+                try{sony_gains(root,s,info.entries);}catch(const std::runtime_error&){}
+                return sensor_strips(raw,s.width*2);
+            }
+        }
         if(info.format=="ORF"&&s.depth==12&&offsets.count()>1&&(s.height&1))++s.height;
         std::size_t start=offsets.at(),end=start;
         for(unsigned i=0;i<offsets.count();++i){
@@ -1694,6 +1731,27 @@ void Layout::unpack(){
         return;
     }
     s.samples.resize(n*s.channels);
+    if(!strips.empty()){
+        require(s.channels==1);
+        auto dst=s.samples.data();
+        for(auto strip:strips){
+            if(s.depth==12){
+                const unsigned bytes=format=="ERF"?16:3;
+                for(size_t j=0;j<strip.size();j+=bytes)
+                    for(unsigned k=0;k+2<bytes;k+=3){
+                        const auto q=strip.data()+j+k;
+                        *dst++=std::uint16_t(q[0]*16+(q[1]>>4));
+                        *dst++=std::uint16_t((q[1]&15)*256+q[2]);
+                    }
+            }else{
+                if(p.le)std::memcpy(dst,strip.data(),strip.size());
+                else for(size_t j=0;j<strip.size();j+=2)dst[j/2]=std::uint16_t(strip[j]*256+strip[j+1]);
+                dst+=strip.size()/2;
+            }
+        }
+        require(dst==s.samples.data()+n);
+        return;
+    }
     if(flat){
         rows(s.height,s.width,[&](unsigned first,unsigned last){
             for(unsigned y=first;y<last;++y){

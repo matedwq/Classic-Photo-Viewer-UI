@@ -595,8 +595,6 @@ struct State {
     S fontKey;
     U clipDepth = 0;
     Str dash;
-    std::shared_ptr<const Str> clipShape;
-    Matrix clipMatrix;
     U spot = 0, strokeSpot = 0;
 };
 #include "document_cmap.inc"
@@ -724,6 +722,20 @@ struct Paint {
                     S name=token(d);
                     if (!name.starts_with('/')) { index=integer(name); continue; }
                     if (index>255) continue;
+                    if(name.size()>128){++index;continue;}
+                    Str decoded;
+                    if(name.find('#')!=S::npos){
+                        while(!name.empty()){
+                            U hex=0;
+                            if(name[0]=='#' && name.size()>=3 &&
+                               ::cpv::read_number(name.data()+1,name.data()+3,hex,16).ptr==name.data()+3){
+                                decoded+=char(hex);
+                                name.remove_prefix(3);
+                            }else{decoded+=name.front();name.remove_prefix(1);}
+                        }
+                        name=decoded;
+                    }
+                    name=name.substr(0,name.find('.'));
                     if (name.starts_with("/uni") && name.size()==8) name.remove_prefix(4);
                     else if (name.starts_with("/u") && name.size()>=6 && name.size()<=8) name.remove_prefix(2);
                     else {
@@ -738,12 +750,12 @@ struct Paint {
                             if(id==61352)e.differences[index]=0x2116;
                         }else if(name.size()==2 && ((name[1]>='A'&&name[1]<='Z')||(name[1]>='a'&&name[1]<='z')))
                             e.differences[index]=U(name[1]);
-                        else if(name=="/space")e.differences[index]=32;
+                        else if(auto u=namedGlyph(name.substr(1)))e.differences[index]=u;
                         ++index;continue;
                     }
                     U v{};
                     auto r=::cpv::read_number(name.data(),name.data()+name.size(),v,16);
-                    if (r.ec==std::errc() && r.ptr==name.data()+name.size()) e.differences[index]=v;
+                    if (r.ec==std::errc() && r.ptr==name.data()+name.size() && v<=0x10ffff && (v<0xd800 || v>0xdfff)) e.differences[index]=v;
                     ++index;
                 }
             }
@@ -816,8 +828,14 @@ struct Paint {
                         page.outline(shape);
                     }
                     page.includeGlyph(run,it->second,m);
-                    marks += "<path data-outline=\"" + std::to_string(it->second) + "\" fill=\"" + st.fill +
-                             "\" opacity=\"" + fmt(st.ca) + "\"" + m.svg() + "/>";
+                    const auto mode=st.mode&3;
+                    marks += "<path data-outline=\"" + std::to_string(it->second) + "\" fill=\"" +
+                             (mode==1?"none":st.fill) + "\" fill-opacity=\"" + fmt(st.ca) + "\"";
+                    if((mode==1||mode==2) && std::abs(scale)>1e-8){
+                        marks+=" stroke=\""+st.stroke+"\" stroke-opacity=\""+fmt(st.CA)+
+                               "\" stroke-width=\""+fmt(st.width/std::abs(scale))+"\"";
+                    }
+                    marks+=m.svg()+"/>";
                 }
                 if (marks.size() > 512u * 1024)
                     return false;
@@ -928,39 +946,106 @@ struct Paint {
         return true;
     }
     void shading(S name, S resources, const State &st) {
-        if (!st.clipShape || st.clipMatrix.svg()!=st.m.svg() || gradients>=128) return;
-        auto get = [&](S dict,S field) {
+        if(gradients>=128 || !st.ca)return;
+        auto get=[&](S dict,S key){
             charge(budget,dict.size());
-            return file->get(fieldOf(dict,field));
+            return file->get(fieldOf(dict,key));
         };
-        auto shade = get(get(resources,"/Shading"),name);
-        if (get(shade,"/ShadingType")!="2") return;
-        auto extend = array(get(shade,"/Extend"));
-        if (token(extend)!="true" || token(extend)!="true") return;
-        auto xy = values(array(get(shade,"/Coords")));
-        if (xy.size()!=4 || (xy[0]==xy[2] && xy[1]==xy[3])) return;
+        auto shade=get(get(resources,"/Shading"),name);
+        const bool radial=get(shade,"/ShadingType")=="3";
+        if(!radial && get(shade,"/ShadingType")!="2")return;
+        auto extend=array(get(shade,"/Extend"));
+        if(token(extend)!="true" || token(extend)!="true")return;
+        auto xy=values(array(get(shade,"/Coords")));
         auto cs=get(shade,"/ColorSpace");
-        if (cs!="/DeviceRGB") {
+        U channels=cs=="/DeviceGray"?1:cs=="/DeviceRGB"?3:cs=="/DeviceCMYK"?4:0;
+        if(!channels){
             auto space=array(cs);
-            if (token(space)!="/ICCBased" || get(file->get(value(space)),"/N")!="3") return;
+            if(token(space)!="/ICCBased")return;
+            channels=integer(get(file->get(value(space)),"/N"));
+            if(channels!=1 && channels!=3 && channels!=4)return;
         }
-        auto fn = get(shade,"/Function");
-        if (get(fn,"/FunctionType")=="3") {
+        bool reverse=false;
+        auto id="shade"+std::to_string(++gradients);
+        Str tag=radial?"radialGradient":"linearGradient";
+        Str xml="<defs><"+tag+" id=\""+id+"\" gradientUnits=\"userSpaceOnUse\"";
+        if(radial){
+            if(xy.size()!=6 || xy[2]<0 || xy[5]<0)return;
+            reverse=xy[2]>xy[5];
+            if(reverse)for(U i=0;i<3;++i)std::swap(xy[i],xy[i+3]);
+            if(std::hypot(xy[0]-xy[3],xy[1]-xy[4])>=xy[5]-xy[2])return;
+            xml+=" fx=\""+fmt(xy[0])+"\" fy=\""+fmt(xy[1])+"\" fr=\""+fmt(xy[2])+
+                 "\" cx=\""+fmt(xy[3])+"\" cy=\""+fmt(xy[4])+"\" r=\""+fmt(xy[5])+"\">";
+        }else{
+            if(xy.size()!=4 || (xy[0]==xy[2] && xy[1]==xy[3]))return;
+            xml+=" x1=\""+fmt(xy[0])+"\" y1=\""+fmt(xy[1])+"\" x2=\""+fmt(xy[2])+"\" y2=\""+fmt(xy[3])+"\">";
+        }
+        auto fn=get(shade,"/Function");
+        const std::vector<double> unit{0,1};
+        if(values(array(get(fn,"/Domain")))!=unit)return;
+        auto domain=values(array(get(shade,"/Domain")));
+        if(!domain.empty() && domain!=unit)return;
+        std::vector<S> functions;
+        std::vector<double> bounds{0},encode;
+        if(get(fn,"/FunctionType")=="3"){
             auto group=array(get(fn,"/Functions"));
-            auto sub=value(group);
-            if (!token(group).empty() || values(array(get(fn,"/Encode")))!=std::vector<double>{0,1}) return;
-            fn=file->get(sub);
+            while(!group.empty()){
+                auto part=value(group);
+                if(part.empty())break;
+                if(functions.size()>=32)return;
+                functions.push_back(file->get(part));
+            }
+            for(double t:values(array(get(fn,"/Bounds")),32)){
+                if(t<=bounds.back() || t>=1)return;
+                bounds.push_back(t);
+            }
+            encode=values(array(get(fn,"/Encode")),64);
+            if(bounds.size()!=functions.size() || encode.size()!=2*functions.size())return;
+        }else{
+            functions.push_back(fn);
+            encode=unit;
         }
-        if (get(fn,"/FunctionType")!="2" || num(get(fn,"/N"))!=1 ||
-            values(array(get(fn,"/Domain")))!=std::vector<double>{0,1}) return;
-        auto a=values(array(get(fn,"/C0"))), b=values(array(get(fn,"/C1")));
-        if (a.size()!=3 || b.size()!=3) return;
-        auto id = "shade"+std::to_string(++gradients);
-        page.add("<defs><linearGradient id=\""+id+"\" gradientUnits=\"userSpaceOnUse\" x1=\""+fmt(xy[0])+
-            "\" y1=\""+fmt(xy[1])+"\" x2=\""+fmt(xy[2])+"\" y2=\""+fmt(xy[3])+"\">"+
-            "<stop offset=\"0\" stop-color=\""+hexColor(a[0],a[1],a[2])+"\"/>"+
-            "<stop offset=\"1\" stop-color=\""+hexColor(b[0],b[1],b[2])+"\"/></linearGradient></defs>");
-        page.add("<path d=\""+*st.clipShape+"\" fill=\"url(#"+id+")\" opacity=\""+fmt(st.ca)+"\""+st.m.svg()+"/>");
+        bounds.push_back(1);
+        // Keep both colours at a discontinuity. Reverse the complete stop list
+        // for a shrinking radial shading, including coincident stops.
+        std::vector<Str> stops;
+        for(size_t j=0;j<functions.size();++j){
+            S part=functions[j];
+            if(get(part,"/FunctionType")!="2" || values(array(get(part,"/Domain")))!=unit)return;
+            auto a=values(array(get(part,"/C0"))), b=values(array(get(part,"/C1")));
+            if(channels==1 && a.empty())a={0};
+            if(channels==1 && b.empty())b={1};
+            double exponent=num(get(part,"/N")),lo=encode[j*2],hi=encode[j*2+1];
+            if(a.size()!=channels || b.size()!=channels || exponent<=0 || exponent>256 ||
+               lo<0 || lo>1 || hi<0 || hi>1)return;
+            U steps=exponent==1 && channels!=4 ? 1 : std::min(64u,255u/U(functions.size())-1);
+            for(U k=0;k<=steps;++k){
+                double u=double(k)/steps,t=std::lerp(bounds[j],bounds[j+1],u);
+                double v=std::pow(std::lerp(lo,hi,u),exponent);
+                double c[4]{};
+                for(U i=0;i<channels;++i)c[i]=std::clamp(std::lerp(a[i],b[i],v),0.,1.);
+                Str color=channels==4?cmyk(c[0],c[1],c[2],c[3]):
+                          channels==3?hexColor(c[0],c[1],c[2]):hexColor(c[0],c[0],c[0]);
+                stops.push_back("<stop offset=\""+fmt(reverse?1-t:t)+"\" stop-color=\""+color+"\"/>");
+            }
+        }
+        if(reverse)std::reverse(stops.begin(),stops.end());
+        for(auto &stop:stops)xml+=stop;
+        xml+="</"+tag+"></defs>";
+        // Clip groups are already active. Cover the page in shading coordinates
+        // even when the CTM has changed since the clip was established.
+        const auto &m=st.m;
+        auto det=m.a*m.d-m.b*m.c;
+        if(std::abs(det)<1e-10)return;
+        Str shape;
+        for(U j=0;j<4;++j){
+            double x=((j==1 || j==2)?page.w:0)-m.e,y=(j>=2?page.h:0)-m.f;
+            double u=(x*m.d-y*m.c)/det,v=(y*m.a-x*m.b)/det;
+            if(!(std::abs(u)<1e7 && std::abs(v)<1e7))return;
+            shape+=(j?"L":"M")+fmt(u)+" "+fmt(v);
+        }
+        page.add(std::move(xml));
+        page.add("<path d=\""+shape+"Z\" fill=\"url(#"+id+")\" opacity=\""+fmt(st.ca)+"\""+m.svg()+"/>");
     }
     void object(S name, S res, State st, U depth) {
         charge(budget, res.size());
@@ -1458,11 +1543,6 @@ void Paint::paint(S input, S resources, State st, U depth) {
         } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") &&
                    path.find_first_of("LCHV") != Str::npos) {
             check(st.clipDepth < 32);
-            if (file) {
-                charge(budget,path.size());
-                st.clipShape=std::make_shared<const Str>(path);
-                st.clipMatrix=st.m;
-            }
             page.add(page.clip(path, st.m, op == "W*" || op == "eoclip"));
             ++st.clipDepth;
         } else if (ps && op == ".setopacityalpha" && !args.empty())

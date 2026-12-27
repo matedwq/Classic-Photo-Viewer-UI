@@ -6,10 +6,10 @@ struct Range {
 };
 struct Model {
     int zero = 1000, sign = 2048;
-    using Prob = std::array<int, 10>;
+    using Prob = std::array<int, 17>;
     std::array<Prob, 2> exponent;
-    Prob mantissa{1900, 1850, 1800, 1750, 1650, 1600, 1600, 2048, 2048, 2048};
-    Model() { exponent.fill({1000, 1200, 1500, 1750, 2000, 2300, 2800, 2400, 2300, 2048}); }
+    Prob mantissa{1900, 1850, 1800, 1750, 1650, 1600, 1600, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048};
+    Model() { exponent.fill({1000, 1200, 1500, 1750, 2000, 2300, 2800, 2400, 2300, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048}); }
 };
 struct Decoder {
     Cursor r;
@@ -64,7 +64,7 @@ struct Decoder {
             return bias;
         bool positive = low >= 0 || (high > 0 && adaptive(m.sign));
         int limit = positive ? high - bias : bias - low;
-        check(limit > 0 && limit <= 1023);
+        check(limit > 0 && limit <= 65536);
         int e = 0;
         while ((2 << e) <= limit && !adaptive(m.exponent[positive][e]))
             ++e;
@@ -127,11 +127,17 @@ struct Tree {
         return p->model;
     }
 };
-void read(B file, Output &o) {
-    check(file.size() >= 10 && file[5] == '1' && (file[4] == '1' || file[4] == '3' || file[4] == '4'));
-    U channels = file[4] - '0';
+bool animated(B b){
+    return b.size()>=10 && is(b,"FLIF") && (b[4]=='Q'||b[4]=='S'||b[4]=='T');
+}
+void read(B file, Output &o, Scene* movie=nullptr) {
+    check(file.size() >= 10 && file[5] == '1' &&
+          (animated(file) || file[4]=='1' || file[4]=='3' || file[4]=='4'));
+    U channels = file[4]&15;
     Cursor r{file, 6};
     U w = 1 + r.var(), h = 1 + r.var();
+    U frames=animated(file)?2+r.var():1;
+    check(frames<=1024 && (!animated(file)||frames>=2) && w && h);
     for (U i = 0;; i++) {
         check(i < 256);
         U tag = r.word(1);
@@ -141,17 +147,30 @@ void read(B file, Output &o) {
         r.take(3);
         r.take(r.var());
     }
-    check(size_t(w) * h <= 16u * 1024 * 1024);
+    check(size_t(w) * h <= 16u * 1024 * 1024 / frames);
     if (!o.init("FLIF", w, h))
         return;
     Decoder d(file.subspan(r.pos));
     bool skip = channels == 4 && d.bit();
+    if(frames>1){
+        U loops=U(d.uniform(100));
+        std::vector<U> delays(frames);
+        for(auto &ms:delays)ms=U(d.uniform(60000));
+        if(movie){
+            movie->info=o.info;
+            movie->frames=frames;
+            movie->plays=loops;
+            movie->delay=[ms=std::move(delays)](unsigned i){return ms.at(i);};
+        }
+    }
     check(!d.bit());
     std::array<Range, 4> lim{};
     std::array<std::vector<int>, 4> compact;
     int order[] = {0, 1, 2, 3};
     bool subtract = false, ycc = false;
     int last = -1;
+    std::vector<int> duplicate(frames>1?frames:0,-1);
+    std::vector<std::pair<U,U>> changed;
     while (d.bit()) {
         int t = d.uniform(13);
         check(t > last);
@@ -190,6 +209,20 @@ void read(B file, Output &o) {
                 x.low = d.number(m, x.low, x.high);
                 x.high = d.number(m, x.low, x.high);
             }
+        } else if(t==10 && frames>1){
+            for(U f=1;f<frames;++f)duplicate[f]=d.number(m,-1,int(f)-1);
+        } else if(t==11 && frames>1){
+            // Non-duplicate rows store leading and trailing unchanged
+            // spans in two passes, with a shared adaptive model.
+            check(size_t(frames)*h<=1048576);
+            changed.resize(size_t(frames)*h,{0,w});
+            for(U f=1;f<frames;++f)if(duplicate[f]<0)
+                for(U y=0;y<h;++y)changed[f*h+y].first=U(d.number(m,0,int(w)));
+            for(U f=1;f<frames;++f)if(duplicate[f]<0)
+                for(U y=0;y<h;++y){
+                    auto &span=changed[f*h+y];
+                    span.second=w-U(d.number(m,0,int(w-span.first)));
+                }
         } else
             throw std::runtime_error("Unsupported FLIF transform");
     }
@@ -211,15 +244,29 @@ void read(B file, Output &o) {
             props[n++] = {-diff, diff};
         if (diff)
             trees[c].parse(d, props, n);
-        planes[c].assign(size_t(w) * h, int16_t(lim[c].low));
+        planes[c].assign(size_t(w) * h * frames, int16_t(lim[c].low));
     }
     for (U c : {3u, 0u, 1u, 2u}) {
         if (c >= channels || lim[c].low == lim[c].high)
             continue;
         auto &p = planes[c];
+        // Arithmetic contexts are shared across frames, spatial neighbours
+        // are confined to the current frame. FLIF interleaves by scanline.
         for (U y = 0; y < h; ++y)
+          for (U frame=0;frame<frames;++frame)
             for (U x = 0; x < w; ++x) {
-                size_t i = size_t(y) * w + x;
+                size_t i = (size_t(frame)*h+y)*w+x;
+                if(frame && duplicate[frame]>=0){
+                    p[i]=p[(size_t(duplicate[frame])*h+y)*w+x];
+                    continue;
+                }
+                if(frame && !changed.empty()){
+                    auto [first,end]=changed[frame*h+y];
+                    if(x<first||x>=end){
+                        p[i]=p[i-size_t(w)*h];
+                        continue;
+                    }
+                }
                 Range range = lim[c];
                 int props[10]{}, n = 0;
                 if (c < 3) {
@@ -276,56 +323,75 @@ void read(B file, Output &o) {
         return t;
     }();
     auto feed = [&](byte v) { crc = (crc >> 8) ^ lut[(crc ^ v) & 255]; };
-    // Keep only the final row during opaque thumbnail conversion. Reuse
+    // Keep only the first frame for thumbnail conversion. Reuse
     // the consumed predictor planes for the planar checksum pass.
-    OpaqueRows rows(o);
-    rows.start(channels != 4);
-    for (U y = 0; y < h; ++y) {
-        auto dst = rows.line(y);
-        for (U x = 0; x < w; ++x) {
-            size_t i = size_t(y) * w + x;
-            int values[4] = {0, 0, 0, 255};
-            for (U c = 0; c < channels; c++)
-                values[order[c]] = planes[c][i] + (subtract && c > 0 && c < 3 ? planes[0][i] : 0);
-            if (ycc) {
-                int yv = values[0], co = values[1], cg = values[2];
-                int blue = yv - (cg >> 1) - (co >> 1);
-                values[0] = blue + co;
-                values[1] = yv + ((cg + 1) >> 1);
-                values[2] = blue;
-            }
-            for (U c = 0; c < channels; c++) {
-                auto &v = values[c];
-                if (!compact[c].empty()) {
-                    check(U(v) < compact[c].size());
-                    v = compact[c][v];
+    std::vector<Image> images;
+    if(movie)images.reserve(frames);
+    for(U f=0;f<(movie?frames:1u);++f){
+        const auto base=size_t(f)*w*h;
+        Output temp{o.info,{},true,o.edge};
+        auto &out=f?temp:o;
+        OpaqueRows rows(out);
+        rows.start(channels != 4);
+        for (U y = 0; y < h; ++y) {
+            auto dst = rows.line(y);
+            for (U x = 0; x < w; ++x) {
+                size_t i = base+size_t(y) * w + x;
+                int values[4] = {0, 0, 0, 255};
+                for (U c = 0; c < channels; c++)
+                    values[order[c]] = planes[c][i] + (subtract && c > 0 && c < 3 ? planes[0][i] : 0);
+                if (ycc) {
+                    int yv = values[0], co = values[1], cg = values[2];
+                    int blue = yv - (cg >> 1) - (co >> 1);
+                    values[0] = blue + co;
+                    values[1] = yv + ((cg + 1) >> 1);
+                    values[2] = blue;
                 }
-                check(U(v) <= 255);
+                for (U c = 0; c < channels; c++) {
+                    auto &v = values[c];
+                    if (!compact[c].empty()) {
+                        check(U(v) < compact[c].size());
+                        v = compact[c][v];
+                    }
+                    check(U(v) <= 255);
+                }
+                if (channels == 1)
+                    values[1] = values[2] = values[0];
+                // The first plane is already in checksum order. In grayscale
+                // this eliminates the entire second pass.
+                if (checksum){
+                    feed(byte(values[0]));
+                    for (U c = 1; c < channels; ++c)
+                        planes[c][i] = int16_t(values[c]);
+                }
+                *dst++ = byte(values[2]);
+                *dst++ = byte(values[1]);
+                *dst++ = byte(values[0]);
+                *dst++ = byte(values[3]);
             }
-            if (channels == 1)
-                values[1] = values[2] = values[0];
-            // The first plane is already in checksum order. In grayscale
-            // this eliminates the entire second pass.
-            if (checksum){
-                feed(byte(values[0]));
-                for (U c = 1; c < channels; ++c)
-                    planes[c][i] = int16_t(values[c]);
-            }
-            *dst++ = byte(values[2]);
-            *dst++ = byte(values[1]);
-            *dst++ = byte(values[0]);
-            *dst++ = byte(values[3]);
+            rows.finish(y);
         }
-        rows.finish(y);
+        if (checksum) {
+            for (U c = 1; c < channels; c++)
+                for (size_t i = 0; i < size_t(w) * h; i++) {
+                    feed(byte(planes[c][base+i]));
+                    if (c == 1 || c == 2)
+                        feed(0);
+                }
+        }
+        // FLIF16 stores the checksum of the first image only.
+        if(checksum){check(~crc==expected);checksum=false;}
+        if(movie)images.push_back(std::move(out.im));
     }
-    if (checksum) {
-        for (U c = 1; c < channels; c++)
-            for (size_t i = 0; i < size_t(w) * h; i++) {
-                feed(byte(planes[c][i]));
-                if (c == 1 || c == 2)
-                    feed(0);
-            }
-        check(~crc == expected);
+    if(movie){
+        auto surfaces=std::make_shared<const std::vector<Image>>(std::move(images));
+        movie->draw=[surfaces](U i,U){return surfaces->at(i);};
     }
+}
+Scene sequence(B b){
+    Scene movie;
+    Output out{{},{},true,0};
+    read(b,out,&movie);
+    return movie;
 }
 } // namespace flif

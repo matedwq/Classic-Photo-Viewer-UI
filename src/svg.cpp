@@ -793,6 +793,45 @@ struct Canvas {
                 return;
             }
         }
+        // Paper, table rules and glyph runs often land on fractional pixel
+        // boundaries at thumbnail scale. Quantise their two vertical edges
+        // exactly as the four-by-four winding scan does. Blend only the rim.
+        if(edges.size()==2 && !gradient && !clip && !mask && c[3]==255 && opacity==1){
+            auto a=edges[0],b=edges[1];
+            if(a.a.x==a.b.x && b.a.x==b.b.x && a.a.y==b.b.y && a.b.y==b.a.y){
+                auto sub=[](double v,int lo,int hi){
+                    return int(std::ceil(4*std::clamp(v,double(lo),double(hi))-.5));
+                };
+                int l=sub(std::min(a.a.x,b.a.x),x0,x1),r=sub(std::max(a.a.x,b.a.x),x0,x1);
+                int t=sub(std::min(a.a.y,a.b.y),y0,y1),bottomEdge=sub(std::max(a.a.y,a.b.y),y0,y1);
+                if(l>=r||t>=bottomEdge)return;
+                const Byte color[4]={Byte(c[0]),Byte(c[1]),Byte(c[2]),255};
+                for(int y=t/4;y<((bottomEdge+3)/4);++y){
+                    int h=std::min(bottomEdge,4*y+4)-std::max(t,4*y);
+                    auto row=im.pixels.data()+size_t(y)*im.width*4;
+                    auto blend=[&](int x){
+                        unsigned n=unsigned(h*(std::min(r,4*x+4)-std::max(l,4*x)));
+                        unsigned alpha=(255*n+8)/16;
+                        auto dst=row+4*x;
+                        unsigned tail=dst[3]*(255-alpha),sum=alpha*255+tail;
+                        for(unsigned k=0;k<3;++k)
+                            dst[k]=Byte((c[k]*alpha*255+dst[k]*tail+sum/2)/sum);
+                        dst[3]=Byte((sum+127)/255);
+                    };
+                    int begin=(l+3)/4,end=r/4;
+                    if(h!=4 || begin>=end){
+                        for(int x=l/4;x<(r+3)/4;++x)blend(x);
+                    }else{
+                        if(l%4)blend(l/4);
+                        if(r%4)blend(end);
+                        if(c[0]==255 && c[1]==255 && c[2]==255)
+                            std::memset(row+4*begin,255,4*(end-begin));
+                        else for(int x=begin;x<end;++x)std::memcpy(row+4*x,color,4);
+                    }
+                }
+                return;
+            }
+        }
         // Test each edge against the scanline once for all four subrows.
         std::array<std::vector<std::pair<double, int>>, 4> rows;
         std::vector<unsigned> coverage(x1 - x0);

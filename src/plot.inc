@@ -19,17 +19,22 @@ constexpr U cad[]={0,0xdb2020,0xa88b00,0x009000,0x009caa,0x163ec8,0xbd30b4,0,0x7
 struct Drawing {
     struct Stroke {Point a,b;U ink;};
     std::vector<Stroke> lines;
+    struct Fill {size_t first,end;};
+    struct Label {Point origin,x,y;std::string text;U color;};
+    std::vector<Fill> fills;
+    std::vector<Label> labels;
+    void include(Point p){
+        check(std::abs(p.x)<1e15 && std::abs(p.y)<1e15);
+        low.x=std::min(low.x,p.x); low.y=std::min(low.y,p.y);
+        high.x=std::max(high.x,p.x); high.y=std::max(high.y,p.y);
+    }
     Point low{1e16,1e16},high{-1e16,-1e16};
     Transform matrix;
     U ink=0;
     void line(Point a,Point b) {
         check(lines.size()<500000);
         a=matrix(a);b=matrix(b);
-        for (Point p:{a,b}) {
-            check(std::abs(p.x)<1e15 && std::abs(p.y)<1e15);
-            low.x=std::min(low.x,p.x); low.y=std::min(low.y,p.y);
-            high.x=std::max(high.x,p.x); high.y=std::max(high.y,p.y);
-        }
+        include(a);include(b);
         lines.push_back({a,b,ink});
     }
     Point arc(Point center, Point axis, double start,double sweep,double ratio=1,bool stroke=true) {
@@ -57,7 +62,15 @@ struct Drawing {
     }
     void paint(Output &o,S name)const {
         double w=high.x-low.x,h=high.y-low.y,span=std::max(w,h);
-        check(!lines.empty() && span>=1e-12);
+        check(!lines.empty() || !labels.empty());
+        if(span<1e-12){
+            check(!lines.empty());
+            if(!o.init(name,1,1))return;
+            o.allocate();
+            auto rgb=lines.front().ink;
+            o.put(0,{byte(rgb),byte(rgb>>8),byte(rgb>>16),255});
+            return;
+        }
         auto side=[&](double d){return 48u+U(std::round(2000*d/span));};
         if (!o.init(name,side(w),side(h)))return;
         U edge=o.edge?std::min(2048u,o.edge):2048;
@@ -74,7 +87,41 @@ struct Drawing {
             for(U c=0;c<3;++c,rgb>>=8)pixel[c]=byte(((rgb&255)*coverage+pixel[c]*(255-coverage)+127)/255);
         };
         std::uint64_t steps=0;
-        for (auto& s:lines) {
+        // Use screen-space edge crossings so nested solid hatch loops
+        // leave holes and a small thumbnail never allocates a full canvas.
+        size_t fill=0;
+        std::vector<std::vector<double>> crossings;
+        for(size_t i=0;i<lines.size();++i){
+            auto &s=lines[i];
+            if(fill<fills.size() && fills[fill].first==i){
+                auto end=fills[fill++].end;
+                crossings.resize(height);
+                int lo=int(height),hi=0;
+                size_t count=0;
+                for(size_t j=i;j<end;++j){
+                    Point a=map(lines[j].a),b=map(lines[j].b);
+                    if(a.y>b.y)std::swap(a,b);
+                    auto first=std::max(0,int(std::ceil(a.y))),last=std::min(int(height),int(std::ceil(b.y)));
+                    if(first>=last)continue;
+                    lo=std::min(first,lo);hi=std::max(last,hi);
+                    count+=size_t(last-first);
+                    check(count<=2000000);
+                    for(int y=first;y<last;++y)
+                        crossings[y].push_back(a.x+(b.x-a.x)*((y-a.y)/(b.y-a.y)));
+                }
+                steps+=count;
+                for(int y=lo;y<hi;++y){
+                    auto &row=crossings[y];
+                    std::sort(row.begin(),row.end());
+                    for(size_t k=1;k<row.size();k+=2){
+                        int l=int(std::ceil(row[k-1])),r=int(std::ceil(row[k]));
+                        steps+=unsigned(r-l);
+                        check(steps<=64000000);
+                        for(int x=l;x<r;++x)mark(x,y,s.ink,1);
+                    }
+                    row.clear();
+                }
+            }
             Point a=map(s.a),b=map(s.b);
             bool flip=std::abs(a.x-b.x)<std::abs(a.y-b.y);
             if (flip) {std::swap(a.x,a.y);std::swap(b.x,b.y);}
@@ -88,6 +135,34 @@ struct Drawing {
                 int j=int(std::floor(y));
                 if (flip) {mark(j,x,s.ink,1-(y-j));mark(j+1,x,s.ink,y-j);}
                 else {mark(x,j,s.ink,1-(y-j));mark(x,j+1,s.ink,y-j);}
+            }
+        }
+        if(!labels.empty()){
+            auto num=[](double v){return std::to_string(v);};
+            std::string xml="<svg width=\""+std::to_string(width)+"\" height=\""+std::to_string(height)+"\">";
+            for(auto &label:labels){
+                auto p=map(label.origin),x=label.x*scale,y=label.y*scale;
+                if(y.length()<.5)continue;
+                std::string color="#";
+                for(int n=20;n>=0;n-=4)color+="0123456789abcdef"[(label.color>>n)&15];
+                xml+="<text font-size=\"1\" transform=\"matrix("+num(x.x)+" "+num(-x.y)+" "+num(-y.x)+
+                    " "+num(y.y)+" "+num(p.x)+" "+num(p.y)+")\" fill=\""+color+"\">"+label.text+"</text>";
+            }
+            xml+="</svg>";
+            Image layer;
+            SvgAssets assets;
+            assets.document=true;
+            try{read_svg(B(reinterpret_cast<const byte*>(xml.data()),xml.size()),&layer,0,0,nullptr,&assets);}
+            catch(const std::runtime_error&){
+                if(lines.empty())throw;
+                return; // A bad optional annotation must not hide the drawing.
+            }
+            check(layer.width==width && layer.height==height);
+            for(size_t i=0;i<layer.pixels.size();i+=4){
+                auto p=layer.pixels.data()+i;
+                if(!p[3])continue;
+                auto dst=o.im.pixels.data()+i;
+                for(U k=0;k<3;++k)dst[k]=byte((p[k]*p[3]+dst[k]*(255-p[3])+127)/255);
             }
         }
     }
@@ -244,7 +319,7 @@ bool dxfSignature(S text) {
     if (!text.starts_with('0') && !text.starts_with("999"))return false;
     while (!text.empty()) {
         auto code=line(text),value=line(text);
-        if (code!="999") return code=="0" && value=="SECTION";
+        if (code!="999") return code=="0" && (value=="SECTION" || value=="ENTITIES");
     }
     return false;
 }
@@ -316,6 +391,104 @@ struct DXF {
     std::map<S,int> layer;
     Drawing d;
     size_t work=0;
+    void hatch(Fields a){
+        auto begin=d.lines.size();
+        bool complete=true;
+        for(size_t i=0;i<a.size();){
+            if(a[i].code!=92){++i;continue;}
+            size_t first=i++;
+            while(i<a.size() && a[i].code!=92 && a[i].code!=97 && a[i].code!=75)++i;
+            auto loop=a.subspan(first,i-first);
+            if(integer(loop,92)&2){
+                std::vector<Vertex> path;
+                for(auto field:loop){
+                    if(field.code==10)path.push_back({{number(field.value),0},0});
+                    if(field.code==20&&!path.empty())path.back().p.y=number(field.value);
+                    if(field.code==42&&!path.empty())path.back().bulge=number(field.value);
+                }
+                poly(d,path,true);
+                continue;
+            }
+            for(size_t j=0;j<loop.size();){
+                if(loop[j].code!=72){++j;continue;}
+                size_t start=j++;
+                while(j<loop.size() && loop[j].code!=72)++j;
+                auto e=loop.subspan(start,j-start);
+                int type=integer(e,72);
+                if(type==1)d.line(point(e),point(e,11));
+                else if(type==2||type==3){
+                    double from=value(e,50),sweep=value(e,51)-from;
+                    if(sweep<=0)sweep+=360;
+                    if(!integer(e,73)){from=-from;sweep=-sweep;}
+                    d.arc(point(e),type==2?Point{value(e,40),0}:point(e,11),
+                          from*pi/180,sweep*pi/180,type==2?1:value(e,40));
+                }else complete=false;
+            }
+        }
+        if(complete && integer(a,70)==1 && d.lines.size()>begin)
+            d.fills.push_back({begin,d.lines.size()});
+    }
+    size_t characters=0;
+    void label(Fields a,bool multi){
+        std::string content;
+        for(auto p:a)if(p.code==1 || (multi&&p.code==3)){
+            if(p.value.size()>262144-characters)return;
+            characters+=p.value.size();
+            content+=p.value;
+        }
+        auto h=value(a,40),width=multi?value(a,41):0.;
+        if(h<=0 || content.empty())return;
+        double angle=value(a,50)*pi/180;
+        if(multi && !field(a,11).empty())angle=std::atan2(value(a,21),value(a,11));
+        Point axis{std::cos(angle)*h,std::sin(angle)*h};
+        auto pos=point(a);
+        if(multi)pos=pos-axis.normal();
+        std::string text;
+        U chars=0;
+        auto flush=[&](){
+            if(chars && d.labels.size()<4096){
+                auto origin=d.matrix(pos),x=d.matrix(pos+axis)-origin,y=d.matrix(pos+axis.normal())-origin;
+                for(Point p:{origin,origin+x*(chars*.64)}){d.include(p);d.include(p+y);}
+                d.labels.push_back({origin,x,y,std::move(text),d.ink});
+            }
+            text.clear();chars=0;
+            pos=pos-axis.normal()*1.25;
+        };
+        for(size_t j=0;j<content.size();++j){
+            char c=content[j];
+            if(multi && (c=='{'||c=='}'))continue;
+            if(multi && c=='\\' && j+1<content.size()){
+                c=content[++j];
+                if(c=='P'){flush();continue;}
+                if(c=='~')c=' ';
+                else if(c!='\\' && c!='{' && c!='}'){
+                    if(S("ACFfHQTWpS").find(c)!=S::npos){
+                        auto k=content.find(';',j);
+                        if(k!=S::npos)j=k;
+                    }
+                    continue;
+                }
+            }
+            if(width>0 && chars && chars*.64*h>=width && (byte(c)&192)!=128)flush();
+            if(byte(c)>=128){
+                // Accept complete UTF-8 sequences. Older single-byte drawings
+                // can contain isolated high bytes in otherwise Latin text.
+                unsigned n=byte(c)>=240?4:byte(c)>=224?3:byte(c)>=194?2:0;
+                bool valid=n && byte(c)<=244 && n<=content.size()-j;
+                for(unsigned k=1;valid && k<n;++k)valid=(byte(content[j+k])&192)==128;
+                if(valid){text.append(content,j,n);j+=n-1;}
+                else text+='?';
+                ++chars;
+                continue;
+            }
+            if(c=='&')text+="&amp;";
+            else if(c=='<')text+="&lt;";
+            else if(c=='>')text+="&gt;";
+            else if(byte(c)>=32)text+=c;
+            if((byte(c)&192)!=128)++chars;
+        }
+        flush();
+    }
     void draw(const Block& block,U depth) {
         check(depth<16);
         std::vector<Vertex> vertices;
@@ -343,7 +516,9 @@ struct DXF {
                 double end=ellipse?value(a,42,2*pi):value(a,51,360)*pi/180;
                 if(end<start)end+=2*pi;
                 d.arc(origin,ellipse?point(a,11):Point{value(a,40),0},start,end-start,ellipse?value(a,40):1.);
-            } else if(kind=="LWPOLYLINE") {
+            } else if(kind=="TEXT"||kind=="MTEXT"||kind=="ATTRIB")label(a,kind=="MTEXT");
+            else if(kind=="HATCH")hatch(a);
+            else if(kind=="LWPOLYLINE"||kind=="LEADER") {
                 std::vector<Vertex> path;
                 for(auto field:a){
                     if(field.code==10)path.push_back({{number(field.value),0},0});
@@ -356,7 +531,11 @@ struct DXF {
             } else if(kind=="VERTEX")vertices.push_back({origin,value(a,42)});
             else if(kind=="SEQEND"){poly(d,vertices,closed);vertices.clear();}
             else if(kind=="SPLINE")spline(d,a);
-            else if(kind=="INSERT") {
+            else if(kind=="DIMENSION"){
+                auto it=blocks.find(field(a,2));
+                if(it!=blocks.end())draw(it->second,depth+1);
+            }
+            else if(kind=="INSERT"||kind=="MINSERT") {
                 auto it=blocks.find(field(a,2));
                 if(it==blocks.end())continue;
                 auto old=d.matrix;
@@ -364,12 +543,21 @@ struct DXF {
                 Point axis{std::cos(angle),std::sin(angle)};
                 auto x=axis*value(a,41,1),y=axis.normal()*value(a,42,1);
                 Point base=origin-x*it->second.base.x-y*it->second.base.y;
-                d.matrix={old(base),old(base+x)-old(base),old(base+y)-old(base)};
-                draw(it->second,depth+1);
+                int cols=std::max(1,integer(a,70)),rows=std::max(1,integer(a,71));
+                check(std::uint64_t(cols)*rows<=16384);
+                auto dx=axis*value(a,44),dy=axis.normal()*value(a,45);
+                auto u=old(base+x)-old(base),v=old(base+y)-old(base);
+                for(int j=0;j<rows;++j)for(int k=0;k<cols;++k){
+                    check(++work<=4000000);
+                    d.matrix={old(base+dx*k+dy*j),u,v};
+                    draw(it->second,depth+1);
+                }
             } else if(kind=="SOLID" || kind=="TRACE" || kind=="3DFACE") {
                 auto b=point(a,11),c=point(a,12),e=point(a,13);
                 if(kind!="3DFACE")std::swap(c,e);
+                auto first=d.lines.size();
                 d.line(origin,b);d.line(b,c);d.line(c,e);d.line(e,origin);
+                if(kind!="3DFACE")d.fills.push_back({first,d.lines.size()});
             }
         }
         d.matrix=transform;
@@ -399,6 +587,7 @@ struct DXF {
             Fields a(pairs.data()+start,i-start);
             S k=a[0].value;
             if (k=="SECTION") {section=field(a,2);current=section=="ENTITIES"?&main:nullptr;}
+            else if(start==0 && k=="ENTITIES"){section="ENTITIES";current=&main;}
             else if (k=="ENDSEC"){section={};current=nullptr;}
             else if (k=="LAYER"&&section=="TABLES")layer[field(a,2)]=integer(a,62);
             else if (k=="BLOCK" && section=="BLOCKS"){
