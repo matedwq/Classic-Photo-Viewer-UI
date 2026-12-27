@@ -16,6 +16,7 @@
 #include <io.h>
 #endif
 #include <iostream>
+#include <optional>
 #include <string>
 namespace {
 using namespace cpv;
@@ -59,7 +60,8 @@ template <class T> auto hash(const T &image) {
 int main(int argc,char** argv) {
     using namespace cpv;
     const bool large=argc==2&&std::strcmp(argv[1],"--large-flat-stream")==0;
-    if(argc!=1&&!large)return 2;
+    const bool compare=argc==2&&std::strcmp(argv[1],"--compare-memory")==0;
+    if(argc!=1&&!large&&!compare)return 2;
     ThumbnailLimits limits;
     limits.large_flat_stream=large;
 #ifdef _WIN32
@@ -84,13 +86,18 @@ int main(int argc,char** argv) {
     for (unsigned edge:{96,128,256,512,1024}) {
         Stream stream;
         stream.b=bytes;
+        std::optional<DecodedThumbnail> memory;
+        if(compare)try{memory=decode_thumbnail(bytes,edge,limits);}catch(const std::exception&){}
         start=Clock::now();
         try {
             auto result=decode_thumbnail_stream(stream,edge,limits);
             auto& image=result.bitmap;
             if (std::max(image.width,image.height)>edge) return 2;
+            if(compare&&(!memory||memory->bitmap.width!=image.width||memory->bitmap.height!=image.height||
+                          memory->bitmap.pixels!=image.pixels))return 3;
             std::cout<<' '<<image.width<<"x"<<image.height<<' '<<hash(image)<<' '<<elapsed(start);
         } catch (const std::exception&) {
+            if(compare&&memory)return 3;
             std::cout<<" - - -";
             ok=false;
         }

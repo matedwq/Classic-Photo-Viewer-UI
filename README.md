@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.4.1 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.4.2 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.4.0
 
-[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. The next stage targets AVIF and JPEG XL.
+[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance.
 
 ## Roadmap after 1.3.0
 
@@ -12,8 +12,8 @@ This branch keeps the full development tree for 1.4.1 and the roadmap for subseq
 
 ## Continue development
 
-1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage47-1.4.2 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
-2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.1 qualification report](docs/STAGE_46.md) and [build instructions](docs/RELEASE_1.4.1_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
+1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage48-1.4.3 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
+2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.2 qualification report](docs/STAGE_47.md) and [build instructions](docs/RELEASE_1.4.2_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.
 
@@ -23,12 +23,12 @@ cmake --build build --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage46-141.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
+Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage47-142.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
 
 ## Production handoff
 
 - Test Windows x64 (AMD64), Windows ARM64 and macOS arm64. Compare the candidate with the previous stable build on the same hosts. Check thumbnail pixels, animation, startup, memory, packaging and update selection.
-- `python3 tools/port_sources.py out` exports the three standalone source packages. `python3 tools/port_sources.py out --target unified` produces the combined production tree. The exporter here is the original 1.3.0 tool. Update its version and document paths for subsequent releases.
+- `python3 tools/port_sources.py out` exports the three standalone source packages. `python3 tools/port_sources.py out --target unified` produces the combined production tree. Update the version and document paths when preparing subsequent releases.
 - In a separate main worktree, update the exported production `src`, `ports`, `tools` and `CMakeLists.txt`. Keep the compact product README and combined licence. Check for removed files, preserve required copyright terms and compare the production code with the tested export. Keep reports, historical documents, tests and workflows here. Avoid merging the full archive history into main.
 - Publish only the three installers and matching architecture-specific source packages. Preserve the Windows setup names used by the updater. Keep the full development revision reachable on this branch.
 
