@@ -24,7 +24,7 @@ inline void Av1RangeDecoder::normalize(unsigned width,unsigned v){
     if(v>=width)throw std::runtime_error("AV1 range value");
     const unsigned shift=16-static_cast<unsigned>(std::bit_width(width));
     const auto remaining=state_.remaining-static_cast<std::int64_t>(shift);
-    if(remaining< -14)throw std::runtime_error("AV1 range overread");
+    if(remaining< -14)throw Av1Exhausted("AV1 range overread");
     const unsigned take=static_cast<unsigned>(std::min<std::int64_t>(shift,std::max<std::int64_t>(0,state_.remaining)));
     const unsigned new_data=read_bits(take)<<(shift-take);
     state_.range=width<<shift;state_.value=new_data^(((v+1)<<shift)-1);
@@ -89,9 +89,9 @@ void Av1RangeDecoder::finish(){
     const auto tail=static_cast<std::int64_t>(total)-state_.remaining-15;
     if(tail<0||static_cast<std::uint64_t>(tail)>=total)throw std::runtime_error("AV1 range trailing position");
     std::size_t i=static_cast<std::size_t>(tail);
-    if(!(data_[i/8]&(1u<<(7-i%8))))throw std::runtime_error("AV1 range missing trailing one");
-    if(data_[i/8]&((1u<<(7-i%8))-1))throw std::runtime_error("AV1 range trailing padding");
-    for(i=i/8+1;i<data_.size();++i)if(data_[i])throw std::runtime_error("AV1 range nonzero trailing bytes");
+    if(!(data_[i/8]&(1u<<(7-i%8))))throw Av1BadTermination("AV1 range missing trailing one");
+    if(data_[i/8]&((1u<<(7-i%8))-1))throw Av1BadTermination("AV1 range trailing padding");
+    for(i=i/8+1;i<data_.size();++i)if(data_[i])throw Av1BadTermination("AV1 range nonzero trailing bytes");
     state_.input_bits=total;finished_=true;
 }
 }

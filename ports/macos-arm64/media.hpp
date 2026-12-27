@@ -280,7 +280,7 @@ struct Media {
             }
         }else if(avif==AvifKind::still){
             FlatRaster descriptor{};
-            still=decode_avif_for_display(data,&preview,3,&descriptor);
+            still=decode_avif_for_display(data,&preview,3,&descriptor,&partial);
             if(descriptor.gray)flat=std::move(descriptor);
         }
         else if(has_jxl_signature(data)){

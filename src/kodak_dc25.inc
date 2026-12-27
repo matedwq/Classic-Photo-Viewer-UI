@@ -99,41 +99,100 @@ struct DC25 {
                 }
             }
         }
-        // Compare area means, not individual high-frequency sensor sites,
-        // with the 80 x 60 camera reference. Only three global offsets are
-        // applied. The median suppresses misregistered edges and outliers.
-        if(!info.rgb_preview.empty()){
-            unsigned histogram[3][33]{};
-            for(unsigned y=0,top=0;y<60;++y){
-                unsigned bottom=top+h/60+(y<h%60);
-                for(unsigned x=0,left=0;x<80;++x){
-                    unsigned right=left+w/80+(x<w%80),n=(bottom-top)*(right-left);
-                    unsigned sum[3]{};
-                    for(unsigned j=top;j<bottom;++j){
-                        auto q=out.pixels.data()+4*(j*w+left);
-                        for(unsigned i=left;i<right;++i,q+=4)
-                            for(unsigned k=0;k<3;++k)sum[k]+=q[k];
-                    }
-                    for(unsigned k=0;k<3;++k){
-                        int diff=info.rgb_preview[3*(80*y+x)+2-k]-int((sum[k]+n/2)/n);
-                        ++histogram[k][16+std::clamp(diff,-16,16)];
-                    }
-                    left=right;
-                }
-                top=bottom;
-            }
-            int offset[3]{};
-            for(unsigned k=0;k<3;++k){
-                unsigned count=0;
-                for(int j=0;j<=32;++j){
-                    count+=histogram[k][j];
-                    if(count>=2400){offset[k]=j-16;break;}
-                }
-            }
-            for(size_t i=0;i<out.pixels.size();i+=4)
-                for(unsigned k=0;k<3;++k)
-                    out.pixels[i+k]=std::uint8_t(std::clamp(out.pixels[i+k]+offset[k],0,255));
-        }
+        if(!info.rgb_preview.empty())calibrate(out,info.rgb_preview);
         return out;
+    }
+    // Register the reference in fractional sensor coordinates. Assigning
+    // all remainder pixels to the first cells shifts most edges by a cell
+    // or more. Compare integrals, without importing any spatial detail.
+    static void calibrate(Image& im,Bytes reference){
+        struct Patch {std::array<double,4> input;std::array<double,3> target;};
+        std::vector<Patch> patches;
+        patches.reserve(4800);
+        const unsigned w=im.width,h=im.height;
+        for(unsigned j=0;j<60;++j)for(unsigned i=0;i<80;++i){
+            unsigned sum[3]{};
+            for(unsigned y=j*h/60;y*60<(j+1)*h;++y){
+                unsigned dy=std::min(60*(y+1),(j+1)*h)-std::max(60*y,j*h);
+                for(unsigned x=i*w/80;x*80<(i+1)*w;++x){
+                    unsigned dx=std::min(80*(x+1),(i+1)*w)-std::max(80*x,i*w);
+                    const auto p=im.pixels.data()+4*(y*w+x);
+                    for(unsigned k=0;k<3;++k)sum[k]+=p[k]*dx*dy;
+                }
+            }
+            Patch patch{};
+            for(unsigned k=0;k<3;++k){
+                patch.input[k]=double(sum[k])/(w*h);
+                patch.target[k]=reference[(j*80+i)*3+2-k];
+            }
+            patch.input[3]=128;
+            patches.push_back(patch);
+        }
+        using Matrix=std::array<std::array<double,4>,3>;
+        auto residual=[](const Patch& p,const Matrix& m){
+            double error=0;
+            for(unsigned k=0;k<3;++k){
+                double v=p.input[k];
+                for(unsigned a=0;a<4;++a)v+=p.input[a]*m[k][a];
+                error+=std::abs(std::clamp(v,0.,255.)-p.target[k]);
+            }
+            return error/3;
+        };
+        // Fit only a small global colour correction. Regularization keeps
+        // nearly monochrome scenes close to the camera matrix. Reserve a
+        // checkerboard of unseen patches to reject stale or damaged IFDs.
+        Matrix correction{};
+        auto held=[](unsigned i){return (i+i/80)&1;};
+        for(unsigned pass=0;pass<3;++pass){
+            double gram[4][7]{};
+            for(unsigned k=0;k<4;++k)gram[k][k]=120000.;
+            for(unsigned i=0;i<patches.size();++i)if(!held(i)){
+                const auto& p=patches[i];
+                const double wt=12./std::max(12.,residual(p,correction));
+                for(unsigned a=0;a<4;++a){
+                    const auto v=wt*p.input[a];
+                    for(unsigned b=0;b<4;++b)gram[a][b]+=v*p.input[b];
+                    for(unsigned b=0;b<3;++b)gram[a][4+b]+=v*(p.target[b]-p.input[b]);
+                }
+            }
+            // The regularized normal matrix is positive definite.
+            for(unsigned k=0;k<4;++k){
+                double scale=1./gram[k][k];
+                for(unsigned j=k;j<7;++j)gram[k][j]*=scale;
+                for(unsigned a=0;a<4;++a)if(a!=k){
+                    auto factor=gram[a][k];
+                    for(unsigned j=k;j<7;++j)gram[a][j]-=factor*gram[k][j];
+                }
+            }
+            for(unsigned k=0;k<3;++k)for(unsigned a=0;a<4;++a)
+                correction[k][a]=gram[a][4+k];
+        }
+        double scale=1.;
+        for(const auto& row:correction)for(unsigned k=0;k<4;++k){
+            const auto bound=k==3?.14:.32;
+            if(std::abs(row[k])>bound)scale=std::min(scale,bound/std::abs(row[k]));
+        }
+        for(auto& row:correction)for(auto& v:row)v*=scale;
+        double before=0,after=0;
+        for(unsigned i=0;i<patches.size();++i)if(held(i)){
+            before+=residual(patches[i],{});
+            after+=residual(patches[i],correction);
+        }
+        if(after>=before*.995||after>30*2400)return;
+        // Tabulate contributions once. No per-pixel matrix solve or
+        // intermediate full-size image, and alpha remains untouched.
+        int table[3][3][256];
+        for(unsigned k=0;k<3;++k)for(unsigned a=0;a<3;++a)for(unsigned v=0;v<256;++v)
+            table[k][a][v]=int(std::round(4096*v*correction[k][a]));
+        int bias[3];
+        for(unsigned k=0;k<3;++k)bias[k]=2048+int(std::round(4096*128*correction[k][3]));
+        for(std::size_t i=0;i<im.pixels.size();i+=4){
+            auto p=im.pixels.data()+i;
+            const auto b=p[0],g=p[1],r=p[2];
+            for(unsigned k=0;k<3;++k){
+                const auto sum=bias[k]+table[k][0][b]+table[k][1][g]+table[k][2][r];
+                p[k]=std::uint8_t(std::clamp(p[k]+(sum>>12),0,255));
+            }
+        }
     }
 };

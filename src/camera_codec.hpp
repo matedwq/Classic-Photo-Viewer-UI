@@ -75,6 +75,7 @@ struct Payload{
     bool le{};
 };
 CameraInfo foveon(Bytes bytes,Sensor* sensor);
+void calibrate_quattro(Sensor&);
 void sony(Sensor&,const Payload&);
 void nikon(Sensor&,const Payload&);
 void sony_wavelet(Sensor&,Bytes);

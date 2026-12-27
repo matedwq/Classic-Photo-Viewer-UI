@@ -163,11 +163,14 @@ static Str textString(S word) {
     return result;
 }
 #include "document_cff.inc"
-// ISO 32000-1, 7.6. Standard security handler V=2, R=3. Only the
+#include "document_aes.inc"
+// ISO 32000, 7.6. Standard security handler R=3 and R=6. Only the
 // ordinary reader's empty user password is supported. No owner access,
 // password prompts, editing, exporting or changes to document permissions.
 struct ReadAccess {
     Bytes key;
+    std::optional<pdf_access::Cipher> aes;
+    bool metadata=true;
     static Bytes digest(B input) {
         ChecksumStream sums;
         sums.update(input);
@@ -196,15 +199,23 @@ struct ReadAccess {
         }
     }
     void authenticate(S d,S identifier) {
-        check(fieldOf(d,"/Filter")=="/Standard" && fieldOf(d,"/V")=="2" &&
-              fieldOf(d,"/R")=="3" && fieldOf(d,"/Length")=="128" && fieldOf(d,"/CF").empty());
+        check(fieldOf(d,"/Filter")=="/Standard");
         auto owner=textString(fieldOf(d,"/O")), user=textString(fieldOf(d,"/U"));
         auto id=textString(identifier);
         auto permission=fieldOf(d,"/P");
-        check(owner.size()==32 && user.size()==32 && !id.empty() && id.size()<=128 && !permission.empty());
+        check(!permission.empty());
         int32_t flags{};
         auto parse=::cpv::read_number(permission.data(),permission.data()+permission.size(),flags);
         check(parse.ec==std::errc() && parse.ptr==permission.data()+permission.size());
+        if(fieldOf(d,"/V")=="5" && fieldOf(d,"/R")=="6") {
+            auto option=fieldOf(d,"/EncryptMetadata");
+            check(owner.size()==48 && (option.empty() || option=="true" || option=="false"));
+            metadata=option!="false";
+            aes.emplace(pdf_access::standard(d,user,flags,metadata));
+            return;
+        }
+        check(fieldOf(d,"/V")=="2" && fieldOf(d,"/R")=="3" && fieldOf(d,"/Length")=="128" &&
+              fieldOf(d,"/CF").empty() && owner.size()==32 && user.size()==32 && !id.empty() && id.size()<=128);
         static constexpr uint8_t padding[]{
             0x28,0xbf,0x4e,0x5e,0x4e,0x75,0x8a,0x41,0x64,0,0x4e,0x56,0xff,0xfa,1,8,
             0x2e,0x2e,0,0xb6,0xd0,0x68,0x3e,0x80,0x2f,0xc,0xa9,0xfe,0x64,0x53,0x69,0x7a};
@@ -228,6 +239,7 @@ struct ReadAccess {
         key=std::move(candidate);
     }
     void read(Bytes &stream,U number,U generation) const {
+        if(aes){ aes->stream(stream); return; }
         auto data=key;
         for (U i=0;i<3;++i) data.push_back(uint8_t(number>>(8*i)));
         data.push_back(uint8_t(generation));
@@ -451,22 +463,37 @@ struct File {
         // Incremental saves may leave an older, lower-numbered catalog
         // in the file. Prefer the active trailer over map iteration order.
         U root=0;
+        auto access=[&](S dictionary){
+            auto key=fieldOf(dictionary,"/Encrypt");
+            if(key.empty())return;
+            check(ref(key)||key.starts_with("<<"));
+            auto ids=array(fieldOf(dictionary,"/ID"));
+            auto first=token(ids);
+            if(!first.empty()&&identifier.empty())identifier=first;
+            if(security.empty())security=key;
+        };
         if(auto pos=s.rfind("trailer");pos!=S::npos){
             auto tail=s.substr(pos+7);
-            try{root=ref(fieldOf(token(tail),"/Root"));}
+            S trailer;
+            try{trailer=token(tail);root=ref(fieldOf(trailer,"/Root"));}
             catch(const std::runtime_error&){ /* damaged trailer */ }
+            access(trailer);
         }
-        if (auto encryption=s.find("/Encrypt"); encryption!=S::npos) {
-            // A linearized PDF can carry the document ID only in its
-            // first trailer. Require a complete standard security dictionary.
-            auto pos=s.rfind("trailer",encryption);
-            check(pos!=S::npos);
-            auto tail=s.substr(pos+7);
-            auto trailer=token(tail);
-            security=fieldOf(trailer,"/Encrypt");
-            auto ids=array(fieldOf(trailer,"/ID"));
-            identifier=token(ids);
-            check(ref(security) && !identifier.empty());
+        // A linearized file may have the ID in an earlier trailer.
+        // /EncryptMetadata is a separate key in the security dictionary.
+        bool protectedFile=false;
+        for(size_t i=0;(i=s.find("/Encrypt",i))!=S::npos;){
+            const auto pos=i;
+            i+=8;
+            if(i<s.size()&&!delimiter(s[i]))continue;
+            protectedFile=true;
+            if(security.empty()||identifier.empty()){
+                if(auto offset=s.rfind("trailer",pos);offset!=S::npos){
+                    auto tail=s.substr(offset+7);
+                    access(token(tail));
+                }
+            }
+            break;
         }
         std::vector<U> packed;
         std::map<U, B> indirect;
@@ -518,8 +545,10 @@ struct File {
                 if (fieldOf(t, "/Type") == "/ObjStm")
                     packed.push_back(id);
             }
-            if(fieldOf(t,"/Type")=="/XRef" && ref(fieldOf(t,"/Root")) && !root)
-                root=ref(fieldOf(t,"/Root"));
+            if(fieldOf(t,"/Type")=="/XRef"){
+                if(!root)root=ref(fieldOf(t,"/Root"));
+                access(t);
+            }
             objects[id] = o;
             s = a;
         }
@@ -536,12 +565,14 @@ struct File {
                     obj.stream = raw.first(count);
             }
         }
-        if (!security.empty()) {
+        if (protectedFile||!security.empty()) {
+            check(!security.empty()&&!identifier.empty());
             reader.authenticate(get(security),identifier);
             // Defer stream reads until the page actually uses the object.
             // XRef streams and the security dictionary are always plaintext.
             for (auto &[id,o] : objects)
-                if (id!=ref(security) && !o.stream.empty() && fieldOf(o.dict,"/Type")!="/XRef")
+                if (id!=ref(security) && !o.stream.empty() && fieldOf(o.dict,"/Type")!="/XRef" &&
+                    (reader.metadata || fieldOf(o.dict,"/Type")!="/Metadata"))
                     o.reader=&reader;
         }
         for (U id : packed) {
@@ -582,6 +613,7 @@ struct File {
         check(!pages.empty());
     }
 };
+#include "document_color.inc"
 static Str cmyk(double c, double m, double y, double k) {
     return hexColor((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k));
 }
@@ -1217,21 +1249,8 @@ struct Paint {
                 if (!fieldOf(obj.dict,"/DecodeParms").empty() && filter.find("/Fl")==S::npos &&
                     filter.find("/LZW")==S::npos)
                     return;
-                auto components = [&](S space) {
-                    auto def = array(space);
-                    if (token(def) == "/ICCBased") {
-                        auto profile = file->get(value(def));
-                        auto channels = integer(fieldOf(profile, "/N"));
-                        if (channels == 3)
-                            return S("/DeviceRGB");
-                        if (channels == 1)
-                            return S("/DeviceGray");
-                        if (channels == 4)
-                            return S("/DeviceCMYK");
-                    }
-                    return space;
-                };
-                cs = components(cs);
+                RasterColour colour(*file);
+                cs=colour.components(cs,budget);
                 auto indexed = array(cs);
                 auto kind = token(indexed);
                 if (kind == "/Separation") {
@@ -1277,7 +1296,7 @@ struct Paint {
                     for (size_t i=0; i<pix.size(); ++i)
                         std::memcpy(im.pixels.data()+4*i, colors[pix[i]].data(), 4);
                 } else if (kind == "/Indexed") {
-                    auto base = components(file->get(value(indexed)));
+                    auto base = colour.components(file->get(value(indexed)),budget);
                     auto last = integer(token(indexed));
                     check(last <= 255);
                     auto pal = value(indexed);
@@ -1287,6 +1306,12 @@ struct Paint {
                     else {
                         auto t = textString(pal);
                         palette.assign(t.begin(), t.end());
+                        // A palette in a packed object has already been
+                        // read along with its enclosing object stream.
+                        if(obj.reader && obj.reader->aes && !pal.empty() &&
+                           !std::less<>{}(pal.data(),obj.dict.data()) &&
+                           std::less<>{}(pal.data(),obj.dict.data()+obj.dict.size()))
+                            obj.reader->aes->stream(palette);
                     }
                     U channels = base == "/DeviceRGB" ? 3 : base == "/DeviceGray" ? 1 : base == "/DeviceCMYK" ? 4 : 0;
                     if (!channels || bits>8)
@@ -1304,14 +1329,20 @@ struct Paint {
                         pix=std::move(expanded);
                     }
                     check(pix.size() == size_t(w) * h);
-                    im = {w, h, Bytes(size_t(w) * h * 4, 255)};
-                    for (size_t i = 0; i < pix.size(); i++) {
-                        const auto *entry = palette.data() + std::min(U(pix[i]), last) * channels;
-                        for (U j = 0; j < 3; j++) {
-                            const auto v = entry[channels == 1 ? 0 : 2 - j];
-                            im.pixels[4 * i + j] = uint8_t(channels == 4 ? ((255-v)*(255-entry[3])+127)/255 : v);
+                    Image table{last+1,1,Bytes((last+1)*4,255)};
+                    for(U i=0;i<=last;++i) {
+                        const auto *entry=palette.data()+i*channels;
+                        auto dst=table.pixels.data()+i*4;
+                        if(colour.ink)colour.ink.store(dst,entry[0]/255.,entry[1]/255.,entry[2]/255.,entry[3]/255.);
+                        else for(U j=0;j<3;++j){
+                            const auto v=entry[channels==1?0:2-j];
+                            dst[j]=uint8_t(channels==4?((255-v)*(255-entry[3])+127)/255:v);
                         }
                     }
+                    colour.apply(table);
+                    im={w,h,Bytes(size_t(w)*h*4)};
+                    for(size_t i=0;i<pix.size();++i)
+                        std::memcpy(im.pixels.data()+4*i,table.pixels.data()+4*std::min(U(pix[i]),last),4);
                 } else {
                     U n = cs == "/DeviceRGB" ? 3 : cs == "/DeviceGray" ? 1 : cs == "/DeviceCMYK" ? 4 : 0;
                     if (!n)
@@ -1338,7 +1369,12 @@ struct Paint {
                     auto decode=values(array(file->get(fieldOf(obj.dict,"/Decode"))));
                     auto keyRanges=values(array(file->get(fieldOf(obj.dict,"/Mask"))));
                     if (bits==8 && decode.empty() && keyRanges.empty()) {
-                        for (size_t i=0;i<size_t(w)*h;++i)
+                        if(colour.ink){
+                            for(size_t i=0;i<size_t(w)*h;++i){
+                                auto p=pix.data()+i*4;
+                                colour.ink.store(im.pixels.data()+4*i,p[0]/255.,p[1]/255.,p[2]/255.,p[3]/255.);
+                            }
+                        }else for (size_t i=0;i<size_t(w)*h;++i)
                             for (U j=0;j<3;++j) {
                                 U v=pix[n*i+(n==1?0:2-j)];
                                 im.pixels[4*i+j]=uint8_t(n==4?((255-v)*(255-pix[4*i+3])+127)/255:v);
@@ -1358,12 +1394,17 @@ struct Paint {
                                 } else c[k]=(v*255+maxCode/2)/maxCode;
                             }
                             if (clear) dst[3]=0;
+                            if(colour.ink){
+                                colour.ink.store(dst,c[0]/255.,c[1]/255.,c[2]/255.,c[3]/255.);
+                                continue;
+                            }
                             for (U j=0;j<3;++j) {
                                 U v=c[n==1?0:2-j];
                                 dst[j]=uint8_t(n==4?((255-v)*(255-c[3])+127)/255:v);
                             }
                         }
                     }
+                    colour.apply(im);
                 }
             }
             U soft=ref(fieldOf(obj.dict,"/SMask"));

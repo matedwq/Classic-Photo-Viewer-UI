@@ -230,9 +230,13 @@ void validate_avif_direct_headers(const AvifPrimary& p,const Av1Sequence& s,cons
     // seq_level_idx 31 does not assert a level. Old still encoders
     // sometimes wrote a concrete decoder level into av1C in this case.
     const bool unspecified=s.still_picture&&s.level==31&&c.level<=23;
+    // chroma_sample_position is not signalled in a 4:4:4
+    // sequence. Some writers still set its av1C hint. It cannot move
+    // samples on full-resolution colour planes.
+    const bool fullChroma=!s.mono&&!s.sx&&!s.sy&&!s.chroma_position&&c.chroma_position<=2;
     if(c.profile!=s.profile||(c.level!=s.level&&!unspecified)||c.tier!=bool(s.tier)||c.depth!=s.depth||
        c.monochrome!=bool(s.mono)||c.subsampling_x!=bool(s.sx)||c.subsampling_y!=bool(s.sy)||
-       c.chroma_position!=s.chroma_position)
+       (c.chroma_position!=s.chroma_position&&!fullChroma))
         bad("AVIF av1C/sequence format disagreement");
     // AV1 chroma location 3 is reserved; do not admit it for rendering.
     if(s.chroma_position>2)bad("AVIF reserved chroma position");

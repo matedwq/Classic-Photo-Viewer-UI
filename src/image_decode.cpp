@@ -26,7 +26,7 @@ bool has_gif_signature(std::span<const std::uint8_t> b) noexcept{
     return b.size()>=6&&b[0]=='G'&&b[1]=='I'&&b[2]=='F'&&b[3]=='8'&&
            (b[4]=='7'||b[4]=='9')&&b[5]=='a';
 }
-static Image decode_impl(std::span<const std::uint8_t>,bool*,bool* = nullptr);
+static Image decode_impl(std::span<const std::uint8_t>,bool*,bool* = nullptr,bool* = nullptr);
 Image decode_image(std::span<const std::uint8_t> b){return decode_impl(b,nullptr);}
 Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,bool* heif_base,bool* incomplete,bool* saved_composite){
     if(saved_composite)*saved_composite=false;
@@ -65,7 +65,8 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
             return image;
         }
     }
-    try{return decode_impl(b,heif_base,saved_composite);}
+    bool partial=false;
+    try{return decode_impl(b,heif_base,saved_composite,incomplete?incomplete:&partial);}
     catch(const std::runtime_error&){
         if(camera_signature(b).empty()&&!has_cr2_signature(b)&&!has_dng_signature(b))throw;
         auto d=embedded_camera_info(b);
@@ -98,7 +99,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
         return out;
     }
 }
-static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base,bool* saved_composite){
+static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base,bool* saved_composite,bool* incomplete){
     if(alternative_raster(b))return decode_extra(b);
     if(has_j2k_signature(b))return decode_j2k(b);
     if(has_jxl_signature(b))return decode_jxl(b);
@@ -130,6 +131,7 @@ static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base,bool* s
     // full bounded parser, not a filename or an unchecked major brand,
     // validates all brands and sizes before admitting a still HEIF/AVIF image.
     if(b.size()>=8&&b[4]=='f'&&b[5]=='t'&&b[6]=='y'&&b[7]=='p'){
+        b=first_avif_file(b);
         const auto container=parse_bmff(b);
         if(container.sequence_brand&&!container.av1_brand){
             if(heif_timed(container)){
@@ -137,7 +139,7 @@ static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base,bool* s
             }else if(container.major_brand!=fourcc('m','i','f','1'))
                 throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         }
-        if(container.av1_brand)return decode_avif_for_display(b,heif_base);
+        if(container.av1_brand)return decode_avif_for_display(b,heif_base,3,nullptr,incomplete);
         if(!container.heif_brand)
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         return decode_heif_image_primary(b,heif_base);

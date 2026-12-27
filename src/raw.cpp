@@ -903,7 +903,7 @@ Image render(const Sensor &s, const Image *guide) {
             unsigned y=s.y+(s.half_pitch_x?j/2:j);
             if(s.bayer&&!s.super_ccd&&y+radius<s.bottom)lines.load(y+radius);
             if(s.half_pitch_x&&y+2<s.bottom)lines.load(y+2);
-            // Foveon storage is interleaved with a constant black level.
+            // Foveon uses a constant black level per sensor layer.
             // Avoid the generic per-site DNG calibration and modulo work.
             // Hoist the orientation transform out of each camera row.
             // Offset each pixel from the row origin so reversed scans
@@ -922,21 +922,26 @@ Image render(const Sensor &s, const Image *guide) {
             };
             if (s.stacked_rgb) {
                 const auto pixels = s.samples.data();
-                const float black = float(s.black[0]), scale = 1.f / float(s.white[0] - black);
+                float black[3],scale[3];
+                for(unsigned k=0;k<3;++k){
+                    black[k]=float(s.black[s.black.size()==1?0:k]);
+                    verify(s.white[k]>black[k]);
+                    scale[k]=1.f/float(s.white[k]-black[k]);
+                }
                 auto row = [&](unsigned r) { return pixels + 3 * std::size_t(r) * s.width; };
-                auto level = [&](unsigned v) { return std::clamp((float(v) - black) * scale, 0.f, 1.f); };
+                auto level = [&](unsigned v,unsigned k) { return std::clamp((float(v) - black[k]) * scale[k], 0.f, 1.f); };
                 auto src=row(y)+3*s.x;
                 if(!s.subsampled_rg){
                     for(unsigned i=0;i<s.w;++i,src+=3)
-                        write(i,{level(src[0]),level(src[1]),level(src[2])});
+                        write(i,{level(src[0],0),level(src[1],1),level(src[2],2)});
                     continue;
                 }
                 // Quattro stores red and green on an even two-pixel grid.
                 // Carry the right column into the next pair. At a horizontal
                 // or vertical midpoint there are only two different sites.
                 struct Site { float r,g; int blue; };
-                auto load=[&](const std::uint16_t* p){return Site{level(p[0]),level(p[1]),p[2]};};
-                const int threshold=std::max(4,int((s.white[0]-black)/32));
+                auto load=[&](const std::uint16_t* p){return Site{level(p[0],0),level(p[1],1),p[2]};};
+                const int threshold=std::max(4,int((s.white[2]-black[2])/32));
                 auto guide=[](float average,float nearest){
                     return std::abs(nearest-average)>.015625f?nearest:average;
                 };
@@ -945,7 +950,7 @@ Image render(const Sensor &s, const Image *guide) {
                     auto mean=[&](float l,float r){
                         return horizontal?.25f*(l+r+l+r):.25f*(l+l+r+r);
                     };
-                    Pixel v{mean(a.r,b.r),mean(a.g,b.g),level(blue)};
+                    Pixel v{mean(a.r,b.r),mean(a.g,b.g),level(blue,2)};
                     const auto left=std::abs(a.blue-blue),right=std::abs(b.blue-blue);
                     if(4*std::min(left,right)+threshold<std::max(left,right)){
                         const auto& nearest=left<right?a:b;
@@ -954,7 +959,7 @@ Image render(const Sensor &s, const Image *guide) {
                     return v;
                 };
                 auto center=[&](Site a,Site b,Site c,Site d,int blue){
-                    Pixel v{.25f*(a.r+b.r+c.r+d.r),.25f*(a.g+b.g+c.g+d.g),level(blue)};
+                    Pixel v{.25f*(a.r+b.r+c.r+d.r),.25f*(a.g+b.g+c.g+d.g),level(blue,2)};
                     auto l=std::abs(a.blue-blue),r=std::abs(b.blue-blue);
                     auto u=std::abs(c.blue-blue),z=std::abs(d.blue-blue);
                     int nearValue=std::min({l,r,u,z}),farValue=std::max({l,r,u,z});
@@ -975,7 +980,7 @@ Image render(const Sensor &s, const Image *guide) {
                 auto l=load(top);
                 if(!(y&1)){
                     for(unsigned i=0;i<s.w;i+=2){
-                        write(i,{l.r,l.g,level(l.blue)});
+                        write(i,{l.r,l.g,level(l.blue,2)});
                         if(i+1==s.w)break;
                         auto r=s.x+i+2<s.width?load(top+3*i+6):l;
                         write(i+1,midpoint(l,r,src[3*i+5],true));

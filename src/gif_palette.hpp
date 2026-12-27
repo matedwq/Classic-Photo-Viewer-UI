@@ -45,6 +45,20 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
                 auto flat=vreinterpretq_u8_u32(vdupq_n_u32(colour));
                 // Long flat regions are common in indexed animations. Reuse
                 // the lookup for another 16 indices only after checking all.
+#ifdef __APPLE__
+                // Test 64 consecutive indices with one horizontal reduction.
+                // Keep short runs serial to avoid scheduling a worker per row.
+                const auto target=vdupq_n_u8(src[0]);
+                while(n>=72){
+                    auto a=veorq_u8(vld1q_u8(src+8),target);
+                    auto b=veorq_u8(vld1q_u8(src+24),target);
+                    auto c=veorq_u8(vld1q_u8(src+40),target);
+                    auto d=veorq_u8(vld1q_u8(src+56),target);
+                    if(vmaxvq_u8(vorrq_u8(vorrq_u8(a,b),vorrq_u8(c,d))))break;
+                    for(unsigned k=0;k<256;k+=16)vst1q_u8(dst+k,flat);
+                    n-=64;src+=64;dst+=256;
+                }
+#endif
                 while(n>=24){
                     const auto same=vceqq_u8(vld1q_u8(src+8),vdupq_n_u8(src[0]));
                     if(vminvq_u8(same)!=255)break;

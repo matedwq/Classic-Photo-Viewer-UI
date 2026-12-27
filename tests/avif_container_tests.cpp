@@ -70,6 +70,15 @@ int main(){try{
     cpv::Av1Sequence s;s.depth=8;s.sx=s.sy=1;s.max_width=33;s.max_height=17;
     cpv::Av1FramePrefix f;f.width=29;f.upscaled_width=f.render_width=33;f.height=f.render_height=17;f.use_superres=1;
     cpv::validate_avif_direct_headers(p,s,f);
+    auto still=s;still.still_picture=1;still.level=4;
+    auto high=p;
+    high.config.level=4;high.config.chroma_position=2;
+    invalid([&]{cpv::validate_avif_direct_headers(high,still,f);});
+    high.config.profile=still.profile=1;
+    high.config.subsampling_x=high.config.subsampling_y=false;still.sx=still.sy=0;
+    cpv::validate_avif_direct_headers(high,still,f);
+    high.config.chroma_position=3;
+    invalid([&]{cpv::validate_avif_direct_headers(high,still,f);});
     auto unspecified=s;unspecified.level=31;unspecified.still_picture=1;
     cpv::validate_avif_direct_headers(p,unspecified,f);
     unspecified.still_picture=0;

@@ -25,6 +25,6 @@ int main(int argc,char** argv)try{
     };
     one();
     std::cout<<id<<" "<<expected;
-    for(int j=0;j<5;++j)std::cout<<" "<<one();
+    for(int j=0;j<7;++j)std::cout<<" "<<one();
     std::cout<<"\n";
 }catch(const std::exception& ex){std::cerr<<ex.what()<<"\n";return 1;}

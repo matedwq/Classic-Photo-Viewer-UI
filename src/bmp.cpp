@@ -68,7 +68,62 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
     const auto rowBytes=(std::uint64_t(w)*depth+7)/8;
     if(!w||!h||pixels>64ull*1024*1024||
        (!indexed&&depth!=16&&depth!=24&&depth!=32&&depth!=64)||
-       (compression&&!rle&&!fields)||(!rle && stride*(h-1)+rowBytes>b.size()-offset))fail();
+       (compression&&!rle&&!fields))fail();
+    if(!rle && stride*(h-1)+rowBytes>b.size()-offset){
+        // A truncated BI_RGB file can still carry complete pixels. Keep
+        // the declared origin, row order and canvas. Missing pixels stay
+        // transparent, including any incomplete final BGR triple.
+        const auto available=b.size()-offset;
+        if(!recovery||base||dib<40||compression||depth!=24||available<rowBytes||
+           u32(2)!=offset+stride*h||(u32(34)&&u32(34)!=stride*h))fail();
+        Image out{w,h,std::vector<std::uint8_t>(std::size_t(pixels)*4)};
+        const auto lines=unsigned((available+stride-1)/stride);
+        auto expand=[&](unsigned begin,unsigned end){
+            for(unsigned i=begin;i<end;++i){
+                const auto row=std::size_t(stride)*i;
+                const auto count=unsigned(std::min<std::size_t>(w,(available-row)/3));
+                if(count)pixel_ops::expand24(b.data()+offset+row,
+                    out.pixels.data()+4*std::size_t(top?i:h-1-i)*w,count,false);
+            }
+        };
+#ifdef CPV_PIXEL_OPS
+        if(available>=4500000)raw::rows(lines,w,expand);
+        else
+#endif
+        expand(0,lines);
+        *recovery=true;
+        return out;
+    }
+    if(recovery&&!base&&dib==40&&depth==8&&compression==1&&!top&&
+       u32(2)<256&&u32(2)<b.size()&&u32(46)>1&&u32(46)<=256&&u32(50)==u32(46)&&
+       offset==((54+4*u32(46))&255)&&offset<54+4*u32(46)&&
+       u32(34)==b.size()-offset&&u32(34)>stride*h){
+        // Some carved resources start inside the original colour table.
+        // The nominal RLE size covers unrelated records. Locate the end
+        // of a contiguous index plane only at a verified next DIB header.
+        // No valid palette survives, so display indices in grey and mark
+        // the result partial. Never interpret following resources as RLE.
+        const auto size=std::size_t(stride)*h;
+        for(std::size_t start=54;start<=54+4*u32(46)&&start+size+40<=b.size();++start){
+            const auto next=start+size;
+            if(u32(next)!=40||u16(next+12)!=1||u16(next+14)!=8||
+               u32(next+16)>1||!u32(next+4)||!u32(next+8)||!u32(next+20)||
+               u32(next+20)>b.size()-next-40||u32(next+32)>256||
+               std::uint64_t(u32(next+4))*u32(next+8)>64ull*1024*1024)continue;
+            auto data=b.subspan(start,size);
+            const auto count=u32(46);
+            if(*std::max_element(data.begin(),data.end())>=count)fail();
+            Image out{w,h,std::vector<std::uint8_t>(std::size_t(pixels)*4,255)};
+            for(unsigned y=0;y<h;++y){
+                const auto src=data.data()+std::size_t(stride)*(h-1-y);
+                auto dst=out.pixels.data()+4*std::size_t(y)*w;
+                for(unsigned x=0;x<w;++x,dst+=4)
+                    dst[0]=dst[1]=dst[2]=std::uint8_t((src[x]*255u+(count-1)/2)/(count-1));
+            }
+            *recovery=true;
+            return out;
+        }
+    }
     using Color=std::array<std::uint8_t,4>;
     std::array<Color,256> palette{};
     unsigned colors=0;

@@ -1,4 +1,4 @@
-name: Stage 50 paired WebP, animation and PNG pilot
+name: Stage 50 release WebP, animation and PNG thumbnail timings
 on:
   push:
     branches: ['stage50-1.4.5']
@@ -36,12 +36,12 @@ jobs:
         run: |
           set -euo pipefail
           for i in 104 4 5 6 13 14 15; do
-            for run in old new new old new old old new; do
+            for run in old new new old new old old new old new new old new old old new; do
               printf '%s ' "$run" >> paired.txt
               "$run/test-pair" "$i" >> paired.txt
             done
           done
-          test "$(wc -l < paired.txt)" -eq 56
+          test "$(wc -l < paired.txt)" -eq 112
       - uses: actions/upload-artifact@v4
         with:
           name: paired-${{ matrix.os }}

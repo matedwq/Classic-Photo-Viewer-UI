@@ -143,6 +143,33 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         ++next_;
     }catch(...){failed_=true;throw;}
 }
+// Only a complete, shared prefix of reconstructed rows is displayable.
+// Never expose the unwritten sentinel, or blend a partial block into a
+// finished row. Missing rows use neutral grey at the original precision.
+bool Av1TileReconstruction::finish_prefix(){
+    if(failed_||finished_)return false;
+    unsigned rows=planes_[0].y1;
+    const unsigned count=s_.mono?1:3;
+    for(unsigned p=0;p<count;++p){
+        const auto& a=planes_[p];
+        if(a.x0||a.y0)return false;
+        unsigned y=0;
+        for(;y<a.y1/4;++y){
+            auto start=a.ready.data()+std::size_t(y)*(a.w/4);
+            if(std::find(start,start+a.x1/4,0)!=start+a.x1/4)break;
+        }
+        rows=std::min(rows,(y*4)<<(p?s_.sy:0));
+    }
+    rows&=~7u;
+    if(!rows)return false;
+    for(unsigned p=0;p<count;++p){
+        auto& a=planes_[p];
+        for(unsigned y=rows>>(p?s_.sy:0);y<a.y1;++y)
+            std::fill_n(a.pixels.data()+std::size_t(y)*a.w,a.x1,std::uint16_t(1u<<(s_.depth-1)));
+    }
+    finished_=true;
+    return true;
+}
 void Av1TileReconstruction::finish(){
     if(failed_||finished_||plan_.empty()||next_!=plan_.size())throw std::runtime_error("AV1 reconstruction incomplete tile");
     for(unsigned p=0;p<(s_.mono?1u:3u);++p){

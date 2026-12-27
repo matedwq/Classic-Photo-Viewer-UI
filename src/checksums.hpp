@@ -5,6 +5,9 @@
 #include <span>
 #include <string>
 namespace cpv {
+// Binary SHA-2 output for the PDF Standard security handler.
+std::size_t sha2_bytes(std::span<const std::uint8_t> input, unsigned bits,
+                       std::span<std::uint8_t,64> output);
 struct FileChecksums {
     std::uint64_t bytes{};
     std::string crc32,md5,sha1,sha256,sha512;

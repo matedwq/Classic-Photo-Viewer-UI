@@ -254,4 +254,76 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
     else planes(s,a);
     return info;
 }
+
+// Calibration belongs to development. Unpacking and the original integer
+// samples reported to diagnostics remain independent of the display path.
+void calibrate_quattro(Sensor& s){
+    if(!s.subsampled_rg||!s.stacked_rgb||s.black.size()!=3)return;
+    struct Grid {unsigned x,y,right,bottom,dx,dy;bool paired;};
+    Grid grid;
+    if(s.width==5888&&s.height==3672)grid={224,24,5632,3640,32,8,false};
+    else if(s.width==5888&&s.height==3776)grid={216,464,5640,3312,16,32,true};
+    else if(s.width==6656&&s.height==4480)grid={232,592,6424,3920,16,32,true};
+    else return;
+    require(s.samples.size()==3ull*s.width*s.height);
+    auto site=[&](unsigned x,unsigned y,unsigned k)->std::uint16_t&{
+        return s.samples[3*(std::size_t(y)*s.width+x)+k];
+    };
+    for(unsigned c=0;c<3;++c){
+        // Use the masked columns on both sides. Ignore bright margins,
+        // padding and inconsistent measurements instead of clipping shadows.
+        auto margin=[&](unsigned start){
+            std::array<unsigned,65> bins{};
+            unsigned n=0;
+            for(unsigned y=32;y<s.height-32;y+=32)
+                for(unsigned x=start;x<start+96;x+=4){
+                    int d=site(x,y,c)-int(s.black[c]);
+                    if(d>=-32&&d<=32)++bins[32+d];
+                    ++n;
+                }
+            unsigned valid=0;
+            for(auto v:bins)valid+=v;
+            if(valid<n*3/4)return 100;
+            unsigned sum=0;
+            for(int j=0;j<=64;++j)if((sum+=bins[j])>valid/2)return j-32;
+            return 100;
+        };
+        int left=margin(16),right=margin(s.width-112);
+        if(std::abs(left-right)<=4 && std::abs(left+right)<=16)
+            s.black[c]+=0.5*(left+right);
+        if(c==2&&!grid.paired)continue;
+
+        // The sparse layers have individual attenuated sites. On the sd
+        // bodies the top layer also has adjacent pairs one column to the
+        // right. Confirm the response drop across the capture first so a
+        // body with pre-corrected data is left alone.
+        const unsigned shift=c==2, step=c==2?1:2;
+        const int floor=int(s.black[c]),noise=std::max(4,int(s.white[c]-floor)/512);
+        unsigned usable=0,dim=0;
+        for(unsigned y=grid.y;y<=grid.bottom;y+=grid.dy*3)
+            for(unsigned x=grid.x+shift;x<=grid.right+shift;x+=grid.dx*3){
+                int v=site(x,y,c),a=site(x-step,y,c),b=site(x+step,y,c);
+                if(std::min(a,b)<floor+4*noise||std::abs(a-b)>std::min(a,b)-floor)continue;
+                ++usable;
+                if(5*(v-floor)<2*(a+b-2*floor))++dim;
+            }
+        if(usable<48||dim*3<usable*2)continue;
+        for(unsigned y=grid.y;y<=grid.bottom;y+=grid.dy){
+            for(unsigned x=grid.x+shift;x<=grid.right+shift;x+=grid.dx){
+                // Interpolate along the smoother axis. Skip the entire pair
+                // vertically, so neither estimate feeds the next one.
+                const int a=site(x,y-step,c),b=site(x,y+step+shift,c);
+                const int vertical=std::abs(a-b)+noise;
+                for(unsigned j=0;j<=shift;++j){
+                    int l=site(x-step,y+j,c),r=site(x+step,y+j,c);
+                    int horizontal=std::abs(l-r)+noise;
+                    int across=(l+r+1)/2;
+                    int down=shift?((2-j)*a+(1+j)*b+1)/3:(a+b+1)/2;
+                    auto sum=std::int64_t(across)*vertical+std::int64_t(down)*horizontal;
+                    site(x,y+j,c)=std::uint16_t((sum+(vertical+horizontal)/2)/(vertical+horizontal));
+                }
+            }
+        }
+    }
+}
 }

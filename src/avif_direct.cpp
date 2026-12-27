@@ -232,13 +232,13 @@ AvifDirectHeaders inspect_avif_item(const AvifPrimary& primary){
     validate_item_scope(primary);
     return inspect_avif_direct_headers(primary);
 }
-Av1NativeRaster decode_avif_item_raster(const AvifPrimary& primary){
+Av1NativeRaster decode_avif_item_raster(const AvifPrimary& primary,bool* incomplete){
     (void)inspect_avif_item(primary);
     try{
         // Reconstruction, all in-loop filters, superres and film grain use
         // bitstream semantics. Container display metadata must not affect
         // grain's identity-matrix path or any earlier AV1 operation.
-        auto raster=decode_av1_native_raster(primary.data);
+        auto raster=decode_av1_native_raster(primary.data,Av1RasterMode::display,incomplete);
         validate_avif_direct_headers(primary,raster.sequence,raster.frame);
         if(raster.grain_pending||raster.planes[0].width!=primary.width||raster.planes[0].height!=primary.height)
             bad("AVIF native visible raster disagreement");

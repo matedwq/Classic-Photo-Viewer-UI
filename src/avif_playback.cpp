@@ -82,7 +82,7 @@ AvifKind avif_kind(B b) {
     if (b.size() < 12 || get(b, 4) != fourcc('f', 't', 'y', 'p'))
         return AvifKind::none;
     try{
-        auto f=parse_bmff(b);
+        auto f=parse_bmff(first_avif_file(b));
         if(f.av1_brand)return f.sequence_brand?AvifKind::sequence:AvifKind::still;
     }catch(const std::runtime_error&){ /* let the normal signature dispatcher decide */ }
     return AvifKind::none;

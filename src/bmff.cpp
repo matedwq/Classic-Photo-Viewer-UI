@@ -48,6 +48,31 @@ void brand(BmffFile& out,FourCC b){
     }
 }
 }
+Bytes first_avif_file(Bytes bytes){
+    if(bytes.size()<48||bytes.size()>max_input||be(bytes,8,4)!=fourcc('a','v','i','f'))return bytes;
+    // Recognise only consecutive ftyp/meta/mdat triples on box boundaries.
+    // Neither compressed payloads nor embedded signatures are searched.
+    // The full parser still checks the isolated file, including all extents.
+    Reader reader{bytes};
+    std::size_t pos=0,first=0;
+    while(pos<bytes.size()){
+        const auto type=reader.next(pos,bytes.size(),true);
+        if(type.type!=fourcc('f','t','y','p')||type.payload_size<8||
+           type.payload_size%4||type.payload_size>8+4*max_brands||
+           be(bytes,type.payload_offset,4)!=fourcc('a','v','i','f'))return bytes;
+        for(std::size_t j=8;j<type.payload_size;j+=4){
+            auto b=be(bytes,type.payload_offset+j,4);
+            if(b==fourcc('a','v','i','s')||b==fourcc('m','s','f','1'))return bytes;
+        }
+        if(pos==bytes.size())return bytes;
+        const auto meta=reader.next(pos,bytes.size(),true);
+        if(meta.type!=fourcc('m','e','t','a')||meta.payload_size<4||pos==bytes.size())return bytes;
+        const auto data=reader.next(pos,bytes.size(),true);
+        if(data.type!=fourcc('m','d','a','t')||!data.payload_size)return bytes;
+        if(!first)first=pos;
+    }
+    return bytes.first(first);
+}
 BmffFile parse_bmff(Bytes bytes){
     if(bytes.size()>max_input)fail("BMFF input budget");
     Reader reader{bytes};BmffFile out;bool found_ftyp=false;
