@@ -334,8 +334,9 @@ Bytes dynamic(const std::vector<Token>& tokens){
     return std::move(w.b);
 }
 }
-template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false,bool pdf=false){
-    if(input.size()<(raw?1u:6u)||input.size()>pack::limit+pack::limit/4+65536)bad();
+template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false,bool pdf=false,
+        std::size_t inputLimit=pack::limit+pack::limit/4+65536){
+    if(input.size()<(raw?1u:6u)||input.size()>inputLimit)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
     // Some PDF producers advertise an 8 KiB zlib window but encode
@@ -390,6 +391,14 @@ Bytes inflate_zlib_member(View data,std::size_t size){
 Bytes inflate_raw(View data,std::size_t size){
     if(!size||size>pack::limit)bad();
     Bytes out;out.reserve(size);inflate_into(data,size,false,out,true);return out;
+}
+Bytes inflate_camera_member(View data,std::size_t size,bool prefix){
+    const std::size_t limit=prefix?(4u<<20):(256u<<20);
+    if(!size||size>limit||data.size()>limit)bad();
+    Bytes out;
+    out.reserve(size);
+    inflate_into(data,size,prefix,out,true,false,false,false,limit);
+    return out;
 }
 Bytes inflate_gzip(View data,std::size_t limit){
     if(data.size()<19||data[0]!=31||data[1]!=139||data[2]!=8||(data[3]&224))bad();

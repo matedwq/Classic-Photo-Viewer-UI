@@ -548,27 +548,35 @@ void panasonic(Sensor& s,const Payload& p){
         });
         return;
     }
-    if(p.version==5&&s.depth==14){
-        // Nine little-endian codes per block, with two unused high bits.
-        // The page rotation wraps inside a 16 KiB page, even on the last row.
-        require(s.width%9==0);
-        const auto blocks=s.samples.size()/9;
-        require(p.stream.size()==((blocks+1023)/1024)*16384);
-        rows(s.height,s.width,[&](unsigned begin,unsigned end){
-            for(unsigned i=begin*s.width/9;i<end*s.width/9;++i){
-                auto page=p.stream.data()+(i/1024)*16384;
-                unsigned at=(i*16+8184)&16383;
-                unsigned cache=0,left=0;
-                for(unsigned j=0;j<9;++j){
-                    while(left<14){
-                        cache|=unsigned(page[at++&16383])<<left;
-                        left+=8;
+    if(p.version==5&&(s.depth==14||s.depth==12)){
+        // A rotated 16 KiB page holds 1024 independent little-endian
+        // blocks. Each carries nine 14-bit or ten 12-bit sensor codes.
+        auto decode=[&]<unsigned depth>(){
+            constexpr unsigned group=128/depth;
+            require(s.width%group==0);
+            const auto blocks=s.samples.size()/group;
+            const auto pages=(blocks+1023)/1024;
+            // The 12-bit G9 can append unused whole pages after the raster.
+            require(p.stream.size()%16384==0&&p.stream.size()/16384>=pages&&
+                    p.stream.size()/16384-pages<=(depth==12?16u:0u));
+            rows(s.height,s.width,[&](unsigned begin,unsigned end){
+                for(unsigned i=begin*s.width/group;i<end*s.width/group;++i){
+                    auto page=p.stream.data()+(i/1024)*16384;
+                    unsigned at=(i*16+8184)&16383;
+                    unsigned cache=0,left=0;
+                    for(unsigned j=0;j<group;++j){
+                        while(left<depth){
+                            cache|=unsigned(page[at++&16383])<<left;
+                            left+=8;
+                        }
+                        s.samples[i*group+j]=std::uint16_t(cache&((1u<<depth)-1));
+                        cache>>=depth;left-=depth;
                     }
-                    s.samples[i*9+j]=std::uint16_t(cache&16383);
-                    cache>>=14;left-=14;
                 }
-            }
-        });
+            });
+        };
+        if(s.depth==12)decode.template operator()<12>();
+        else decode.template operator()<14>();
         return;
     }
     if(p.version==6&&(s.depth==14||s.depth==12)){

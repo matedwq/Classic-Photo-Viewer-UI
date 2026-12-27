@@ -1,5 +1,6 @@
 #pragma once
 #include "thumbnail_test_fixtures.hpp"
+#include "deflate.hpp"
 #include <string>
 #include <utility>
 namespace {
@@ -15,7 +16,7 @@ void word(Bytes &dest, unsigned x, unsigned n = 4) {
     dest.resize(i + n);
     le(dest, i, x, n);
 }
-Bytes zip(const std::vector<std::pair<std::string,Bytes>>& items) {
+Bytes zip(const std::vector<std::pair<std::string,Bytes>>& items,bool compress=false) {
     unsigned count = 0;
     Bytes b, central;
     auto file = [&](std::string path, const Bytes &payload) {
@@ -23,14 +24,21 @@ Bytes zip(const std::vector<std::pair<std::string,Bytes>>& items) {
         auto offset = b.size();
         Bytes h(26);
         le(h, 0, 20, 2);
+        Bytes packed;
+        if(compress){
+            auto z=cpv::deflate::encode_zlib(payload);
+            packed.assign(z.begin()+2,z.end()-4);
+            le(h,4,8,2);
+        }
+        const auto& content=compress?packed:payload;
         le(h, 10, crc(payload));
-        le(h, 14, unsigned(payload.size()));
+        le(h, 14, unsigned(content.size()));
         le(h, 18, unsigned(payload.size()));
         le(h, 22, unsigned(path.size()), 2);
         word(b, 0x04034b50);
         add(b, h);
         add(b, bytes(path));
-        add(b, payload);
+        add(b, content);
         word(central, 0x02014b50);
         word(central, 20, 2);
         add(central, h);

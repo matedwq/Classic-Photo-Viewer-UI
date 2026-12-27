@@ -278,11 +278,12 @@ void sensor(const Ifd& d,raw::Sensor& s){
             s.width<=65536&&s.height<=65536&&U(s.width)*s.height<=64*Mi&&
             U(s.width)*s.height*s.channels<=150*Mi,"DNG sensor dimensions");
     auto& bits=d.field(258,s.channels);s.depth=bits.number();
-    require(s.depth>=8&&s.depth<=16&&d.one(284,1)==1&&d.one(266,1)==1&&
+    const bool fp24=s.depth==24&&s.bayer&&d.one(339,1)==3;
+    require(((s.depth>=8&&s.depth<=16)||fp24)&&d.one(284,1)==1&&d.one(266,1)==1&&
             d.one(50975,1)==1&&!d.has(50974)&&!d.has(338));
     for(unsigned c=0;c<s.channels;++c){
         require(bits.number(c)==s.depth);
-        if(d.has(339))require(d.field(339,s.channels).number(c)==1);
+        if(d.has(339))require(d.field(339,s.channels).number(c)==(fp24?3u:1u));
     }
     if(s.bayer){
         const auto& size=d.field(33421,2);
@@ -713,6 +714,11 @@ struct Layout {
         info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
         info.channels=s.channels;info.orientation=s.orientation;info.depth=s.depth;info.bayer=s.bayer;
         info.compression=raw.one(259,1);predictor=raw.one(317,1);
+        if(s.depth==24){
+            require(shift[0].empty()&&!s.xtrans&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
+                    std::ranges::all_of(s.phase_tables,[](const auto& t){return t.empty();})&&
+                    predictor==1&&(info.compression==1||info.compression==8||info.compression==32946));
+        }
         switch(info.compression){
         case 1:case 5:case 7:case 8:case 32946:case 32773:break;
         case 9:{
@@ -818,6 +824,21 @@ struct Layout {
         if(predictor==2)undo_tiff_predictor2(buffer,row,s.depth,s.channels,file.le);
         if(!buffer.empty())bytes=buffer;
         for(unsigned y=0;y<rows&&y+y0<s.height;++y){
+            if(s.depth==24){
+                auto p=bytes.data()+std::size_t(y)*row;
+                auto dst=s.floating.data()+std::size_t(y+y0)*s.width+x0;
+                // DNG FP24 = sign, seven exponent bits (bias 63), 16
+                // fraction bits. Subnormal units are exactly 2^-78.
+                for(unsigned x=0;x<used;++x,p+=3){
+                    const unsigned high=p[file.le?2:0],exponent=high&127;
+                    const unsigned fraction=unsigned(p[1])*256+p[file.le?0:2];
+                    require(exponent!=127,"Nonfinite DNG sensor value");
+                    auto value=exponent?std::bit_cast<float>(((exponent+64)<<23)|(fraction<<7)):
+                                        float(fraction)*0x1p-78f;
+                    dst[x]=high&128?-value:value;
+                }
+                continue;
+            }
             auto dst=s.samples.data()+(std::size_t(y+y0)*s.width+x0)*s.channels;
             if(!jpeg.empty()){std::copy_n(jpeg.data()+std::size_t(y)*stride,used,dst);continue;}
             if(!lossy.pixels.empty()){
@@ -871,7 +892,8 @@ static raw::Sensor unpackLayout(Layout& layout){
        layout.info.work_pixels*3>64*Mi){
         s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3);
     }else{
-        s.samples.resize(std::size_t(s.width)*s.height*s.channels);
+        if(s.depth==24)s.floating.resize(std::size_t(s.width)*s.height);
+        else s.samples.resize(std::size_t(s.width)*s.height*s.channels);
         // Each mobile DNG strip/tile owns its entropy and predictor state
         // and writes a disjoint rectangle. Bound temporary storage per worker.
         const auto n=layout.nx*layout.ny;

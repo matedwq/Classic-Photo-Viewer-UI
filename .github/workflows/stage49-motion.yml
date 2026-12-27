@@ -1,4 +1,4 @@
-name: Stage 49 paired photo and PNG thumbnail timings
+name: Stage 49 release paired photo and PNG thumbnail timings
 on:
   push:
     branches: ['stage49-1.4.4']

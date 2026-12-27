@@ -49,6 +49,9 @@ struct Sensor {
     std::array<double,5> radial{};
     double center_x{},center_y{},inverse_radius2{};
     Camera camera;
+    // An FP24 DNG has a 17-bit significand. Retain every sample in
+    // binary32 until black subtraction and white normalization.
+    std::vector<float> floating;
 };
 // Four in-file Pentax exposures on the same RGGB grid. The first
 // exposure supplies the crop, camera calibration and motion fallback.

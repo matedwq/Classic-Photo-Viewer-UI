@@ -58,6 +58,15 @@ void rows(unsigned step){
     big(head,w);big(head,h);
     head.insert(head.end(),{8,std::uint8_t(step==4?6:2),0,0,0});
     chunk(png,"IHDR",head);chunk(png,"IDAT",z);chunk(png,"IEND",{});
+    auto photo=decode_png(png);
+    auto displayed=decode_png_for_display(png);
+    check(!displayed.partial&&photo.pixels==displayed.image.pixels);
+    {
+        ScopedDecodePolicy serial({true,true,false});
+        auto reference=decode_png(png);
+        check(photo.width==reference.width&&photo.height==reference.height&&
+              photo.pixels==reference.pixels);
+    }
     for(auto edge:{96u,128u,256u,512u,1024u}){
         auto a=decode_thumbnail(png,edge);
         ScopedDecodePolicy serial({true,true,false});
