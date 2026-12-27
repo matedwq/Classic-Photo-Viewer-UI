@@ -51,7 +51,10 @@ struct Tree{
     std::array<unsigned,16> count{},first{},offset{};
     std::vector<unsigned> symbols;
     // Indexed by the next bits in wire order. Reserve zero for long codes.
-    std::array<std::uint16_t,512> short_codes{};
+    // Bits 0..3 hold the prefix length, 4..12 the symbol. For a
+    // length/distance pair, keep the extra bit count and base in the
+    // same cache line. The next table index then needs no dependent load.
+    std::array<std::uint32_t,512> short_codes{};
     unsigned max=0;
     explicit Tree(const std::vector<unsigned>& lengths,bool allowEmpty=false,bool allowSingle=true){
         for(auto n:lengths){if(n>15)bad();if(n){++count[n];max=std::max(max,n);}}
@@ -64,7 +67,12 @@ struct Tree{
         for(unsigned n=1;n<=std::min(max,9u);++n)for(unsigned j=0;j<count[n];++j){
             unsigned code=first[n]+j,wire=0;
             for(unsigned k=0;k<n;++k)wire=(wire<<1)|((code>>k)&1);
-            const auto entry=std::uint16_t((symbols[offset[n]+j]<<4)|n);
+            const auto sym=symbols[offset[n]+j];
+            unsigned entry=(sym<<4)|n;
+            if(lengths.size()>=257&&sym>=257&&sym<=285)
+                entry|=(le[sym-257]<<13)|(lb[sym-257]<<17);
+            else if(lengths.size()<=32&&sym<30)
+                entry|=(de[sym]<<13)|(db[sym]<<17);
             for(unsigned k=wire;k<512;k+=1u<<n)short_codes[k]=entry;
         }
     }
@@ -73,7 +81,7 @@ struct Tree{
         if(pos+1<r.b.size()){
             auto look=(unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8))>>(r.p%8);
             if(auto entry=short_codes[look&511]){
-                r.p+=entry&15;return entry>>4;
+                r.p+=entry&15;return (entry>>4)&511;
             }
         }
         // A short-code miss with at least 15 available bits starts
@@ -137,7 +145,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
         }
         auto entry=byte+8<=r.b.size()?unsigned(lit.short_codes[bits&511]):0u;
         if(entry){
-            const unsigned symbol=entry>>4;
+            const unsigned symbol=(entry>>4)&511;
             unsigned used=entry&15;
             if(symbol<256){
                 if(out.size()==expected)bad();
@@ -155,17 +163,17 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             }
             if(symbol==256){r.p+=used;return;}
             if(symbol>285)bad();
-            const unsigned l=symbol-257;
-            n=lb[l]+(unsigned(bits>>used)&((1u<<le[l])-1));
-            used+=le[l];
+            const unsigned extra=(entry>>13)&15;
+            n=(entry>>17)+(unsigned(bits>>used)&((1u<<extra)-1));
+            used+=extra;
             auto code=dist.short_codes[(bits>>used)&511];
             r.p+=used;
             if(code){
-                const unsigned index=code>>4;
-                if(index>=30)bad();
+                if(!(code>>17))bad(); // reserved distance 30 or 31
                 used+=code&15;
-                d=db[index]+(unsigned(bits>>used)&((1u<<de[index])-1));
-                r.p+=(code&15)+de[index];
+                const unsigned more=(code>>13)&15;
+                d=(code>>17)+(unsigned(bits>>used)&((1u<<more)-1));
+                r.p+=(code&15)+more;
             }else{
                 d=dist.read(r);if(d>=30)bad();
                 d=db[d]+r.get(de[d]);

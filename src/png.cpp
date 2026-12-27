@@ -350,7 +350,15 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         expected+=pass.h*(pass.row+1);
     }
     if(sink&&interlace)bad();
-    const bool streaming=sink||large||expected>pack::limit||
+    // On Apple silicon strict still-image decoding can use the same
+    // bounded scanline producer as the viewer. The worker sees complete
+    // rows in order and finishes before any pixels escape.
+    bool pipeline=false;
+#if defined(__APPLE__) && defined(CPV_ARM64) && defined(CPV_PIXEL_OPS)
+    pipeline=!sink&&!edge&&!interlace&&!recover&&depth==8&&
+        (color==2||color==6)&&expected>=(8u<<20)&&passes[0].row<65536;
+#endif
+    const bool streaming=sink||large||expected>pack::limit||pipeline||
         ((display||!frame.empty())&&!recover&&!interlace&&expected>=256*1024&&passes[0].row<1024*1024);
     Bytes filtered;
     if(!streaming){
@@ -539,7 +547,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         ++y;
         prev.swap(current);
       };
-      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native);
+      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline);
       else while(y<pass.h){
           consume(View(filtered).subspan(offset,row+1));
           if(!interlace&&recover&&image.height!=h)return image;
