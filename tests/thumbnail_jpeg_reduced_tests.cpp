@@ -1,4 +1,5 @@
 #include "jpeg.hpp"
+#include "decode_policy.hpp"
 #include "jpeg_idct.hpp"
 #include "thumbnail_jpeg_fixtures.hpp"
 #include <algorithm>
@@ -81,6 +82,30 @@ int main(){try{
         for(auto& value:block)value=static_cast<int>(random()%513)-256;
         for(unsigned reduction:{2u,4u,8u})reference_block(block,reduction);
         check(cpv::jpeg_idct::reduced(block,1)==cpv::jpeg_idct::transform(block),"scale 1 exact IDCT dispatch");
+    }
+    // Single 8x8 grayscale block. A category-10 DC value followed by
+    // immediate EOB puts every output sample on a rounding boundary.
+    Bytes flat{255,216,255,219,0,67,0};
+    flat.insert(flat.end(),64,1);
+    flat.insert(flat.end(),{255,192,0,11,8,0,8,0,8,1,1,17,0,255,196,0,38});
+    for(unsigned table:{0u,16u}){
+        flat.push_back(static_cast<std::uint8_t>(table));
+        flat.push_back(1);
+        flat.insert(flat.end(),15,0);
+        flat.push_back(table?0:10);
+    }
+    flat.insert(flat.end(),{255,218,0,8,1,1,0,0,63,0});
+    for(unsigned dc=3;dc<512;dc+=8){
+        auto bytes=flat;
+        const unsigned bits=(dc<<5)|15;
+        bytes.insert(bytes.end(),{static_cast<std::uint8_t>(bits>>8),
+                                   static_cast<std::uint8_t>(bits),255,217});
+        for(unsigned reduction:{1u,2u,4u,8u}){
+            auto fast=cpv::decode_jpeg_reduced(bytes,reduction);
+            cpv::ScopedDecodePolicy scalar({true,true});
+            check(fast.pixels==cpv::decode_jpeg_reduced(bytes,reduction).pixels,
+                  "DC-only scan must match scalar rounding at every scale");
+        }
     }
     for(const auto& pair:thumbnail_jpeg_fixture::pairs){
         const auto baseline=decode64(pair.baseline),progressive=decode64(pair.progressive);

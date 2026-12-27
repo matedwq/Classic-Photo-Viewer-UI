@@ -989,11 +989,12 @@ struct Decoder {
                         }
 #endif
                         // A first-symbol EOB proves all AC terms are zero.
-                        // Round (128 + DC/8) to nearest exactly as in the IDCT,
-                        // without rescanning the 63 zero entries.
+                        // Only the full and 1/8 kernels use DC/8 directly.
+                        // At 1/2 and 1/4 preserve the averaged basis and its
+                        // exact rounding, including negative half-way values.
 #ifndef CPV_JPEG_FORCE_SCALAR
-                        if(dcOnly&&precision==8&&!decode_policy.scalar)
-                            block.fill(Byte(std::clamp((values[0]+1028)>>3,0,255)));
+                        if(dcOnly&&precision==8&&(denominator==1||denominator==8)&&!decode_policy.scalar)
+                            block.fill(Byte((std::clamp(values[0],-1024,1016)+1028)>>3));
                         else
 #endif
                             block=idct(values);
