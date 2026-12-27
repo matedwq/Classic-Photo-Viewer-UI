@@ -16,7 +16,7 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 Use Page Up and Page Down for pages and the arrow buttons for neighbouring files. On supported pages the viewer keeps the current image visible during zoom while it renders detail from the page description. PDF rendering supports selected embedded fonts, text opacities and stitched axial and nested radial gradients. Complex scripts, some masks and advanced print features may differ from the original.
 
-The viewer supports selected 8-bit non-interlaced FLIF animations with frame delays and loop counts. Interlaced FLIF, colour buckets and frame-reference transforms remain unsupported.
+The viewer supports selected 8-bit non-interlaced FLIF animations with frame delays, loop counts, repeated frames and changed scanline ranges. Interlaced FLIF, colour buckets and the FrameLookback transform remain unsupported.
 
 ## Scientific images and textures
 

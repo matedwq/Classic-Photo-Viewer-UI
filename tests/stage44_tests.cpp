@@ -25,6 +25,30 @@ void flif(){
            scene.draw(1,0).pixels==Bytes{128,128,128,255},"FLIF scanline prediction");
     for(auto edge:{96,128,256,512,1024})
         expect(decode_thumbnail(b,edge).bitmap.pixels==scene.draw(0,0).pixels,"FLIF poster");
+    // Independent FLIF16 stream of two generated ramps and a duplicate.
+    // Frame 1 changes [3,116). Frame 2 refers to frame 0. CRC covers frame 0.
+    Bytes shaped={
+        70,76,73,70,81,49,19,7,1,0,0,0,84,0,150,0,214,221,229,166,
+        134,157,244,157,255,138,253,43,130,225,223,5,12,218,82,120,98,229,75,138,
+        14,10,188,165,39,238,35,71,172,17,11,164,107,144,215,146,137,42,147,139,
+        119,113,140,115,134,1,210,22,31,199,18,239,38,169,236,183,199,136,147,9,
+        255,110,225,116,5,86,133,54,129,9,167,111,100,195,116,60,165,84,249,131,
+        26,134,97,208,189,76,119,0,171,119,203,43,202,16,208,48,78,152,245,34,
+        205,28,1,53,149,24,111,170,129,139,241,18,165,157,52,181,101,70,133,133,
+        120,143,107,150,110,207,22,43,19,159,139,211,254,128,95,
+    };
+    auto reuse=parse_scene(shaped);
+    expect(reuse.frames==3 && reuse.delay(1)==70 && reuse.delay(2)==100,"FLIF frame count");
+    for(unsigned f=0;f<3;++f){
+        auto frame=reuse.draw(f,0);
+        expect(frame.width==20 && frame.height==8,"FLIF frame geometry");
+        for(unsigned i=0;i<160;++i){
+            auto value=std::uint8_t(f==1 && i>=3 && i<116 ? 73+7*(i-3) : 17*i);
+            for(unsigned c=0;c<4;++c)
+                expect(frame.pixels[4*i+c]==(c==3?255:value),"FLIF changed and duplicate frames");
+        }
+    }
+    expect(decode_thumbnail(shaped,128).bitmap.pixels==reuse.draw(0,0).pixels,"FLIF checksummed poster");
     b.resize(14);
     reject([&]{parse_scene(b);});
 }
