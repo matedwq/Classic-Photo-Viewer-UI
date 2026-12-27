@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.4.0 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.4.1 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.4.0
 
-[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. Stage 46 focuses on HEIC, HEIF playback and Apple silicon PNG thumbnails.
+[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. The next stage targets AVIF and JPEG XL.
 
 ## Roadmap after 1.3.0
 
@@ -12,8 +12,8 @@ This branch keeps the full development tree for 1.4.0 and the roadmap for subseq
 
 ## Continue development
 
-1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage46-1.4.1 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
-2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.0 qualification report](docs/STAGE_45.md) and [build instructions](docs/RELEASE_1.4.0_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
+1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage47-1.4.2 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
+2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.1 qualification report](docs/STAGE_46.md) and [build instructions](docs/RELEASE_1.4.1_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.
 
@@ -23,7 +23,7 @@ cmake --build build --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage45-140.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
+Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage46-141.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
 
 ## Production handoff
 
