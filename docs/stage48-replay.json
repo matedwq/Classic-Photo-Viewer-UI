@@ -1,0 +1,149 @@
+{
+  "files": 2736,
+  "bytes": 35712662275,
+  "distinct": 2736,
+  "outcomes_matched": 2736,
+  "totals": {
+    "files": 2736,
+    "decoded": 2718,
+    "thumbnails": 2718,
+    "partial": 25,
+    "poster": 2,
+    "base": 4,
+    "frames": 12123,
+    "motion": 240
+  },
+  "groups": {
+    "cr2": {
+      "files": 104,
+      "decoded": 104,
+      "thumbnails": 104
+    },
+    "cr3": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "nef": {
+      "files": 104,
+      "decoded": 104,
+      "thumbnails": 104
+    },
+    "nrw": {
+      "files": 174,
+      "decoded": 174,
+      "thumbnails": 174
+    },
+    "arw": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "raf": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "orf": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "pef": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "rw2": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "srw": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "dng": {
+      "files": 104,
+      "decoded": 104,
+      "thumbnails": 104
+    },
+    "jpg": {
+      "files": 200,
+      "decoded": 200,
+      "thumbnails": 200,
+      "partial": 1
+    },
+    "png": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100,
+      "partial": 1
+    },
+    "apng": {
+      "files": 100,
+      "decoded": 99,
+      "thumbnails": 99,
+      "partial": 18,
+      "poster": 2
+    },
+    "gif": {
+      "files": 100,
+      "decoded": 97,
+      "thumbnails": 97
+    },
+    "webp": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "heic": {
+      "files": 187,
+      "decoded": 182,
+      "thumbnails": 182,
+      "base": 3
+    },
+    "avif": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100,
+      "base": 1
+    },
+    "jxl": {
+      "files": 100,
+      "decoded": 91,
+      "thumbnails": 91
+    },
+    "bmp": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100,
+      "partial": 5
+    },
+    "tiff": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "bigtiff": {
+      "files": 120,
+      "decoded": 120,
+      "thumbnails": 120
+    },
+    "animated-gif": {
+      "files": 135,
+      "decoded": 135,
+      "thumbnails": 135,
+      "frames": 6125,
+      "motion": 134
+    },
+    "animated-webp": {
+      "files": 108,
+      "decoded": 108,
+      "thumbnails": 108,
+      "frames": 5998,
+      "motion": 106
+    }
+  }
+}
