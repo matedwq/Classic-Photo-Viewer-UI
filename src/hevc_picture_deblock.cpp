@@ -48,10 +48,18 @@ void HevcDeblockMap::restrict_ctu(unsigned x,unsigned y,unsigned side,unsigned m
     if(mask&8)for(unsigned j=y;j<std::min(h_,y+side);j+=4)edges_[std::size_t(j/4)*ew_+x/4]|=8;
     if(mask&2)for(unsigned i=x;i<std::min(w_,x+side);i+=4)edges_[std::size_t(y/4)*ew_+i/4]|=16;
 }
+void HevcDeblockMap::set_prediction_edge(unsigned x,unsigned y,bool vertical,unsigned strength){
+    if(x>=w_||y>=h_||x%4||y%4||strength>2)fail("HEVC prediction edge");
+    auto& e=edges_[std::size_t(y/4)*ew_+x/4];
+    const unsigned flag=vertical?1:2;
+    e=std::uint8_t((e&~(flag*33u))|(strength==2?flag:strength==1?flag*32u:0u));
+}
 unsigned HevcDeblockMap::strength(unsigned x,unsigned y,bool vertical) const{
     if(x>=w_||y>=h_||x%4||y%4)fail("HEVC deblock map lookup");
     const auto e=edges_[std::size_t(y/4)*ew_+x/4];
-    return (e&(vertical?9:18))==(vertical?1:2)?2:0;
+    if(e&(vertical?8:16))return 0;
+    if(e&(vertical?1:2))return 2;
+    return e&(vertical?32:64)?1:0;
 }
 int HevcDeblockMap::qp(unsigned x,unsigned y) const{
     if(x>=w_||y>=h_)fail("HEVC deblock QP lookup");

@@ -6,6 +6,11 @@
 #include "build_architecture.hpp"
 #if defined(CPV_ARM64)
 #include "arch/arm64/neon.hpp"
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS)
+#include "heif_parallel.hpp"
+#include <optional>
+#define CPV_PNG_PIPELINE
+#endif
 #else
 #include <emmintrin.h>
 #endif
@@ -423,7 +428,53 @@ static Bytes inflate(View input,std::size_t expected,bool recover){
     inflate_into(input,expected,recover,out);
     return out;
 }
-void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row){
+#ifdef CPV_PNG_PIPELINE
+// The two slabs alternate between the DEFLATE writer and a single ordered
+// reader. Copy only the 32 KiB history at a handoff. The reader validates
+// the checksum, reconstructs predictors and feeds the area reducer.
+struct RowFlight {
+    DecodeLanes lane{2};
+    dispatch_group_t group=lane.count()>1?dispatch_group_create():nullptr;
+    const std::function<void(View)>& emit;
+    const DecodePolicy policy=decode_policy;
+    const std::size_t stride;
+    Bytes slab;
+    std::size_t begin{},end{};
+    unsigned a=1,b=0;
+    std::exception_ptr error;
+    RowFlight(const std::function<void(View)>& fn,std::size_t n):emit(fn),stride(n){}
+    ~RowFlight(){
+        if(group){
+            dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+            dispatch_release(group);
+        }
+    }
+    void join(){
+        dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+        if(error)std::rethrow_exception(error);
+    }
+    static void drain(void* context) noexcept{
+        auto& r=*static_cast<RowFlight*>(context);
+        ScopedDecodePolicy scope(r.policy);
+        try{
+            for(auto p=r.begin;p<r.end;p+=r.stride){
+                View line(r.slab.data()+p,r.stride);
+                update_adler(line,r.a,r.b);
+                r.emit(line);
+            }
+        }catch(...){r.error=std::current_exception();}
+    }
+    void handoff(Bytes& current,std::size_t first,std::size_t last){
+        join();
+        std::memcpy(slab.data(),current.data()+last-32768,32768);
+        slab.swap(current);
+        begin=first;end=last;
+        dispatch_group_async_f(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),this,drain);
+    }
+};
+#endif
+void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
+                       [[maybe_unused]] bool allowWorker){
     if(!stride||stride>1024*1024||!rows||rows>257u*1024*1024/stride||!row)bad();
     struct Sink{
         const std::function<void(View)>& emit;
@@ -433,12 +484,39 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         Bytes buffer;
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
-        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total)
-            :emit(fn),buffer(std::min(total,width+131072)),stride(width),end(width){}
+#ifdef CPV_PNG_PIPELINE
+        std::size_t first=0;
+        std::optional<RowFlight> flight;
+#endif
+        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker)
+            :emit(fn),stride(width),end(width){
+#ifdef CPV_PNG_PIPELINE
+            if(worker&&!decode_policy.scalar&&!decode_policy.serial&&total>=(8u<<20)&&width<=65536){
+                flight.emplace(fn,width);
+                if(flight->group){
+                    buffer.resize(32768+524288);
+                    flight->slab.resize(buffer.size());
+                    return;
+                }
+                flight.reset();
+            }
+#endif
+            buffer.resize(std::min(total,width+131072));
+        }
         std::size_t size()const{return count;}
         void advance(std::size_t n){
             pos+=n;count+=n;
             if(pos!=end)return;
+#ifdef CPV_PNG_PIPELINE
+            if(flight){
+                if(pos+stride>buffer.size()){
+                    flight->handoff(buffer,first,pos);
+                    first=pos=32768;
+                }
+                end=pos+stride;
+                return;
+            }
+#endif
             View line(buffer.data()+pos-stride,stride);
             update_adler(line,a,b);
             emit(line);
@@ -466,12 +544,23 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // A full vector copy is safe when the entire read is already
             // history and the extra bytes stay in the current row. Only n
             // bytes become visible to the checksum and to future matches.
+#ifdef CPV_PNG_PIPELINE
+            // Each 16-byte load is in the history available at that step,
+            // even for overlapping matches. Never write past the scanline.
+            if(distance>=16&&((n+15u)&~15u)<=end-pos&&!decode_policy.scalar){
+                auto* dst=buffer.data()+pos;
+                for(unsigned i=0;i<n;i+=16)vst1q_u8(dst+i,vld1q_u8(dst+i-distance));
+                advance(n);
+                return;
+            }
+#else
             if(distance>=16 && n<=16 && end-pos>=16 && !decode_policy.scalar){
                 auto* dst=buffer.data()+pos;
                 vst1q_u8(dst,vld1q_u8(dst-distance));
                 advance(n);
                 return;
             }
+#endif
 #endif
             if(distance>=n&&n<=end-pos){
                 std::memcpy(buffer.data()+pos,buffer.data()+pos-distance,n);
@@ -508,8 +597,24 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 advance(amount);n-=unsigned(amount);
             }
         }
-        unsigned checksum()const{return ((b%65521)<<16)|(a%65521);}
-    } sink{row,stride,stride*rows};
+        unsigned checksum(){
+#ifdef CPV_PNG_PIPELINE
+            if(flight){
+                flight->join();
+                if(pos>first){
+                    // Finish the tail on this thread after the last batch.
+                    for(auto p=first;p<pos;p+=stride){
+                        View line(buffer.data()+p,stride);
+                        update_adler(line,flight->a,flight->b);
+                        emit(line);
+                    }
+                }
+                a=flight->a;b=flight->b;
+            }
+#endif
+            return ((b%65521)<<16)|(a%65521);
+        }
+    } sink{row,stride,stride*rows,allowWorker};
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}

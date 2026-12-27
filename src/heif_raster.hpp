@@ -12,6 +12,9 @@ HeifGrid parse_heif_grid(std::span<const std::uint8_t> payload,bool overview=fal
 Image compose_heif_grid(const HeifGrid& grid,std::span<const Image> tiles);
 // Integral clean aperture with integral top/left origin only. Fractional
 // sampling is explicitly outside this first supported subset.
+struct HeifWindow {unsigned x{},y{},width{},height{};};
+HeifWindow heif_window(unsigned width,unsigned height,const HeifAperture&);
+Image heif_crop_window(Image image,HeifWindow box);
 Image heif_crop(Image image,const HeifAperture& aperture);
 Image heif_rotate(Image image,HeifRotation rotation);
 Image heif_mirror(Image image,HeifMirror mirror);

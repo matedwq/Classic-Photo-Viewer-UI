@@ -156,6 +156,38 @@ Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,
     auto im=render_heif_srgb(reconstruct_hevc_visible(coded),color,bytes,p.icc,workers);
     return apply_heif_transforms(std::move(im),p);
 }
+HeifWindow take_heif_window(unsigned w,unsigned h,HeifDirectProperties& p){
+    // Walk forward once to validate each crop in the coordinate system
+    // at its association. Then unwind the transforms on a half-open box.
+    std::vector<HeifWindow> origins;
+    for(const auto* op:p.transforms){
+        if(auto* a=std::get_if<HeifAperture>(op)){
+            auto r=heif_window(w,h,*a);
+            origins.push_back({r.x,r.y,w,h});
+            w=r.width;h=r.height;
+        }else if(auto* r=std::get_if<HeifRotation>(op);r&&(r->quarter_turns_ccw&1))
+            std::swap(w,h);
+    }
+    HeifWindow box{0,0,w,h};
+    for(auto it=p.transforms.rbegin();it!=p.transforms.rend();++it){
+        if(auto* r=std::get_if<HeifRotation>(*it)){
+            for(unsigned i=0;i<r->quarter_turns_ccw;++i){
+                unsigned x=h-box.y-box.height;
+                box.y=box.x;box.x=x;
+                std::swap(box.width,box.height);std::swap(w,h);
+            }
+        }else if(auto* m=std::get_if<HeifMirror>(*it)){
+            if(m->axis)box.x=w-box.x-box.width;
+            else box.y=h-box.y-box.height;
+        }else if(std::holds_alternative<HeifAperture>(**it)){
+            const auto parent=origins.back();origins.pop_back();
+            box.x+=parent.x;box.y+=parent.y;
+            w=parent.width;h=parent.height;
+        }
+    }
+    std::erase_if(p.transforms,[](auto* op){return std::holds_alternative<HeifAperture>(*op);});
+    return box;
+}
 Image apply_heif_transforms(Image im,const HeifDirectProperties& p){
     for(auto* v:p.transforms){
         if(auto* q=std::get_if<HeifAperture>(v))im=heif_crop(std::move(im),*q);

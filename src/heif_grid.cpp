@@ -43,8 +43,11 @@ HeifGridPlan select_heif_grid(std::span<const std::uint8_t> bytes,const HeifType
     const auto& root=*h.graph.items.find(id);
     if(root.type!=fourcc('g','r','i','d'))bad("HEIF grid type");
     auto g=read_grid(bytes,root,overview);
-    if(overview)for(auto t:p.transforms)
-        if(std::holds_alternative<HeifAperture>(*t))defer("HEIF overview aperture");
+    if(overview){
+        auto transforms=p;
+        auto box=take_heif_window(g.width,g.height,transforms);
+        if((box.x|box.y|box.width|box.height)&1)defer("HEIF unaligned overview aperture");
+    }
     if(p.spatial->width!=g.width||p.spatial->height!=g.height)bad("HEIF grid ispe mismatch");
     const HeifReference* relation=nullptr;
     for(const auto& r:h.graph.references){
@@ -192,9 +195,13 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
     return {std::move(canvas),color};
 }
 Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers,bool overview){
-    const auto plan=select_heif_grid(bytes,h,id,overview);
+    auto plan=select_heif_grid(bytes,h,id,overview);
     auto v=decode_heif_grid_samples(bytes,h,plan,false,workers);
     auto im=render_heif_srgb(v.picture,v.color,bytes,plan.properties.icc,workers);
+    if(overview){
+        auto r=take_heif_window(plan.grid.width,plan.grid.height,plan.properties);
+        im=heif_crop_window(std::move(im),{r.x/2,r.y/2,r.width/2,r.height/2});
+    }
     return apply_heif_transforms(std::move(im),plan.properties);
 }
 Image decode_heif_grid_primary(std::span<const std::uint8_t> bytes){

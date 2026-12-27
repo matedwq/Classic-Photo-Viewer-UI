@@ -10,6 +10,7 @@ HevcTransformContexts init_hevc_transform_contexts(int slice_qp);
 struct HevcTransformConfig {
     unsigned min_log2{},max_log2{},intra_depth{},chroma{},bit_depth{};
     bool qp_delta_enabled{};
+    bool inter{},partitioned{};
 };
 struct HevcQpDeltaState {
     // Caller resets at quantization-group boundaries. No QP prediction here.

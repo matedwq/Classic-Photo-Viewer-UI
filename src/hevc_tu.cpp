@@ -32,7 +32,8 @@ struct Tree {
     HevcQpDeltaState& qp;const HevcTuConsumer& consume;
     bool walk(unsigned x,unsigned y,unsigned log,unsigned depth,unsigned idx,bool cb,bool cr,bool cb2=false,bool cr2=false){
         const unsigned max_depth=cfg.intra_depth+unsigned(cu.nxn);
-        bool split=log>cfg.max_log2||(cu.nxn&&!depth);
+        bool split=log>cfg.max_log2||(cu.nxn&&!depth)||
+                   (cfg.inter&&cfg.partitioned&&!depth&&!max_depth&&log>cfg.min_log2);
         if(!split&&log>cfg.min_log2&&depth<max_depth)split=a.regular(c.split[5-log]);
         if(cfg.chroma==3||(cfg.chroma&&log>2)){
             if(depth>=c.chroma.size())throw std::runtime_error("HEVC chroma transform depth");
@@ -50,7 +51,8 @@ struct Tree {
             return true;
         }
         HevcTu t;t.x=x;t.y=y;t.log2_size=log;t.depth=depth;
-        t.y_cbf=a.regular(c.luma[depth==0]);
+        // The root inter CBF already guarantees a coded component.
+        t.y_cbf=(cfg.inter&&!depth&&!cb&&!cr)||a.regular(c.luma[depth==0]);
         if(cfg.chroma==3){
             t.chroma_log2=log;t.chroma_x=x;t.chroma_y=y;
             t.cb_cbf=cb;t.cr_cbf=cr;
