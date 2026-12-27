@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.4.3 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.4.4 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.4.0
 
-[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance. [Stage 48](docs/STAGE_48.md) covers large progressive JPEGs, row recovery, animations and JPEG XL.
+[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance. [Stage 48](docs/STAGE_48.md) covers large progressive JPEGs, row recovery, animations and JPEG XL. [Stage 49](docs/STAGE_49.md) covers camera sensor modes, Capture One EIP and PNG performance on Apple silicon.
 
 ## Roadmap after 1.3.0
 

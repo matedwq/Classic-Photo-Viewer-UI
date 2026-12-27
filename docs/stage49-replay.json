@@ -1,0 +1,721 @@
+{
+  "files": 2736,
+  "bytes": 35712662275,
+  "distinct": 2736,
+  "outcomes_matched": 2736,
+  "totals": {
+    "files": 2736,
+    "decoded": 2718,
+    "thumbnails": 2718,
+    "partial": 25,
+    "poster": 2,
+    "base": 4,
+    "frames": 12123,
+    "motion": 240
+  },
+  "groups": {
+    "cr2": {
+      "files": 104,
+      "decoded": 104,
+      "thumbnails": 104
+    },
+    "cr3": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "nef": {
+      "files": 104,
+      "decoded": 104,
+      "thumbnails": 104
+    },
+    "nrw": {
+      "files": 174,
+      "decoded": 174,
+      "thumbnails": 174
+    },
+    "arw": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "raf": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "orf": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "pef": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "rw2": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "srw": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "dng": {
+      "files": 104,
+      "decoded": 104,
+      "thumbnails": 104
+    },
+    "jpg": {
+      "files": 200,
+      "decoded": 200,
+      "thumbnails": 200,
+      "partial": 1
+    },
+    "png": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100,
+      "partial": 1
+    },
+    "apng": {
+      "files": 100,
+      "decoded": 99,
+      "thumbnails": 99,
+      "partial": 18,
+      "poster": 2
+    },
+    "gif": {
+      "files": 100,
+      "decoded": 97,
+      "thumbnails": 97
+    },
+    "webp": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "heic": {
+      "files": 187,
+      "decoded": 182,
+      "thumbnails": 182,
+      "base": 3
+    },
+    "avif": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100,
+      "base": 1
+    },
+    "jxl": {
+      "files": 100,
+      "decoded": 91,
+      "thumbnails": 91
+    },
+    "bmp": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100,
+      "partial": 5
+    },
+    "tiff": {
+      "files": 100,
+      "decoded": 100,
+      "thumbnails": 100
+    },
+    "bigtiff": {
+      "files": 120,
+      "decoded": 120,
+      "thumbnails": 120
+    },
+    "animated-gif": {
+      "files": 135,
+      "decoded": 135,
+      "thumbnails": 135,
+      "frames": 6125,
+      "motion": 134
+    },
+    "animated-webp": {
+      "files": 108,
+      "decoded": 108,
+      "thumbnails": 108,
+      "frames": 5998,
+      "motion": 106
+    }
+  },
+  "camera": {
+    "groups": {
+      "ORF": {
+        "files": 93,
+        "old": 90,
+        "sensor": 93,
+        "added": 3,
+        "same": 90,
+        "view": 93,
+        "preview": 0,
+        "thumb": 93,
+        "reference": 48,
+        "exact": 48,
+        "different": 0
+      },
+      "NEF": {
+        "files": 202,
+        "old": 179,
+        "sensor": 202,
+        "added": 23,
+        "same": 179,
+        "view": 202,
+        "preview": 0,
+        "thumb": 202,
+        "reference": 159,
+        "exact": 152,
+        "different": 7
+      },
+      "RW2": {
+        "files": 323,
+        "old": 200,
+        "sensor": 323,
+        "added": 123,
+        "same": 200,
+        "view": 323,
+        "preview": 0,
+        "thumb": 323,
+        "reference": 299,
+        "exact": 299,
+        "different": 0
+      },
+      "ARW": {
+        "files": 127,
+        "old": 121,
+        "sensor": 127,
+        "added": 6,
+        "same": 121,
+        "view": 127,
+        "preview": 0,
+        "thumb": 127,
+        "reference": 92,
+        "exact": 91,
+        "different": 1
+      },
+      "X3F": {
+        "files": 18,
+        "old": 18,
+        "sensor": 18,
+        "added": 0,
+        "same": 18,
+        "view": 18,
+        "preview": 0,
+        "thumb": 18,
+        "reference": 15,
+        "exact": 11,
+        "different": 4
+      },
+      "RAF": {
+        "files": 100,
+        "old": 97,
+        "sensor": 100,
+        "added": 3,
+        "same": 97,
+        "view": 100,
+        "preview": 0,
+        "thumb": 100,
+        "reference": 65,
+        "exact": 65,
+        "different": 0
+      },
+      "PEF": {
+        "files": 42,
+        "old": 42,
+        "sensor": 42,
+        "added": 0,
+        "same": 42,
+        "view": 42,
+        "preview": 0,
+        "thumb": 42,
+        "reference": 19,
+        "exact": 19,
+        "different": 0
+      },
+      "DNG": {
+        "files": 100,
+        "old": 99,
+        "sensor": 100,
+        "added": 1,
+        "same": 99,
+        "view": 100,
+        "preview": 0,
+        "thumb": 100,
+        "reference": 13,
+        "exact": 13,
+        "different": 0
+      },
+      "3FR": {
+        "files": 11,
+        "old": 11,
+        "sensor": 11,
+        "added": 0,
+        "same": 11,
+        "view": 11,
+        "preview": 0,
+        "thumb": 11,
+        "reference": 11,
+        "exact": 11,
+        "different": 0
+      },
+      "RWL": {
+        "files": 20,
+        "old": 20,
+        "sensor": 20,
+        "added": 0,
+        "same": 20,
+        "view": 20,
+        "preview": 0,
+        "thumb": 20,
+        "reference": 8,
+        "exact": 8,
+        "different": 0
+      },
+      "FFF": {
+        "files": 11,
+        "old": 11,
+        "sensor": 11,
+        "added": 0,
+        "same": 11,
+        "view": 11,
+        "preview": 0,
+        "thumb": 11,
+        "reference": 5,
+        "exact": 5,
+        "different": 0
+      },
+      "IIQ": {
+        "files": 35,
+        "old": 35,
+        "sensor": 35,
+        "added": 0,
+        "same": 35,
+        "view": 35,
+        "preview": 0,
+        "thumb": 35,
+        "reference": 7,
+        "exact": 7,
+        "different": 0
+      },
+      "ORI": {
+        "files": 19,
+        "old": 19,
+        "sensor": 19,
+        "added": 0,
+        "same": 19,
+        "view": 19,
+        "preview": 0,
+        "thumb": 19,
+        "reference": 0,
+        "exact": 0,
+        "different": 0
+      },
+      "CR3": {
+        "files": 100,
+        "old": 100,
+        "sensor": 100,
+        "added": 0,
+        "same": 100,
+        "view": 100,
+        "preview": 0,
+        "thumb": 100,
+        "reference": 39,
+        "exact": 39,
+        "different": 0
+      }
+    },
+    "total": {
+      "files": 1201,
+      "old": 1042,
+      "sensor": 1201,
+      "added": 159,
+      "same": 1042,
+      "view": 1201,
+      "preview": 0,
+      "thumb": 1201,
+      "reference": 780,
+      "exact": 768,
+      "different": 12
+    },
+    "files": 1201,
+    "modes": 1017,
+    "bytes": 39611560676,
+    "sizes": 420,
+    "seek": 210,
+    "memory": 160
+  },
+  "generated_EIP": [
+    {
+      "id": 700,
+      "format": "X3F",
+      "method": 0,
+      "wrapper_bytes": 7380454,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 7385053,
+      "viewer_bgra131": "2964393992064491188",
+      "thumbnail_bgra131": "16552508051240989718"
+    },
+    {
+      "id": 700,
+      "format": "X3F",
+      "method": 8,
+      "wrapper_bytes": 7175773,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 11370542,
+      "viewer_bgra131": "2964393992064491188",
+      "thumbnail_bgra131": "16552508051240989718"
+    },
+    {
+      "id": 709,
+      "format": "3FR",
+      "method": 0,
+      "wrapper_bytes": 22810950,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 23077693,
+      "viewer_bgra131": "18189142321249658552",
+      "thumbnail_bgra131": "190326698937544757"
+    },
+    {
+      "id": 709,
+      "format": "3FR",
+      "method": 8,
+      "wrapper_bytes": 21700683,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 25895452,
+      "viewer_bgra131": "18189142321249658552",
+      "thumbnail_bgra131": "190326698937544757"
+    },
+    {
+      "id": 1581,
+      "format": "ARW",
+      "method": 0,
+      "wrapper_bytes": 13107526,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 890032,
+      "viewer_bgra131": "14011013502690697684",
+      "thumbnail_bgra131": "4183390210894483452"
+    },
+    {
+      "id": 1581,
+      "format": "ARW",
+      "method": 8,
+      "wrapper_bytes": 12387471,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "14011013502690697684",
+      "thumbnail_bgra131": "4183390210894483452"
+    },
+    {
+      "id": 1640,
+      "format": "FFF",
+      "method": 0,
+      "wrapper_bytes": 69826631,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 3599975,
+      "viewer_bgra131": "15527678067552580482",
+      "thumbnail_bgra131": "10260316007976726752"
+    },
+    {
+      "id": 1640,
+      "format": "FFF",
+      "method": 8,
+      "wrapper_bytes": 67060902,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "15527678067552580482",
+      "thumbnail_bgra131": "10260316007976726752"
+    },
+    {
+      "id": 1942,
+      "format": "RAF",
+      "method": 0,
+      "wrapper_bytes": 50558790,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 864460,
+      "viewer_bgra131": "9684979523983807089",
+      "thumbnail_bgra131": "15551131968629212257"
+    },
+    {
+      "id": 1942,
+      "format": "RAF",
+      "method": 8,
+      "wrapper_bytes": 37695065,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "9684979523983807089",
+      "thumbnail_bgra131": "15551131968629212257"
+    },
+    {
+      "id": 1997,
+      "format": "ORI",
+      "method": 0,
+      "wrapper_bytes": 17268039,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 1110811,
+      "viewer_bgra131": "7734269866303784232",
+      "thumbnail_bgra131": "615150552567676016"
+    },
+    {
+      "id": 1997,
+      "format": "ORI",
+      "method": 8,
+      "wrapper_bytes": 16897279,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "7734269866303784232",
+      "thumbnail_bgra131": "615150552567676016"
+    },
+    {
+      "id": 2060,
+      "format": "NEF",
+      "method": 0,
+      "wrapper_bytes": 5488505,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 266612,
+      "viewer_bgra131": "2273533928690396711",
+      "thumbnail_bgra131": "6030968727373269754"
+    },
+    {
+      "id": 2060,
+      "format": "NEF",
+      "method": 8,
+      "wrapper_bytes": 5021858,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "2273533928690396711",
+      "thumbnail_bgra131": "6030968727373269754"
+    },
+    {
+      "id": 2239,
+      "format": "PEF",
+      "method": 0,
+      "wrapper_bytes": 9561465,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 1615491,
+      "viewer_bgra131": "9841326379975131475",
+      "thumbnail_bgra131": "5457293621285337512"
+    },
+    {
+      "id": 2239,
+      "format": "PEF",
+      "method": 8,
+      "wrapper_bytes": 9470395,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 13665033,
+      "viewer_bgra131": "9841326379975131475",
+      "thumbnail_bgra131": "5457293621285337512"
+    },
+    {
+      "id": 2905,
+      "format": "RW2",
+      "method": 0,
+      "wrapper_bytes": 18159430,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 583507,
+      "viewer_bgra131": "3644563450435844706",
+      "thumbnail_bgra131": "15365477818938176050"
+    },
+    {
+      "id": 2905,
+      "format": "RW2",
+      "method": 8,
+      "wrapper_bytes": 17209248,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "3644563450435844706",
+      "thumbnail_bgra131": "15365477818938176050"
+    },
+    {
+      "id": 3896,
+      "format": "IIQ",
+      "method": 0,
+      "wrapper_bytes": 210981190,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 975220,
+      "viewer_bgra131": "13860714820188835442",
+      "thumbnail_bgra131": "14822616057395758430"
+    },
+    {
+      "id": 3896,
+      "format": "IIQ",
+      "method": 8,
+      "wrapper_bytes": 210631281,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 2163022,
+      "viewer_bgra131": "13860714820188835442",
+      "thumbnail_bgra131": "14822616057395758430"
+    },
+    {
+      "id": 4264,
+      "format": "DNG",
+      "method": 0,
+      "wrapper_bytes": 29195918,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 29204613,
+      "viewer_bgra131": "13068274834703846287",
+      "thumbnail_bgra131": "14853946549848499230"
+    },
+    {
+      "id": 4264,
+      "format": "DNG",
+      "method": 8,
+      "wrapper_bytes": 28191403,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 32386172,
+      "viewer_bgra131": "13068274834703846287",
+      "thumbnail_bgra131": "14853946549848499230"
+    },
+    {
+      "id": 5424,
+      "format": "ORF",
+      "method": 0,
+      "wrapper_bytes": 7614918,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 7881530,
+      "viewer_bgra131": "6999661746922712451",
+      "thumbnail_bgra131": "16055942093993421605"
+    },
+    {
+      "id": 5424,
+      "format": "ORF",
+      "method": 8,
+      "wrapper_bytes": 4520424,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 8715062,
+      "viewer_bgra131": "6999661746922712451",
+      "thumbnail_bgra131": "16055942093993421605"
+    },
+    {
+      "id": 6011,
+      "format": "RWL",
+      "method": 0,
+      "wrapper_bytes": 11177798,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 532340,
+      "viewer_bgra131": "17404894955684970065",
+      "thumbnail_bgra131": "14608997946827611208"
+    },
+    {
+      "id": 6011,
+      "format": "RWL",
+      "method": 8,
+      "wrapper_bytes": 10551259,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "17404894955684970065",
+      "thumbnail_bgra131": "14608997946827611208"
+    },
+    {
+      "id": 8010,
+      "format": "IIQ",
+      "method": 0,
+      "wrapper_bytes": 11172897,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 232099,
+      "viewer_bgra131": "1730038042319677867",
+      "thumbnail_bgra131": "5320867345831719573"
+    },
+    {
+      "id": 8010,
+      "format": "IIQ",
+      "method": 8,
+      "wrapper_bytes": 11070823,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 2163022,
+      "viewer_bgra131": "1730038042319677867",
+      "thumbnail_bgra131": "5320867345831719573"
+    },
+    {
+      "id": 8964,
+      "format": "CR3",
+      "method": 0,
+      "wrapper_bytes": 7065626,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 1524461,
+      "viewer_bgra131": "16902602288309055495",
+      "thumbnail_bgra131": "13563367187389071554"
+    },
+    {
+      "id": 8964,
+      "format": "CR3",
+      "method": 8,
+      "wrapper_bytes": 6804051,
+      "sensor_match": true,
+      "viewer_match": true,
+      "thumbnail_match": true,
+      "thumbnail_read": 4194638,
+      "viewer_bgra131": "16902602288309055495",
+      "thumbnail_bgra131": "13563367187389071554"
+    }
+  ],
+  "extra_animation": {
+    "files": 1485,
+    "frames": 89885,
+    "thumbnails": 7425
+  }
+}
