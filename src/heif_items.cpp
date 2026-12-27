@@ -61,11 +61,13 @@ HeifItems parse_heif_items(Bytes bytes,std::size_t stream_size){
         }
         if(slot){if(*slot)fail("HEIF duplicate item box");*slot=&b;}
     }
-    if(!pitm||!iinf||!iloc)fail("HEIF missing item box");
+    if(!iinf||!iloc)fail("HEIF missing item box");
     HeifItems out;
-    Cursor p{payload(bytes,*pitm)};auto pv=p.full();if(pv>1)fail("HEIF pitm version");
-    out.primary_id=static_cast<std::uint32_t>(p.read(pv?4:2));p.done();
-    if(!out.primary_id)fail("HEIF zero primary ID");
+    if(pitm){
+        Cursor p{payload(bytes,*pitm)};auto pv=p.full();if(pv>1)fail("HEIF pitm version");
+        out.primary_id=static_cast<std::uint32_t>(p.read(pv?4:2));p.done();
+        if(!out.primary_id)fail("HEIF zero primary ID");
+    }
     Cursor info{payload(bytes,*iinf)};auto iv=info.full();if(iv>2)fail("HEIF iinf version");
     auto count=info.read(iv?4:2);if(!count||count>max_items)fail("HEIF item count");
     out.items.reserve(static_cast<std::size_t>(count));
@@ -81,6 +83,17 @@ HeifItems parse_heif_items(Bytes bytes,std::size_t stream_size){
         c.done();out.items.push_back(std::move(item));
     }
     info.done();
+    if(!pitm){
+        // Some GPAC AVIS sequences store the first sample as their only
+        // picture item without declaring a primary. Never guess among
+        // multiple items or use an auxiliary/hidden image as the poster.
+        if(!bmff.av1_brand||!bmff.sequence_brand||count!=1||out.items[0].hidden||
+           out.items[0].type!=fourcc('a','v','0','1')||
+           std::none_of(bmff.top.begin(),bmff.top.end(),[](const auto& box){
+               return box.type==fourcc('m','o','o','v');
+           }))fail("HEIF missing item box");
+        out.primary_id=out.items[0].id;
+    }
     std::sort(out.items.begin(),out.items.end(),[](const HeifItem& x,const HeifItem& y){return x.id<y.id;});
     for(std::size_t i=1;i<out.items.size();++i)if(out.items[i-1].id==out.items[i].id)fail("HEIF duplicate item ID");
     Cursor loc{payload(bytes,*iloc)};auto lv=loc.full();if(lv>2)fail("HEIF iloc version");

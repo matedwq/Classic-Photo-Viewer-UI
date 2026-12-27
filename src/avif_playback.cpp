@@ -8,7 +8,6 @@
 #include "heif_icc.hpp"
 #include <algorithm>
 #include <future>
-#include <numeric>
 #include <string_view>
 namespace cpv {
 namespace {
@@ -41,6 +40,43 @@ Av1NativeRaster key(B sample, const AvifImageInfo &info) {
     require(r.planes[0].width == info.width && r.planes[0].height == info.height);
     return r;
 }
+// The colour and opacity tracks share a presentation clock, not necessarily
+// a sample rate. Intersect their half-open intervals after composition edits.
+// Decode indices remain independent, including when one sample spans several
+// changes on the other track.
+std::vector<unsigned> timeline(Track& color, Track& alpha) {
+    if(alpha.samples.empty())return std::move(color.delays);
+    require(!color.order.empty() && !alpha.order.empty());
+    std::vector<unsigned> colors, masks, delays;
+    size_t c=0, a=0;
+    unsigned left=color.delays.front(), right=alpha.delays.front();
+    while(c<color.order.size() && a<alpha.order.size()){
+        const auto dt=std::min(left,right);
+        require(dt && delays.size()<2048);
+        colors.push_back(color.order[c]);
+        masks.push_back(alpha.order[a]);
+        delays.push_back(dt);
+        left-=dt;
+        right-=dt;
+        if(!left && ++c<color.order.size())left=color.delays[c];
+        if(!right && ++a<alpha.order.size())right=alpha.delays[a];
+    }
+    require(c==color.order.size() && a==alpha.order.size());
+    color.order=std::move(colors);
+    alpha.order=std::move(masks);
+    return delays;
+}
+std::uint64_t steps(const Track& track) {
+    size_t next=0;
+    std::uint64_t total=0;
+    for(auto i:track.order) {
+        if(i+1==next)continue;
+        if(i<next)next=0;
+        total+=i+1-next;
+        next=i+1;
+    }
+    return total;
+}
 } // namespace
 AvifKind avif_kind(B b) {
     if (b.size() < 12 || get(b, 4) != fourcc('f', 't', 'y', 'p'))
@@ -59,56 +95,54 @@ struct AvifPlayback::Stream {
     AvifImageInfo info;
     std::vector<HeifColor> profiles;
     Track color, alpha;
-    Av1Video colors, masks;
-    std::vector<std::uint16_t> fixedAlpha;
-    unsigned alphaDepth{};
-    bool constantMask{};
-    std::future<Image> pending; // destroyed first, joins before storage goes away
-
-    size_t decoded{};
-    Image frame(B b, size_t position) {
-        auto i = color.order[position];
-        if (!position || decoded > i)
-            decoded = 0;
-        if (!decoded) {
-            colors = Av1Video{};
-            masks = Av1Video{};
-        }
-        // Decode skipped dependency pictures without compositing them.
-        while (decoded < i) {
-            if (color.predictive)
-                colors.decode(color.samples[decoded],true);
-            if (info.alpha && !constantMask && alpha.predictive)
-                masks.decode(alpha.samples[decoded],true);
-            ++decoded;
-        }
-        ++decoded;
-        // Hold the reference slot alive during conversion. Only film grain
-        // or limited-range alpha needs a mutable copy of the samples.
-        auto decode = [&](Av1Video &video,const Track &track,auto&& consume) {
+    struct Decoder {
+        Av1Video video;
+        size_t next{};
+        template<class Consume>
+        auto read(const Track& track, unsigned i, const AvifImageInfo& info, Consume consume) {
             if(!track.predictive)return consume(key(track.samples[i],info));
-            auto picture=video.decode(track.samples[i],true);
+            if(i<next){next=0;video=Av1Video{};}
+            while(next<i)video.decode(track.samples[next++],true);
+            auto picture=video.decode(track.samples[next++],true);
             const auto& r=picture->raster;
             require(r.planes[0].width==info.width&&r.planes[0].height==info.height);
             if(picture->grain.apply)return consume(present_av1_picture(*picture));
             return consume(r);
-        };
-        auto out=decode(colors,color,[&](const Av1NativeRaster& r){
-            const auto& s=r.sequence;
-            require(s.depth==info.depth&&s.mono==info.mono&&s.sx==info.sx&&s.sy==info.sy);
-            const Av1DisplayColor metadata{info.color.primaries,info.color.transfer,info.color.matrix,
-                                           unsigned(info.color.full_range)};
-            return av1_to_bgra(r,true,0,3,&metadata);
-        });
-        for (auto &c : profiles)
-            if (c.type == fourcc('p', 'r', 'o', 'f') || c.type == fourcc('r', 'I', 'C', 'C')) {
-                heif_icc_to_srgb(out, b, &c, 2, true);
-                break;
-            }
-        if(!fixedAlpha.empty()){
-            apply_avif_alpha(out,fixedAlpha,info.width,info.height,alphaDepth);
-        }else if (info.alpha) {
-            decode(masks,alpha,[&](const Av1NativeRaster& mask){
+        }
+    } colors, masks;
+    Image held;
+    std::vector<std::uint16_t> heldAlpha;
+    unsigned alphaDepth{};
+    std::future<Image> pending; // destroyed first, joins before storage goes away
+
+    Image frame(B b, size_t position) {
+        const auto i=color.order[position];
+        const bool hold=position+1<color.order.size()&&color.order[position+1]==i;
+        const bool reuse=position&&color.order[position-1]==i;
+        Image out;
+        if(reuse)out=hold?held:std::move(held);
+        else {
+            out=colors.read(color,i,info,[&](const Av1NativeRaster& r){
+                const auto& s=r.sequence;
+                require(s.depth==info.depth&&s.mono==info.mono&&s.sx==info.sx&&s.sy==info.sy);
+                const Av1DisplayColor metadata{info.color.primaries,info.color.transfer,info.color.matrix,
+                                               unsigned(info.color.full_range)};
+                return av1_to_bgra(r,true,0,3,&metadata);
+            });
+            for (auto &c : profiles)
+                if (c.type == fourcc('p', 'r', 'o', 'f') || c.type == fourcc('r', 'I', 'C', 'C')) {
+                    heif_icc_to_srgb(out, b, &c, 2, true);
+                    break;
+                }
+            // Cache straight colour before opacity, orientation and cropping.
+            if(hold)held=out;
+        }
+        if(info.alpha){
+            const auto m=alpha.order[position];
+            const bool keep=position+1<alpha.order.size()&&alpha.order[position+1]==m;
+            if(position&&alpha.order[position-1]==m){
+                apply_avif_alpha(out,heldAlpha,info.width,info.height,alphaDepth,info.associated);
+            }else masks.read(alpha,m,info,[&](const Av1NativeRaster& mask){
                 require(mask.sequence.mono);
                 alphaDepth=mask.sequence.depth;
                 std::span<const std::uint16_t> samples=mask.planes[0].samples;
@@ -120,8 +154,8 @@ struct AvifPlayback::Stream {
                         expanded.push_back(std::uint16_t((std::clamp(int(v)-16*step,0,range)*maximum+range/2)/range));
                     samples=expanded;
                 }
-                apply_avif_alpha(out,samples,info.width,info.height,alphaDepth);
-                if(constantMask)fixedAlpha.assign(samples.begin(),samples.end());
+                apply_avif_alpha(out,samples,info.width,info.height,alphaDepth,info.associated);
+                if(keep)heldAlpha.assign(samples.begin(),samples.end());
             });
         }
         return apply_avif_transforms(std::move(out), info.transforms);
@@ -158,7 +192,7 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
                 kind = fourcc('a', 'u', 'x', 'v');
             if (kind == fourcc('p', 'i', 'c', 't') || kind == fourcc('v', 'i', 'd', 'e')) {
                 require(color.samples.empty());
-                color = read_track(trak, media, data,movieScale);
+                color = read_track(trak, media, data,movieScale,false,false,info.alpha);
             } else if (kind == fourcc('a', 'u', 'x', 'v') && info.alpha) {
                 require(alpha.samples.empty());
                 alpha = read_track(trak, media, data,movieScale,false,false,true);
@@ -166,30 +200,19 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
         }
         movie = movie.subspan(size);
     }
-    auto n = color.samples.size();
-    // A single auxiliary sample can cover the complete color timeline.
-    // Compare the rounded track durations before reusing a static matte.
-    reader->constantMask=info.alpha&&n>1&&alpha.samples.size()==1&&!alpha.predictive&&
-        alpha.order.size()==1&&alpha.order.front()==0&&alpha.delays.size()==1&&
-        alpha.delays.front()==std::accumulate(color.delays.begin(),color.delays.end(),std::uint64_t{});
-    require(n && (!info.alpha ||reader->constantMask||
-            (alpha.samples.size() == n && alpha.delays == color.delays && alpha.order == color.order)));
-    std::uint64_t steps = 0, decoded = 0;
-    for (auto index : color.order) {
-        if (index < decoded)
-            decoded = 0;
-        steps += index + 1 - decoded;
-        decoded = index + 1;
-    }
-    require(std::uint64_t(info.width) * info.height * steps <= 512 * 1024 * 1024 && steps <= 4096);
-    delays_ = std::move(color.delays);
+    require(!color.samples.empty() && (!info.alpha || !alpha.samples.empty()));
+    require(color.samples.size()>1||alpha.samples.size()>1);
+    delays_=timeline(color,alpha);
+    const auto workSteps=std::max({steps(color),steps(alpha),std::uint64_t(delays_.size())});
+    require(workSteps && workSteps<=4096 &&
+            std::uint64_t(info.width)*info.height*workSteps<=512ull*1024*1024);
     plays_ = color.plays;
     auto graph = parse_heif_properties(b);
-    auto item = parse_avif_item(b, graph, info.primary_id);
+    auto item = parse_avif_item(b, graph, info.primary_id,false,info.base_preview);
     reader->profiles=std::move(item.colors);
     std::uint64_t work = 0;
-    for (size_t i = 0; i < n; ++i) {
-        work += color.samples[i].size() + (i<alpha.samples.size() ? alpha.samples[i].size() : 0);
+    for (const auto* track : {&color,&alpha}) for (auto sample : track->samples) {
+        work += sample.size();
         require(work <= 256 * 1024 * 1024);
     }
     if (delays_.size()==1) {

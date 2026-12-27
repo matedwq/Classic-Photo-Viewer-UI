@@ -1,4 +1,5 @@
 #include "jxl_internal.hpp"
+#include "decode_policy.hpp"
 #include <numeric>
 namespace cpv::jxl {
 void Hybrid::read(Bits& b,unsigned log){
@@ -29,9 +30,28 @@ void Code::build(const List<unsigned>& lengths){
     }
     if(values.size()==1)constant=int(values.front());
     else require(key==32768,"Incomplete JPEG XL prefix tree");
+    if(!decode_policy.scalar&&values.size()>2){
+        unsigned depth=8;
+        while(depth&&!count[depth])--depth;
+        if(!depth)return;
+        prefixTable.resize(1u<<depth);
+        for(unsigned n=1;n<=depth;++n)for(unsigned i=0;i<count[n];++i){
+            unsigned code=first[n]+i,low=0;
+            for(unsigned k=0;k<n;++k){low=2*low+(code&1);code>>=1;}
+            const auto entry=(values[begin[n]+i]<<4)|n;
+            for(unsigned k=low;k<prefixTable.size();k+=1u<<n)prefixTable[k]=entry;
+        }
+    }
 }
 unsigned Code::huff(Bits& b)const{
     if(constant>=0)return unsigned(constant);
+    if(!prefixTable.empty()&&b.pos/8+1<b.data.size()){
+        const auto p=b.data.data()+b.pos/8;
+        const unsigned look=(unsigned(p[0])|(unsigned(p[1])<<8))>>(b.pos&7);
+        const unsigned hit=prefixTable[look&(prefixTable.size()-1)];
+        if(hit){b.pos+=hit&15;return hit>>4;}
+    }
+    // A short tail or a long code uses the checked canonical reader.
     for(unsigned n=1,v=0;n<=15;++n){
         v=v*2+b.get();
         if(v-first[n]<count[n])return values[begin[n]+(v-first[n])];

@@ -1,5 +1,7 @@
 #include "av1_prefilter_frame.hpp"
 #include "av1_inter.hpp"
+#include "heif_parallel.hpp"
+#include "plane_range.hpp"
 #include "av1_wiener.hpp"
 #include "av1_sgr.hpp"
 #include "av1_superres.hpp"
@@ -84,7 +86,7 @@ void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> 
         if(a.width!=((f.width+(1u<<sx)-1)>>sx)||a.height!=((f.height+(1u<<sy)-1)>>sy)||
            a.stride!=(4*f.mi_cols>>sx)||a.padded_height!=(4*f.mi_rows>>sy)||
            a.pixels.size()!=std::size_t(a.stride)*a.padded_height||
-           std::any_of(a.pixels.begin(),a.pixels.end(),[&](auto v){return v>=(1u<<s.depth);}))
+           plane_exceeds(a.pixels,(1u<<s.depth)-1))
             throw std::runtime_error("AV1 deblock frame plane");
     }
     // Preflight before mutating; MI padding supplies the filter support.
@@ -141,7 +143,9 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     if(video)video->prepare(t,q,fh);
     // Entropy and reconstruction stay tile-local; the assembled coded
     // frame is deblocked and CDEF-filtered before any horizontal resize.
-    auto g=parse_av1_grain_header(payload,s,f,fh,frame->type,video&&video->inter);
+    auto grainSequence=s;
+    if(video&&!video->show&&!video->showable)grainSequence.film_grain=0;
+    auto g=parse_av1_grain_header(payload,grainSequence,f,fh,frame->type,video&&video->inter);
     if(g.reference>=0){
         unsigned i=0;
         while(i<7&&video->ref_slot[i]!=unsigned(g.reference))++i;
@@ -157,35 +161,58 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
     const auto groups=collect_av1_tile_groups(data,t,g.header_bytes);
     Av1PrefilterAssembler result(s,f,t);
     std::unique_ptr<Av1DeblockMap> map;
-    if(deblock)map=std::make_unique<Av1DeblockMap>(s,f,q,fh);
+    // Zero deblocking levels disable both directions, even with segment
+    // deltas. The tile decoder still consumes all partition and filter syntax.
+    if(deblock&&(fh.levels[0]||fh.levels[1]))map=std::make_unique<Av1DeblockMap>(s,f,q,fh);
     std::unique_ptr<Av1CdefMap> cdef;
-    if(cdef_blocks){if(!deblock)throw std::runtime_error("AV1 CDEF requires Deblock");cdef=std::make_unique<Av1CdefMap>(s,f,q,fh);}
+    if(cdef_blocks){
+        if(!deblock)throw std::runtime_error("AV1 CDEF requires Deblock");
+        if(s.cdef&&!q.coded_lossless&&!f.intrabc)cdef=std::make_unique<Av1CdefMap>(s,f,q,fh);
+    }
     if(stripes&&(!deblock||!cdef_blocks))throw std::runtime_error("AV1 restoration requires CDEF input");
     std::vector<Av1RestorationUnit> units;
     Av1TilePrefixReader::RestorationVisitor restoration;
-    if(stripes)restoration=[&](unsigned,unsigned,std::span<const Av1RestorationUnit> u){
+    if(stripes&&std::ranges::any_of(fh.restoration_type,[](auto v){return v!=0;}))restoration=[&](unsigned,unsigned,std::span<const Av1RestorationUnit> u){
         if(u.size()>8ull*1024*1024-units.size())throw std::runtime_error("AV1 restoration unit budget");
         units.insert(units.end(),u.begin(),u.end());
     };
-    for(const auto& group:groups)for(const auto& v:group.tiles){
+    auto decodeTile=[&](const Av1TileExtent& v){
         Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!f.disable_cdf);
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         if(video){
             video->begin(reader,v);
             reader.segment_maps(video->segments,previous&&previous->raster.frame.mi_cols==f.mi_cols&&previous->raster.frame.mi_rows==f.mi_rows?std::span<const unsigned char>(previous->segments):std::span<const unsigned char>{});
         }
-        Av1TileReconstruction tile(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
+        auto tile=std::make_unique<Av1TileReconstruction>(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         unsigned last_row=~0u,last_col=~0u;
         while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
-            tile.write(l,u);if(map)map->add(l,u.geometry);
+            tile->write(l,u);if(map)map->add(l,u.geometry);
             if(cdef&&(last_row!=l.geometry.row||last_col!=l.geometry.col)){
                 cdef->add(l);last_row=l.geometry.row;last_col=l.geometry.col;
             }
         },restoration)){}
 
-        tile.finish();decoder.finish();
+        tile->finish();decoder.finish();
         if(video)video->finish(reader);
-        result.add(v,tile);
+        return tile;
+    };
+    // A still without filter maps or restoration stripes has no cross-tile
+    // mutable state. Limit scratch to two reconstructions and commit in
+    // bitstream order only after both entropy decoders have terminated.
+    const auto area=std::uint64_t(f.width)*f.height;
+    const bool pairs=!video&&!map&&!cdef&&!restoration&&!decode_policy.serial&&
+        area>=524288&&area<=(s.mono||s.sx?16u:8u)*1024*1024;
+    for(const auto& group:groups){
+        for(size_t i=0;i<group.tiles.size();){
+            if(pairs&&i+1<group.tiles.size()){
+                std::array<std::unique_ptr<Av1TileReconstruction>,2> tiles;
+                heif_parallel_for(0,2,2,[&](size_t k){tiles[k]=decodeTile(group.tiles[i+k]);});
+                for(auto& tile:tiles)result.add(group.tiles[i++],*tile);
+            }else{
+                const auto& v=group.tiles[i++];
+                result.add(v,*decodeTile(v));
+            }
+        }
     }
     auto frame_result=result.finish();
     if(map)av1_deblock_frame(frame_result,map->finish(),fh.sharpness);
@@ -215,7 +242,7 @@ Av1PrefilterFrame av1_cdef_frame(const Av1CdefInput& input){
         if(a.width!=((f.width+(1u<<sx)-1)>>sx)||a.height!=((f.height+(1u<<sy)-1)>>sy)||
            a.stride!=(4*f.mi_cols>>sx)||a.padded_height!=(4*f.mi_rows>>sy)||
            a.pixels.size()!=std::size_t(a.stride)*a.padded_height||
-           std::any_of(a.pixels.begin(),a.pixels.end(),[&](auto v){return v>=(1u<<s.depth);}))
+           plane_exceeds(a.pixels,(1u<<s.depth)-1))
             throw std::runtime_error("AV1 CDEF frame plane");
         total+=a.pixels.size();
     }
@@ -266,12 +293,20 @@ Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> data){
     return av1_cdef_frame(decode_av1_cdef_input(data));
 }
 namespace {
-Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr){
+Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr,bool finalRaster=false){
     Av1RestorationInput out;Av1CdefInput input;
     Av1RestorationStripes stripes;
     input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,grain,allow_superres,video);
     out.wiener=std::move(stripes.wiener);out.sgr=std::move(stripes.sgr);
-    out.cdef=av1_cdef_frame(input);out.deblocked=std::move(input.raster);
+    // Public inspection keeps both stages. For final output an empty CDEF
+    // pass and no restoration can transfer ownership of the validated tile
+    // assembly directly. Compacting still checks every visible sample.
+    if(finalRaster&&input.blocks.empty()&&out.wiener.empty()&&out.sgr.empty())
+        out.cdef=std::move(input.raster);
+    else{
+        out.cdef=av1_cdef_frame(input);
+        out.deblocked=std::move(input.raster);
+    }
     if(out.cdef.frame.use_superres){
         out.cdef=av1_upscale_cdef_frame(out.cdef);
         // The saved restoration boundary rows are from pre-CDEF Deblock,
@@ -492,7 +527,7 @@ Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending){
         z.width=a.width;z.height=a.height;
         for(unsigned y=0;y<a.height;++y){
             const auto first=a.pixels.begin()+std::size_t(y)*a.stride;
-            if(std::any_of(first,first+a.width,[&](auto v){return v>=(1u<<s.depth);}))
+            if(plane_exceeds({&*first,a.width},(1u<<s.depth)-1))
                 throw std::runtime_error("AV1 native raster sample");
             // Forward copy to an earlier location is safe, including
             // overlapping rows; skip self-copy when the stride is tight.
@@ -505,8 +540,8 @@ Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending){
     return dst;
 }
 Av1NativeRaster decode_av1_video_frame(std::span<const std::uint8_t> data,Av1VideoFrame& frame){
-    auto input=restoration_input(data,nullptr,&frame.grain,true,&frame);
-    if(input.cdef.frame.use_superres&&input.wiener.empty()&&input.sgr.empty())
+    auto input=restoration_input(data,nullptr,&frame.grain,true,&frame,true);
+    if(input.wiener.empty()&&input.sgr.empty())
         return av1_compact_raster(std::move(input.cdef),frame.grain.apply!=0);
     return av1_compact_raster(av1_restored_frame(input),frame.grain.apply!=0);
 }
@@ -522,8 +557,8 @@ Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1R
     bool grain_pending=false;
     Av1GrainHeader grain;
     auto raster=[&]{
-        auto input=restoration_input(data,&grain_pending,&grain,true);
-        if(input.cdef.frame.use_superres&&input.wiener.empty()&&input.sgr.empty())
+        auto input=restoration_input(data,&grain_pending,&grain,true,nullptr,true);
+        if(input.wiener.empty()&&input.sgr.empty())
             return av1_compact_raster(std::move(input.cdef),grain_pending);
         return av1_compact_raster(av1_restored_frame(input),grain_pending);
     }();

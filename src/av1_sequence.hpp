@@ -12,6 +12,9 @@ struct Av1Sequence {
     unsigned operating_mask{}, presentation_bits{}, removal_bits{}, model_present{};
     unsigned depth{},mono{},color_description{},primaries{2},transfer{2},matrix{2},full_range{},sx{},sy{},chroma_position{},separate_uv_delta_q{},film_grain{};
 };
+// Select an operating point and count decoder-model timestamps applicable
+// to this OBU. Other points can share the same temporal/spatial layers.
+Av1Sequence av1_layer_sequence(std::span<const std::uint8_t>,unsigned point,unsigned spatial,unsigned temporal);
 // Decode the complete first operating point. Read timing and per-point startup delays. Both reduced and
 // ordinary headers. Syntax only, not full AV1 conformance or frame admission.
 Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload);

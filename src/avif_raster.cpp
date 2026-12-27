@@ -138,7 +138,7 @@ Properties select_properties(Context& c,std::uint32_t id,bool opacity,bool grid)
         // path uses the encoded color description, including PQ or HLG.
         if(c.display&&box.type==fourcc('m','d','c','v')&&box.payload_size==24)continue;
         if(c.display&&!grid&&box.type==fourcc('a','1','o','p')&&box.payload_size==1&&
-           c.bytes[box.payload_offset]==0){out.preview=true;continue;}
+           c.bytes[box.payload_offset]<=31){out.preview=true;continue;}
         if(c.display&&!grid&&(box.type==fourcc('l','s','e','l')||box.type==fourcc('a','1','l','x'))){
             auto payload=c.bytes.subspan(box.payload_offset,box.payload_size);
             if(box.type==fourcc('l','s','e','l')){
@@ -627,7 +627,7 @@ Plan plan(Bytes bytes,std::uint32_t selected=0,bool display=false){
     p.info.depth=s.depth;p.info.mono=s.mono;p.info.sx=s.sx;p.info.sy=s.sy;
     p.info.chroma_position=s.chroma_position;p.info.profile=s.profile;p.info.color=p.color.color;
     p.info.base_preview=p.color.props.preview||(p.alpha&&p.alpha->props.preview);
-    p.info.alpha=p.alpha.has_value();p.info.transforms=p.color.props.transforms;
+    p.info.associated=p.associated;p.info.alpha=p.alpha.has_value();p.info.transforms=p.color.props.transforms;
     p.info.color_tiles=static_cast<unsigned>(p.color.tiles.size());
     if(p.color.grid){p.info.grid_rows=p.color.layout.rows;p.info.grid_columns=p.color.layout.columns;}
     if(p.alpha)p.info.alpha_tiles=static_cast<unsigned>(p.alpha->tiles.size());
@@ -649,7 +649,7 @@ Av1NativeRaster enhanced(const AvifPrimary& item,unsigned width,unsigned height)
     auto data=item.data;
     data.insert(data.end(),item.enhancement.begin(),item.enhancement.end());
     Av1Video decoder;
-    auto picture=decoder.decode(data,true);
+    auto picture=decoder.decode(data,true,item.operatingPoint);
     const auto& r=picture->raster;
     if(r.planes[0].width!=width||r.planes[0].height!=height||r.sequence.depth!=item.config.depth||
        r.sequence.mono!=item.config.monochrome)unsupported("AVIF spatial layer format");
@@ -703,15 +703,7 @@ Image render(const Plan& p,Bytes bytes={},unsigned workers=1,bool upgrade=false)
             const int step=1<<(alpha.sequence.depth-8),range=219*step,max=256*step-1;
             for(auto& v:plane.samples)v=std::uint16_t((std::clamp(int(v)-16*step,0,range)*max+range/2)/range);
         }
-        apply_avif_alpha(image,plane.samples,plane.width,plane.height,alpha.sequence.depth);
-        if(p.associated){
-            const unsigned maximum=(1u<<alpha.sequence.depth)-1;
-            for(std::size_t i=0;i<plane.samples.size();++i){
-                unsigned a=plane.samples[i];
-                auto dst=image.pixels.data()+4*i;
-                for(unsigned k=0;k<3;++k)dst[k]=a?std::uint8_t(std::min(255u,(dst[k]*maximum+a/2)/a)):0;
-            }
-        }
+        apply_avif_alpha(image,plane.samples,plane.width,plane.height,alpha.sequence.depth,p.associated);
     }
     return apply_avif_transforms(std::move(image),p.color.props.transforms);
 }
@@ -751,7 +743,7 @@ Av1NativeRaster AvifGridAssembler::finish(){
     if(finished_||next_!=std::size_t(grid_.rows)*grid_.columns)bad("AVIF grid incomplete/finished assembly");
     finished_=true;return std::move(raster_);
 }
-void apply_avif_alpha(Image& image,std::span<const std::uint16_t> samples,unsigned width,unsigned height,unsigned depth){
+void apply_avif_alpha(Image& image,std::span<const std::uint16_t> samples,unsigned width,unsigned height,unsigned depth,bool associated){
     if(width!=image.width||height!=image.height||image.pixels.size()!=rgba_bytes(width,height)||
        samples.size()!=std::size_t(width)*height||(depth!=8&&depth!=10&&depth!=12))
         bad("AVIF alpha raster geometry/depth");
@@ -759,6 +751,11 @@ void apply_avif_alpha(Image& image,std::span<const std::uint16_t> samples,unsign
     if(std::any_of(samples.begin(),samples.end(),[&](auto value){return value>maximum;}))bad("AVIF alpha sample range");
     for(std::size_t i=0;i<samples.size();++i)
         image.pixels[4*i+3]=static_cast<std::uint8_t>((unsigned(samples[i])*255+maximum/2)/maximum);
+    if(associated)for(std::size_t i=0;i<samples.size();++i){
+        const unsigned a=samples[i];
+        auto dst=image.pixels.data()+4*i;
+        for(unsigned k=0;k<3;++k)dst[k]=a?std::uint8_t(std::min(255u,(dst[k]*maximum+a/2)/a)):0;
+    }
 }
 void remove_avif_depth_references(Bytes bytes,HeifProperties& graph){
     std::set<std::uint32_t> depth,other;

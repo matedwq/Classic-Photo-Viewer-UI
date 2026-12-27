@@ -421,7 +421,7 @@ struct Decoder {
         // Noninterleaved grayscale MCU is one block regardless of frame sampling.
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
-    Block coefficients(Bits& b,Component& p){
+    Block coefficients(Bits& b,Component& p,bool& dcOnly){
         Block block{};
         auto n=dc[p.dc].decode(b);if(n>precision+3)throw ScanDamage("JPEG DC category");
         p.predictor+=b.receive(n);
@@ -475,6 +475,7 @@ struct Decoder {
             if(denominator==8&&precision==8){b.get(size);continue;} // The 1x1 IDCT uses DC alone.
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
+        dcOnly=k==1;
         return block;
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
@@ -771,6 +772,50 @@ struct Decoder {
             p.plane.resize(std::size_t(p.sw)*p.sh*(p.sharedRow?4:1));
         }
     }
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+    // Entropy prediction is sequential. A single reserved lane can transform
+    // the preceding batch while the caller reads the next one. The component
+    // planes are fully allocated before the scan and each MCU owns its bytes.
+    struct ScanPipeline {
+        struct Job { Block block;Component* component;unsigned x,y; };
+        static constexpr unsigned batch=512;
+        Decoder& decoder;
+        DecodePolicy policy=decode_policy;
+        std::array<Job,batch> buffers[2];
+        unsigned bank=0,used=0;
+        Job* pending{};
+        dispatch_group_t group=dispatch_group_create();
+        explicit ScanPipeline(Decoder& owner):decoder(owner){}
+        void render(const Job* jobs,unsigned n) noexcept{
+            for(unsigned i=0;i<n;++i){
+                const auto& j=jobs[i];
+                decoder.store(*j.component,jpeg_idct::transform(j.block),j.x,j.y);
+            }
+        }
+        static void drain(void* context) noexcept{
+            auto& self=*static_cast<ScanPipeline*>(context);
+            ScopedDecodePolicy scope(self.policy);
+            self.render(self.pending,batch);
+        }
+        void push(Component& p,const Block& block,unsigned x,unsigned y){
+            buffers[bank][used++]={block,&p,x,y};
+            if(used!=batch)return;
+            dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+            pending=buffers[bank].data();
+            bank^=1;used=0;
+            dispatch_group_async_f(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),this,drain);
+        }
+        ~ScanPipeline(){
+            // Drain even on ScanDamage. A recoverable truncation still owns
+            // every completed block, including the last incomplete batch.
+            if(group){
+                render(buffers[bank].data(),used);
+                dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+                dispatch_release(group);
+            }
+        }
+    };
+#endif
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
         if(crop){
@@ -862,6 +907,19 @@ struct Decoder {
         if(crop&&(ns!=ncomp||x1>cols||y1>rows))fail("JPEG detail bounds");
         const unsigned checkpoint=crop?x0/crop->index.stride:0;
         const unsigned startX=crop?checkpoint*crop->index.stride:0;
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+        // On large planes the hand-off competes with the transform for
+        // memory bandwidth. Keep those scans on the caller.
+        const auto pixels=std::size_t(width)*height;
+        const bool overlap=display&&!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
+            !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&pixels>=(2u<<20)&&pixels<=(16u<<20);
+        DecodeLanes lane(overlap?2:1);
+        std::unique_ptr<ScanPipeline> pipeline;
+        if(lane.count()>1){
+            pipeline.reset(new(std::nothrow) ScanPipeline(*this));
+            if(pipeline&&!pipeline->group)pipeline.reset();
+        }
+#endif
         for(unsigned my=y0;my<y1;++my){
           if(crop){
               if(crop->stop.stop_requested())fail("JPEG detail cancelled");
@@ -905,7 +963,8 @@ struct Decoder {
                         block=idct(dequant);
                     }else if(mcu<resume)block.fill(128);
                     else try{
-                        auto values=coefficients(bits,p);
+                        bool dcOnly;
+                        auto values=coefficients(bits,p,dcOnly);
                         // Consume the entropy prefix for DC prediction but
                         // never transform or allocate off-screen blocks.
                         if(mx<x0)continue;
@@ -923,7 +982,22 @@ struct Decoder {
                             idct(values,sensor.data()+std::size_t(my)*8*width+mx*8,width);
                             continue;
                         }
-                        block=idct(values);
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+                        if(pipeline&&!dcOnly){
+                            pipeline->push(p,values,mx*h+bx,my*v+by);
+                            continue;
+                        }
+#endif
+                        // A first-symbol EOB proves all AC terms are zero.
+                        // Only the full and 1/8 kernels use DC/8 directly.
+                        // At 1/2 and 1/4 preserve the averaged basis and its
+                        // exact rounding, including negative half-way values.
+#ifndef CPV_JPEG_FORCE_SCALAR
+                        if(dcOnly&&precision==8&&(denominator==1||denominator==8)&&!decode_policy.scalar)
+                            block.fill(Byte((std::clamp(values[0],-1024,1016)+1028)>>3));
+                        else
+#endif
+                            block=idct(values);
                     }
                     catch(const ScanDamage&){
                         // A baseline restart resets all DC predictors. Only

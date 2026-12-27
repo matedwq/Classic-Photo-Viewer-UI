@@ -249,7 +249,7 @@ Frame Reader::frame(){
             // Converted references go through the normal colour pipeline
             // and are retained by compose(), separate from patch planes.
             if(f.reference&&!f.encoded&&info.xyb)
-                require(!f.patches&&!info.extras&&f.w==info.width&&f.h==info.height,
+                require(f.scale==1&&f.w==info.width&&f.h==info.height,
                         "JPEG XL converted reference");
         }
         b.name();
@@ -353,8 +353,8 @@ void readPatches(Bits& b,Frame& f,const JxlInfo& j){
                     op.channel=uint8_t(a);
                 }
                 if(mode>=3)op.clamp=in.take(9)!=0;
-                if(mode>2)require(f.modular&&!j.xyb&&j.blackIndex>=j.extras&&!j.spots&&
-                                  ((j.depth==32&&j.exponent==8)||(!j.exponent&&j.depth<=16)),
+                if(mode>2)require(j.blackIndex>=j.extras&&!j.spots&&
+                                  (j.xyb||(f.modular&&((j.depth==32&&j.exponent==8)||(!j.exponent&&j.depth<=16)))),
                                   "Unsupported JPEG XL patch blend");
             }
             f.copies.push_back(patch);
@@ -398,10 +398,6 @@ Image Reader::image(Frame& f,Planes* sensor){
     for(unsigned i=0;i<colors;++i)require(p[i].w==f.w&&p[i].h==f.h&&p[i].data.size()==size_t(f.w)*f.h,"JPEG XL plane length");
     expandExtras(p,colors,f,info);
     if(sensor){*sensor=std::move(p);return {};}
-    if(f.reference&&f.encoded){
-        require(!f.patches,"JPEG XL nested patch reference");
-        refs[f.slot]={std::move(p),dq};return {};
-    }
     if(info.xyb){
         unsigned stride=(f.w+7)&~7u;
         require(size_t(stride)*((f.h+7)&~7u)<=33554432,"JPEG XL padded scene size");
@@ -411,9 +407,11 @@ Image Reader::image(Frame& f,Planes* sensor){
             pixels[y*stride+x]={p[1].data[i]*dq[0]/128,p[0].data[i]*dq[1]/128,(i64(p[2].data[i])+p[0].data[i])*dq[2]/128};
         }
         return display(pixels,f,info,info.alpha?&p[colors+info.alphaIndex]:nullptr,
-                       f.epf?List<float>((stride/8)*((f.h+7)/8),f.sigma):List<float>{});
+                       f.epf?List<float>((stride/8)*((f.h+7)/8),f.sigma):List<float>{},
+                       0,1,std::span<const Plane>(p).subspan(colors));
     }
     const bool blended=std::ranges::any_of(f.copies,[&](const Patch& patch){
+        if(refs[patch.ref].floating)return true;
         for(unsigned i=0;i<=info.extras;i++)if(patch.ops[i].mode>2)return true;
         return false;
     });
@@ -435,35 +433,16 @@ Image Reader::image(Frame& f,Planes* sensor){
             // Read all sources first. An extra channel may itself be a mask
             // for another operation within this pixel.
             for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
-                std::array<float,11> top{},bottom{};
+                PatchPixel top{},bottom{};
                 for(unsigned c=0;c<channels;c++){
-                    top[c]=patchSample(q[c].at(patch.sx+x,patch.sy+y),c);
+                    const auto code=q[c].at(patch.sx+x,patch.sy+y);
+                    top[c]=refs[patch.ref].floating?std::bit_cast<float>(code):patchSample(code,c);
                     bottom[c]=std::bit_cast<float>(p[c].at(patch.dx+x,patch.dy+y));
                     require(std::isfinite(top[c])&&std::isfinite(bottom[c]),"JPEG XL patch float");
                 }
-                for(unsigned c=0;c<channels;c++){
-                    auto op=patch.ops[c<colors?0:1+c-colors];
-                    if(!op.mode)continue;
-                    bool below=op.mode==5||op.mode==7;
-                    const auto& fg=below?bottom:top;
-                    const auto& bg=below?top:bottom;
-                    unsigned mask=colors+op.channel;
-                    auto clipped=[&](float v){return op.clamp?std::clamp(v,0.f,1.f):v;};
-                    float v=fg[c];
-                    if(op.mode==2)v+=bg[c];
-                    if(op.mode==3)v=bg[c]*clipped(v);
-                    if(op.mode>=4){
-                        float a=fg[mask],b=bg[mask];
-                        if(op.mode>=6)v=c==mask?bg[c]:bg[c]+clipped(a)*v;
-                        else if(info.premultiplied[op.channel])v+=bg[c]*(1-(c<colors?clipped(a):a));
-                        else{
-                            float alpha=a+b*(1-a);
-                            v=c==mask?alpha:alpha>0?(v*a+bg[c]*b*(1-a))/alpha:0;
-                        }
-                    }
-                    require(std::isfinite(v),"JPEG XL patch range");
-                    p[c].at(patch.dx+x,patch.dy+y)=std::bit_cast<int>(v);
-                }
+                blendPatch(patch,info,colors,top,bottom);
+                for(unsigned c=0;c<channels;c++)
+                    p[c].at(patch.dx+x,patch.dy+y)=std::bit_cast<int>(bottom[c]);
             }
             continue;
         }
@@ -479,12 +458,18 @@ Image Reader::image(Frame& f,Planes* sensor){
             }
         }
     }
+    if(f.reference&&f.encoded){
+        // Replace the slot only after every nested source has been read.
+        require(!f.gab&&!f.epf&&!f.noise&&!f.splines,"JPEG XL filtered modular reference");
+        refs[f.slot]={std::move(p),dq,false,floatPatches};
+        return {};
+    }
     const bool ink=info.blackIndex<info.extras;
     // Signed modular samples may lie outside the display gamut. Retain the
     // original channels when flattening high-depth RGB layers as well.
     bool deep=!floatPatches&&!info.animated&&!info.gray&&info.extras==1&&info.depth==info.alpha&&
               !info.associated&&!info.alphaExponent&&!info.exponent&&info.depth>8&&info.depth<=16;
-    bool saved=deep&&!channelCanvas[f.color.source].empty();
+    bool saved=deep&&(!channelCanvas[f.color.source].empty()||!channelCanvas[f.opacity.source].empty());
     if(ink||saved||(deep&&!f.last&&!f.reference&&!f.color.mode&&!f.opacity.mode&&
                      !f.gab&&!f.epf&&!f.noise&&!f.splines)){
         f.composited=true;
@@ -558,11 +543,61 @@ Image Reader::composeChannels(const Frame& f,Planes p){
             "JPEG XL CMYK samples");
     const unsigned w=info.width,h=info.height;
     const int max=(1<<info.depth)-1;
-    const unsigned colors=ink?4:3;
-    require((!ink||(f.black.mode==f.color.mode&&f.black.source==f.color.source))&&
+    if(!ink){
+        // Modular RGB layers can exceed the nominal code range between an
+        // add and a multiply. Keep normalised float planes through all five
+        // blend modes, including separate colour and alpha source slots.
+        require(p.size()==4&&info.alpha&&info.alpha==info.depth,"JPEG XL deep channels");
+        const auto& rgb=channelCanvas[f.color.source];
+        const auto& mask=channelCanvas[f.opacity.source];
+        Planes dst(4,Plane{w,h,{}});
+        for(unsigned c=0;c<4;++c){
+            const auto& prior=c==3?mask:rgb;
+            if(prior.empty())dst[c].allocate();
+            else dst[c]=prior.at(c);
+        }
+        auto blend=[](Blend op,float x,float y,float a,float b,bool alpha){
+            const float weight=op.clamp?std::clamp(a,0.f,1.f):a;
+            if(op.mode==1)return x+y;
+            if(op.mode==2){
+                const float back=b*(1-weight),sum=weight+back;
+                if(alpha)return sum;
+                return sum>0?(x*weight+y*back)/sum:0.f;
+            }
+            if(op.mode==3)return alpha?y:y+weight*x;
+            if(op.mode==4)return y*(op.clamp?std::clamp(x,0.f,1.f):x);
+            return x;
+        };
+        const float unit=1.f/max;
+        heif_parallel_for(0,f.h,u64(f.w)*f.h>=262144?4:1,[&](size_t row){
+            const int y=f.y+int(row);
+            if(y<0||unsigned(y)>=h)return;
+            for(int x=std::max(f.x,0);x<std::min(int(w),f.x+int(f.w));++x){
+                const size_t i=size_t(y)*w+x,k=row*f.w+x-f.x;
+                const float a=p[3].data[k]*unit,b=std::bit_cast<float>(dst[3].data[i]);
+                for(unsigned c=0;c<4;++c){
+                    auto& out=dst[c].data[i];
+                    const float v=blend(c==3?f.opacity:f.color,p[c].data[k]*unit,
+                                        std::bit_cast<float>(out),a,b,c==3);
+                    require(std::isfinite(v),"JPEG XL layer range");
+                    out=std::bit_cast<int>(v);
+                }
+            }
+        });
+        if(!f.last&&(!f.duration||f.slot)){
+            if(!f.duration){channelCanvas[f.slot]=std::move(dst);return {};}
+            channelCanvas[f.slot]=dst;
+        }
+        auto local=info;
+        local.depth=local.alpha=32;
+        local.exponent=local.alphaExponent=8;
+        return colorDisplay(local,dst,icc);
+    }
+    const unsigned colors=4;
+    require((f.black.mode==f.color.mode&&f.black.source==f.color.source)&&
             (!info.alpha||(f.opacity.mode==f.color.mode&&f.opacity.source==f.color.source))&&
             (f.color.mode==0||(info.alpha&&f.color.mode==2)),"JPEG XL channel blend");
-    if(ink&&info.alpha&&info.alphaIndex==0)std::swap(p[3],p[4]);
+    if(info.alpha&&info.alphaIndex==0)std::swap(p[3],p[4]);
     if(f.color.mode||f.x||f.y||f.w!=w||f.h!=h){
         auto& bg=channelCanvas[f.color.source];
         Planes dst=bg;
@@ -591,7 +626,7 @@ Image Reader::composeChannels(const Frame& f,Planes p){
         channelCanvas[f.slot]=p;
     }
     auto local=info;
-    if(ink){local.blackIndex=0;local.alphaIndex=1;}
+    local.blackIndex=0;local.alphaIndex=1;
     return colorDisplay(local,p,icc);
 }
 Image Reader::compose(const Frame& f,Image image){
@@ -750,9 +785,13 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progres
         }
         if(!j.animated||poster||(visible&&f.last&&frame==0)){
             const auto area=std::uint64_t(j.width)*j.height;
-            refining_=progressive&&!decode_policy.serial&&!poster&&!j.animated&&!frame&&f.last&&
-                !f.modular&&f.passes>1&&j.xyb&&!j.extras&&!f.patches&&!f.noise&&!f.splines&&
-                area>=(1u<<18)&&area<=(8u<<20)&&bytes.size()<=(32u<<20);
+            // A preceding LF or patch reference is safe here. Stream::next
+            // rebuilds that dependency chain from byte zero for the final pass.
+            // Extra channels must all have arrived with the first colour pass.
+            const bool completeMask=!j.extras||(!f.band[0]&&!f.band[1]&&!f.band[2]);
+            refining_=progressive&&!decode_policy.serial&&!poster&&!j.animated&&visible&&f.last&&
+                !f.modular&&f.passes>1&&j.xyb&&completeMask&&!f.noise&&!f.splines&&
+                area>=(1u<<18)&&area<=(16u<<20)&&bytes.size()<=(32u<<20);
             f.firstPassOnly=refining_;
             auto im=r.image(f);
             if(!f.level&&!(f.reference&&f.encoded)){
@@ -777,7 +816,7 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progres
     }
 }
 void JxlPlayback::prepare(){
-    if(decode_policy.serial||delay_ms()>=1000||frame_.pixels.size()>(32u<<20))return;
+    if(decode_policy.serial||delay_ms()>=1000||(!refining_&&frame_.pixels.size()>(32u<<20)))return;
     bool rewind=current_+1==count();
     if(rewind&&!refining_&&loops_&&plays_+1>=loops_)return;
     auto* state=stream_.get();

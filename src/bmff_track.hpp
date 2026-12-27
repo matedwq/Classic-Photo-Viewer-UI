@@ -143,7 +143,7 @@ inline Track read_fragments(const MediaData& data,B trak,unsigned scale,bool aux
     return result;
 }
 // AVIS and HEVC image tracks in presentation order. Sync indices are one-based.
-inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false,bool auxiliary=false) {
+inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false,bool allowSingle=false) {
     Track track;
     auto mdhd = child(media, "mdhd");
     require(!mdhd.empty() && mdhd[0] <= 1);
@@ -217,13 +217,13 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
     if(!data.fragments.empty()){
         const auto sizes=child(table,"stsz");
         require(get(sizes,8)==0&&!composition.data()&&!child(table,"stz2").data());
-        return read_fragments(data,trak,scale,auxiliary);
+        return read_fragments(data,trak,scale,allowSingle);
     }
     auto sizes = child(table, "stsz"), times = child(table, "stts"), sync = child(table, "stss");
     const auto compact=child(table,"stz2");
     require(bool(compact.data())!=bool(sizes.data()));
     const auto n=get(compact.data()?compact:sizes,8);
-    require(n >= (hevc||auxiliary?1u:2u) && n <= 1024);
+    require(n >= (hevc||allowSingle?1u:2u) && n <= 1024);
     unsigned fixed=0,field=0;
     if(compact.data()){
         field=get(compact,4);
@@ -242,8 +242,10 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             std::fill_n(shifts.begin()+total,count,composition[0]?std::int64_t(std::int32_t(offset)):std::int64_t(offset));
             total+=count;
             if(offset){
-                require(hevc);
-                track.predictive=track.reordered=true;
+                // AVIS can also reorder independently coded samples. For AV1
+                // the sync table determines whether to retain decoder state.
+                track.reordered=true;
+                if(hevc)track.predictive=true;
             }
         }
         require(total==n);
