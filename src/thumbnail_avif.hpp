@@ -6,7 +6,7 @@ struct AvifThumbnailImage {
     Image image; // straight BGRA; selected native transforms are already applied
     std::uint32_t primary_id{},selected_id{},source_width{},source_height{};
     std::uint64_t admitted_work_pixels{};
-    bool embedded{};
+    bool embedded{},partial{};
 };
 // A direct av01 thmb item is optional. Select the smallest bounded candidate
 // that preserves the primary's displayed aspect and alpha presence and can

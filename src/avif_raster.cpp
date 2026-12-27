@@ -237,7 +237,7 @@ struct CodedItem {
 };
 struct Layer {
     std::uint32_t id{};
-    bool opacity{},grid{};
+    bool opacity{},grid{},lumaAlpha{};
     unsigned scale{1};
     Properties props;
     HeifGrid layout;
@@ -249,11 +249,21 @@ struct Layer {
 // Some legacy AVIF muxers declare a maximum level and omit the
 // horizontal subsampling flag on profile 2 4:2:2. Check the actual header
 // before accepting either case. All frame and pixel size checks still apply.
-void reconcile(AvifPrimary& p){
+void reconcile(AvifPrimary& p,Layer& layer){
     for(const auto& o:p.obus)if(o.type==1){
         auto s=parse_av1_sequence(Bytes(p.data).subspan(o.payload_offset,o.payload_size));
         auto& c=p.config;
         if(c.level>s.level&&c.level<=23)c.level=std::uint8_t(s.level);
+        // Some still encoders declare a monochrome alpha auxiliary but
+        // actually code it in a complete 4:2:0 frame. Decode all planes
+        // with their true syntax and budgets. Only Y describes opacity.
+        if(layer.opacity&&!layer.grid&&!p.base_preview&&s.still_picture&&
+           c.monochrome&&!s.mono&&s.profile==0&&s.sx&&s.sy&&
+           (p.pixel_depths.empty()||p.pixel_depths.size()==1)){
+            layer.lumaAlpha=true;
+            c.monochrome=false;
+            if(!p.pixel_depths.empty())p.pixel_depths.resize(3,c.depth);
+        }
         if(s.profile==2&&s.sx&&!s.sy&&!c.subsampling_y)c.subsampling_x=true;
         break;
     }
@@ -306,7 +316,7 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
             if(layer.grid)(void)validate_avif_transforms(props.width,props.height,props.transforms);
             c.metadata();
             CodedItem coded;coded.item=parse_avif_item(c.bytes,c.graph,tile,opacity,props.preview);
-            if(c.display)reconcile(coded.item);
+            if(c.display)reconcile(coded.item,layer);
             if(props.preview&&!coded.item.base_preview){
                 if(!layer.grid)layer.props.preview=false;
             }else if(props.preview){
@@ -330,7 +340,7 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
             coded.headers=inspect_avif_item(coded.item);
             auto format=coded.headers.sequence;
             if(opacity){
-                if(!format.mono||(!format.full_range&&!c.display))bad("AVIF alpha requires monochrome full-range AV1");
+                if((!format.mono&&!layer.lumaAlpha)||(!format.full_range&&!c.display))bad("AVIF alpha requires monochrome full-range AV1");
                 // AVIF 4.1: alpha colr is ignored, regardless of its CICP or
                 // ICC type. Decode/grain still use the original AV1 context.
                 coded.color={2,2,2,format.full_range};
@@ -358,7 +368,9 @@ Layer select_layer(Context& c,std::uint32_t id,bool opacity){
         charge(c.plane_work,plane_bytes(coded.item.width,coded.item.height,coded.headers.sequence),byte_budget,
                "AVIF aggregate native plane work budget");
     }
-    check_pixi(layer.props,layer.format);
+    auto pixelFormat=layer.format;
+    if(layer.lumaAlpha)pixelFormat.mono=1;
+    check_pixi(layer.props,pixelFormat);
     // A quarter turn or a reflection has identical semantics at all
     // spatial resolutions. Aperture coordinates require rescaling.
     const bool aperture=std::ranges::any_of(layer.props.transforms,[](const auto& t){
@@ -655,11 +667,11 @@ Av1NativeRaster enhanced(const AvifPrimary& item,unsigned width,unsigned height)
        r.sequence.mono!=item.config.monochrome)unsupported("AVIF spatial layer format");
     return present_av1_picture(*picture);
 }
-Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=false){
+Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=false,bool* incomplete=nullptr){
     if(!layer.grid){
         const auto& coded=layer.coded.at(layer.id);
         auto raster=upgrade&&!coded.item.enhancement.empty()
-            ?enhanced(coded.item,coded.item.width*layer.scale,coded.item.height*layer.scale):decode_avif_item_raster(coded.item);
+            ?enhanced(coded.item,coded.item.width*layer.scale,coded.item.height*layer.scale):decode_avif_item_raster(coded.item,incomplete);
         set_color(raster.sequence,coded.color);return raster;
     }
     const auto& first=layer.coded.at(layer.tiles.front());
@@ -686,17 +698,19 @@ Av1NativeRaster decode_layer(const Layer& layer,unsigned workers=1,bool upgrade=
     }
     return assembler.finish();
 }
-Image render(const Plan& p,Bytes bytes={},unsigned workers=1,bool upgrade=false){
+Image render(const Plan& p,Bytes bytes={},unsigned workers=1,bool upgrade=false,bool* incomplete=nullptr){
     // Do not retain native color planes while decoding the independent alpha
     // layer. Grid tile work is bounded independently.
-    auto image=av1_to_bgra(decode_layer(p.color,workers,upgrade),!bytes.empty(),0,workers);
+    // Never recover alpha, a grid, or a multilayer or timed sequence.
+    if(p.alpha||p.color.grid||p.info.base_preview||upgrade)incomplete=nullptr;
+    auto image=av1_to_bgra(decode_layer(p.color,workers,upgrade,incomplete),!bytes.empty(),0,workers);
     if(!bytes.empty())for(const auto& color:p.color.props.colors)
         if(color.type==fourcc('p','r','o','f')||color.type==fourcc('r','I','C','C')){
             heif_icc_to_srgb(image,bytes,&color,workers,true);break;
         }
     if(p.alpha){
         auto alpha=decode_layer(*p.alpha,workers,upgrade);
-        if(!alpha.sequence.mono||alpha.plane_count!=1)
+        if(p.alpha->lumaAlpha?(alpha.sequence.mono||alpha.plane_count!=3):(!alpha.sequence.mono||alpha.plane_count!=1))
             bad("AVIF invalid decoded alpha format");
         auto& plane=alpha.planes[0];
         if(!alpha.sequence.full_range){
@@ -783,10 +797,12 @@ Image decode_avif_grid_reduced(Bytes b,unsigned edge,unsigned workers){
     for(auto& color:p.color.props.colors)if(color.type!=fourcc('n','c','l','x'))unsupported("AVIF reduced grid ICC");
     return av1_to_bgra(decode_layer(p.color,workers),true,edge,workers);
 }
-Image decode_avif_base(Bytes b,unsigned workers){
-    return render(plan(b,0,true),b,workers);
+Image decode_avif_base(Bytes b,unsigned workers,bool* incomplete){
+    return render(plan(b,0,true),b,workers,false,incomplete);
 }
-Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers,FlatRaster* backing)try{
+Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers,FlatRaster* backing,bool* incomplete)try{
+    b=first_avif_file(b);
+    if(incomplete)*incomplete=false;
     auto p=plan(b,0,true);
     if(p.info.base_preview&&(!p.alpha||p.alpha->scale==p.color.scale)){
         try{
@@ -796,7 +812,7 @@ Image decode_avif_for_display(Bytes b,bool* base_preview,unsigned workers,FlatRa
         }catch(const std::runtime_error&){ /* Retry both layers at the same base quality. */ }
     }
     if(base_preview)*base_preview=p.info.base_preview;
-    return render(p,b,workers);
+    return render(p,b,workers,false,incomplete);
 }catch(const LargeRaster&){
     std::uint64_t work=0;
     auto flat=avif_tiled_mono(b,work,64ull<<20,16ull<<20);

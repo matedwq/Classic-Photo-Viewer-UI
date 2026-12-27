@@ -739,6 +739,12 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(!animated&&bytes.size()-p<12)break;
             const auto n=u32(bytes,p,false);const auto type=at(bytes,p+4,4);
             if(!animated&&n>bytes.size()-p-12)break;
+            // An interrupted IDAT can be followed by a zero-filled extent.
+            // It is not a list of zero-size metadata chunks. Let the bounded
+            // PNG reader determine which scanlines actually survived.
+            if(!animated&&(!std::all_of(type.begin(),type.end(),[](unsigned char c){
+                return (c>='A'&&c<='Z')||(c>='a'&&c<='z');
+            })||starts(type,{'I','E','N','D'})))break;
             const auto payload=at(bytes,p+8,U(n)+4).first(n);
             if(starts(type,{'t','R','N','S'}))transparency=true;
             if(starts(type,{'e','X','I','f'})){
@@ -978,6 +984,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
              starts(bytes,{'M','M',0,42})||starts(bytes,{'M','M',0,43}))){
         return tiff_image(bytes,edge,limits,cancellation);
     }else if(bytes.size()>=8&&starts(bytes.subspan(4),{'f','t','y','p'})){
+        bytes=first_avif_file(bytes);
         const auto container=parse_bmff(bytes);
         if((container.sequence_brand&&!container.av1_brand&&container.major_brand!=fourcc('m','i','f','1')&&!heif_timed(container))||(!container.av1_brand&&!container.heif_brand))unsupported("Thumbnail BMFF codec/sequence scope");
         info.orientation=1;info.path="bmff-native-primary";
@@ -989,6 +996,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             info.source_width=result.source_width;info.source_height=result.source_height;
             info.admitted_work_pixels=result.admitted_work_pixels;
             if(result.embedded)info.path="avif-thumbnail-item";
+            if(result.partial)info.path="avif-partial";
             image=std::move(result.image);
         }else if(!container.meta&&heif_timed(container)){
             info.format="HEIF";info.path="heif-track-poster";

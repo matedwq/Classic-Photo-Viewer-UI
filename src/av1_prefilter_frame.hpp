@@ -98,5 +98,5 @@ struct Av1NativeRaster {
 Av1PrefilterFrame av1_upscale_cdef_frame(const Av1PrefilterFrame& frame);
 Av1NativeRaster av1_compact_raster(Av1PrefilterFrame frame,bool grain_pending);
 Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> item,
-    Av1RasterMode mode=Av1RasterMode::display);
+    Av1RasterMode mode=Av1RasterMode::display,bool* incomplete=nullptr);
 }

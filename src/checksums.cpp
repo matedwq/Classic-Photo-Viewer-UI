@@ -115,6 +115,36 @@ template<class T> void sha2_block(std::array<T,8>& h,const std::uint8_t* p){
     h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=v;
 }
 }
+std::size_t sha2_bytes(std::span<const std::uint8_t> input,unsigned bits,
+                       std::span<std::uint8_t,64> output) {
+    if (input.size()>std::numeric_limits<U64>::max()/8)
+        throw std::length_error("SHA-2 input");
+    auto finish = [&]<class Word>(std::array<Word,8> state) {
+        constexpr size_t block=sizeof(Word)*16;
+        auto remaining=input;
+        while(remaining.size()>=block){
+            sha2_block(state,remaining.data());
+            remaining=remaining.subspan(block);
+        }
+        std::array<std::uint8_t,block*2> tail{};
+        std::copy(remaining.begin(),remaining.end(),tail.begin());
+        tail[remaining.size()]=0x80;
+        const auto end=remaining.size()<block-2*sizeof(Word)?block:2*block;
+        store(tail.data()+end-8,U64(input.size())*8);
+        for(size_t i=0;i<end;i+=block)sha2_block(state,tail.data()+i);
+        for(size_t i=0;i<bits/8/sizeof(Word);++i)store(output.data()+sizeof(Word)*i,state[i]);
+    };
+    if(bits==256)finish(std::array<U32,8>{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+        0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19});
+    else if(bits==384)finish(std::array<U64,8>{0xcbbb9d5dc1059ed8ULL,0x629a292a367cd507ULL,
+        0x9159015a3070dd17ULL,0x152fecd8f70e5939ULL,0x67332667ffc00b31ULL,
+        0x8eb44a8768581511ULL,0xdb0c2e0d64f98fa7ULL,0x47b5481dbefa4fa4ULL});
+    else if(bits==512)finish(std::array<U64,8>{0x6a09e667f3bcc908ULL,0xbb67ae8584caa73bULL,
+        0x3c6ef372fe94f82bULL,0xa54ff53a5f1d36f1ULL,0x510e527fade682d1ULL,
+        0x9b05688c2b3e6c1fULL,0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL});
+    else throw std::invalid_argument("SHA-2 digest size");
+    return bits/8;
+}
 void ChecksumStream::block64(const std::uint8_t* p){md5_block(md5_,p);sha1_block(sha1_,p);sha2_block(sha256_,p);}
 void ChecksumStream::block128(const std::uint8_t* p){block64(p);block64(p+64);sha2_block(sha512_,p);}
 void ChecksumStream::update(std::span<const std::uint8_t> b){

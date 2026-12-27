@@ -410,8 +410,9 @@ void first_image(Bytes b, Result& r) {
         try {accept(AvifPlayback(b).image());}
         catch (const std::runtime_error&) {accept(decode_for_viewer(b,preview),"POSTER");}
     } else if (avif_kind(b)==AvifKind::still) {
-        auto image=decode_avif_for_display(b,&preview);
-        accept(image,preview?"BASE_LAYER":"OK");
+        bool partial=false;
+        auto image=decode_avif_for_display(b,&preview,3,nullptr,&partial);
+        accept(image,partial?"PARTIAL":preview?"BASE_LAYER":"OK");
     } else if (has_jxl_signature(b)) {
         accept(JxlPlayback(b).image());
     } else if (has_apng_control(b)) {

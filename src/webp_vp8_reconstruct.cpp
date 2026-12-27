@@ -79,14 +79,24 @@ void predict_whole(Vp8Plane& p,unsigned x,unsigned y,unsigned n,Vp8Mode m){
 }
 void add(Vp8Plane& p,unsigned x,unsigned y,const Vp8TransformBlock& coeff){
     // DC propagates unchanged through both separable transforms.
-    std::int32_t ac=0;
-    for(unsigned i=1;i<16;++i)ac|=coeff[i];
-    if(!ac){
+    std::int32_t vertical=0;
+    for(unsigned i=4;i<16;++i)vertical|=coeff[i];
+    if(!vertical&&!(coeff[1]|coeff[2]|coeff[3])){
         const auto delta=(Wide(coeff[0])+4)>>3;
         if(!delta)return;
         for(unsigned j=0;j<4;++j){
             auto* row=p.pixels.data()+std::size_t(y+j)*p.stride+x;
             for(unsigned i=0;i<4;++i)row[i]=clip(row[i]+delta);
+        }
+        return;
+    }
+    if(!vertical&&!decode_policy.scalar){
+        // The vertical pass replicates the first coefficient row exactly.
+        // Compute one horizontal IDCT, including the normative final shift.
+        const auto row=dct_line({coeff[0],coeff[1],coeff[2],coeff[3]});
+        for(unsigned j=0;j<4;++j){
+            auto* dst=p.pixels.data()+std::size_t(y+j)*p.stride+x;
+            for(unsigned i=0;i<4;++i)dst[i]=clip(dst[i]+((row[i]+4)>>3));
         }
         return;
     }

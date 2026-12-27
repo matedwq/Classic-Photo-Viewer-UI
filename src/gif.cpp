@@ -55,7 +55,27 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     Phrase previous{};
     Bytes out(expected);
     std::size_t written=0;
+#ifdef __APPLE__
+    // Nine to twelve bits always fit, even at bit seven. Read the
+    // unaligned window directly and use a bounded tail at end of input.
+    std::size_t cursor=0;
+    auto remaining=[&]{return bytes.size()*8-cursor;};
+    auto readCode=[&](unsigned n){
+        const auto pos=cursor>>3;
+        std::uint32_t word=0;
+        if(bytes.size()-pos>=4)std::memcpy(&word,bytes.data()+pos,4);
+        else{
+            if(remaining()<n)bad();
+            std::memcpy(&word,bytes.data()+pos,bytes.size()-pos);
+        }
+        const auto shift=cursor&7;
+        cursor+=n;
+        return (word>>shift)&((1u<<n)-1);
+    };
+    auto code=[&]{return readCode(width);};
+#else
     std::size_t pos=0;unsigned bits=0;std::uint64_t acc=0;
+    auto remaining=[&]{return (bytes.size()-pos)*8+bits;};
     auto code=[&]{
         if(bits<width){
             // All supported hosts are little-endian. A refill starts with
@@ -76,6 +96,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
         }
         unsigned v=unsigned(acc)&((1u<<width)-1);acc>>=width;bits-=width;return v;
     };
+#endif
     try{
     // Some encoders start with a literal. The initial dictionary is
     // already empty and the empty previous phrase rejects dictionary references.
@@ -83,9 +104,13 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
         // Some encoders emit EOI at the previous width if the very last
         // pixel grows the dictionary. Accept only an exact terminal code.
         if(written==expected&&width>minimum+1&&next==(1u<<(width-1))&&
-           (bytes.size()-pos)*8+bits==width-1){
+           remaining()==width-1){
+#ifdef __APPLE__
+            if(readCode(width-1)==eoi)return out;
+#else
             while(pos<bytes.size()){acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
             if(acc==eoi)return out;
+#endif
             bad();
         }
         const unsigned in=code();

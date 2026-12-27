@@ -7,6 +7,8 @@
 #include "document_zip.hpp"
 #include "image_decode.hpp"
 #include "heif_raster.hpp"
+#include "heif_icc.hpp"
+#include "professional_internal.hpp"
 #include "j2k.hpp"
 #include "jpeg.hpp"
 #include "png.hpp"
@@ -22,6 +24,7 @@
 #include <cstring>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>

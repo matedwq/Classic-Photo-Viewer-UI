@@ -310,6 +310,20 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
         auto at=bits.offset();
         const auto& group=groups.front();
         const bool horizontal=group.distances.fixed()==1;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        // For a fixed left-neighbour code a single table lookup can
+        // consume the length prefix AND all its extra bits. A zero entry
+        // leaves the next symbol for the checked decoder.
+        struct Run {std::uint16_t base,mask;std::uint8_t shift,bits;};
+        std::array<Run,512> runs{};
+        if(horizontal)for(unsigned i=0;i<runs.size();++i){
+            unsigned n=0,g;
+            if(!group.green.short_symbol(i,n,g)||g<256||g>=280)continue;
+            const unsigned code=g-256,extra=code<4?0:(code-2)/2;
+            runs[i]={std::uint16_t(code<4?code+1:((2+(code&1))<<extra)+1),
+                     std::uint16_t((1u<<extra)-1),std::uint8_t(n),std::uint8_t(n+extra)};
+        }
+#endif
         while(pos<total&&at/8+8<=data.size()){
             std::uint64_t word;
             std::memcpy(&word,data.data()+at/8,8);
@@ -328,10 +342,18 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
                 // 9+24+9+10 bits, with at least 57 available). Peek without
                 // committing the second code until its length is checked.
                 if(horizontal){
+#ifdef __APPLE__
+                    const auto suffix=word>>used;
+                    const auto run=runs[suffix&511];
+                    count+=run.base+((unsigned(suffix)>>run.shift)&run.mask);
+                    if(count>total-pos)break;
+                    used+=run.bits;
+#else
                     unsigned next=used,run;
                     if(group.green.short_symbol(word,next,run)&&run>=256&&run<280){
                         g=run;used=next;
                     }
+#endif
                 }
 #endif
             }else{
@@ -349,8 +371,15 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             if(count>=4){
                 const auto v=vreinterpretq_u8_u32(vdupq_n_u32(pixel));
                 // Overlap the last store, never the next pixel or frame.
-                for(unsigned j=0;j<count-4;j+=4)vst1q_u8(dst+4*j,v);
-                vst1q_u8(dst+4*(count-4),v);
+                unsigned j=0;
+                for(;j+16<=count;j+=16){
+                    vst1q_u8(dst+4*j,v);vst1q_u8(dst+4*j+16,v);
+                    vst1q_u8(dst+4*j+32,v);vst1q_u8(dst+4*j+48,v);
+                }
+                if(j<count){
+                    for(;j+4<count;j+=4)vst1q_u8(dst+4*j,v);
+                    vst1q_u8(dst+4*(count-4),v);
+                }
             }else
 #endif
             for(unsigned j=0;j<count;++j)std::memcpy(dst+4*j,&pixel,4);

@@ -26,5 +26,8 @@ struct BmffFile {
 };
 // Structural index only: no item interpretation or pixel-decoding claim.
 // Offset ranges borrow the immutable input. Limit: 256 MiB and 65536 indexed boxes.
+// Some exported resources concatenate complete, independent AVIF stills.
+// Bound reads and item extents to the first file for display only.
+std::span<const std::uint8_t> first_avif_file(std::span<const std::uint8_t> bytes);
 BmffFile parse_bmff(std::span<const std::uint8_t> bytes);
 }

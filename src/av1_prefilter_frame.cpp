@@ -1,5 +1,6 @@
 #include "av1_prefilter_frame.hpp"
 #include "av1_inter.hpp"
+#include "av1_range.hpp"
 #include "heif_parallel.hpp"
 #include "plane_range.hpp"
 #include "av1_wiener.hpp"
@@ -119,7 +120,7 @@ void av1_deblock_frame(Av1PrefilterFrame& frame,std::vector<Av1DeblockBoundary> 
 namespace {
 Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,std::vector<Av1CdefBlock>* cdef_blocks=nullptr,
     Av1RestorationStripes* stripes=nullptr,bool* grain_pending=nullptr,
-    Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr){
+    Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr,bool* incomplete=nullptr){
     const auto obus=parse_av1_obus(data);
     const Av1Obu* seq=nullptr;const Av1Obu* frame=nullptr;
     for(const auto& o:obus){
@@ -176,6 +177,9 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
         if(u.size()>8ull*1024*1024-units.size())throw std::runtime_error("AV1 restoration unit budget");
         units.insert(units.end(),u.begin(),u.end());
     };
+    const bool recover=incomplete&&!video&&s.still_picture&&!f.use_superres&&
+                       groups.size()==1&&groups.front().tiles.size()==1;
+    bool prefix=false;
     auto decodeTile=[&](const Av1TileExtent& v){
         Av1RangeDecoder decoder(data.subspan(v.offset,v.size),!f.disable_cdf);
         Av1TileResidualReader reader(decoder,s,f,q,fh,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
@@ -185,14 +189,22 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
         }
         auto tile=std::make_unique<Av1TileReconstruction>(s,f,q,v.mi_y0,v.mi_y1,v.mi_x0,v.mi_x1);
         unsigned last_row=~0u,last_col=~0u;
-        while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
-            tile->write(l,u);if(map)map->add(l,u.geometry);
-            if(cdef&&(last_row!=l.geometry.row||last_col!=l.geometry.col)){
-                cdef->add(l);last_row=l.geometry.row;last_col=l.geometry.col;
-            }
-        },restoration)){}
-
-        tile->finish();decoder.finish();
+        try{
+            while(reader.next([&](const Av1LeafPrefix& l,const Av1ResidualUnit& u){
+                tile->write(l,u);if(map)map->add(l,u.geometry);
+                if(cdef&&(last_row!=l.geometry.row||last_col!=l.geometry.col)){
+                    cdef->add(l);last_row=l.geometry.row;last_col=l.geometry.col;
+                }
+            },restoration)){}
+            tile->finish();decoder.finish();
+        }catch(const Av1BadTermination&){
+            if(!recover||!tile->finished())throw;
+            *incomplete=true;
+        }catch(const Av1Exhausted&){
+            if(!recover||!tile->finish_prefix())throw;
+            prefix=true;
+            *incomplete=true;
+        }
         if(video)video->finish(reader);
         return tile;
     };
@@ -215,6 +227,8 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
         }
     }
     auto frame_result=result.finish();
+    // Filter maps and stripe descriptors are incomplete after exhaustion.
+    if(prefix)return frame_result;
     if(map)av1_deblock_frame(frame_result,map->finish(),fh.sharpness);
     if(cdef)*cdef_blocks=cdef->finish();
     if(stripes){
@@ -293,10 +307,10 @@ Av1PrefilterFrame decode_av1_cdef_frame(std::span<const std::uint8_t> data){
     return av1_cdef_frame(decode_av1_cdef_input(data));
 }
 namespace {
-Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr,bool finalRaster=false){
+Av1RestorationInput restoration_input(std::span<const std::uint8_t> data,bool* grain_pending=nullptr,Av1GrainHeader* grain=nullptr,bool allow_superres=false,Av1VideoFrame* video=nullptr,bool finalRaster=false,bool* incomplete=nullptr){
     Av1RestorationInput out;Av1CdefInput input;
     Av1RestorationStripes stripes;
-    input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,grain,allow_superres,video);
+    input.raster=decode_frame(data,true,&input.blocks,&stripes,grain_pending,grain,allow_superres,video,incomplete);
     out.wiener=std::move(stripes.wiener);out.sgr=std::move(stripes.sgr);
     // Public inspection keeps both stages. For final output an empty CDEF
     // pass and no restoration can transfer ownership of the validated tile
@@ -551,13 +565,13 @@ Av1NativeRaster present_av1_picture(const Av1Picture& picture){
     if(!picture.grain.apply)return picture.raster;
     return display_grain(picture.raster,picture.grain);
 }
-Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1RasterMode mode){
+Av1NativeRaster decode_av1_native_raster(std::span<const std::uint8_t> data,Av1RasterMode mode,bool* incomplete){
     if(mode!=Av1RasterMode::display&&mode!=Av1RasterMode::ungrained_reference)
         throw std::runtime_error("AV1 native raster mode");
     bool grain_pending=false;
     Av1GrainHeader grain;
     auto raster=[&]{
-        auto input=restoration_input(data,&grain_pending,&grain,true,nullptr,true);
+        auto input=restoration_input(data,&grain_pending,&grain,true,nullptr,true,incomplete);
         if(input.wiener.empty()&&input.sgr.empty())
             return av1_compact_raster(std::move(input.cdef),grain_pending);
         return av1_compact_raster(av1_restored_frame(input),grain_pending);

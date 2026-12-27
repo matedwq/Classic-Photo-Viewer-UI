@@ -150,7 +150,7 @@ void GifPlayback::present(std::size_t i){
         // Full opaque replacements have no read dependency on the previous
         // canvas. Share the existing dispatch pool without expanding the
         // retained frames or launching helper threads for small rectangles.
-        if(n>=1024u*1024u&&!decode_policy.scalar){
+        if(n>=1024u*1024u&&!decode_policy.scalar&&!decode_policy.serial){
             const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
             heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
                 const auto begin=n*part/chunks,end=n*(part+1)/chunks;

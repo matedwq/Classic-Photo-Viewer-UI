@@ -62,6 +62,28 @@ std::size_t sub(const std::uint8_t* src,std::uint8_t* dst,std::size_t n){
     const auto lanes=vld1q_u8(repeat.data());
     auto carry=zero;
     std::size_t x=0;
+    // Compute four independent local prefix sums before applying the
+    // inter-vector carries. For RGBA an entire block is 16 pixels.
+    if constexpr(Step==4) {
+        auto local=[&](std::size_t pos){
+            auto v=vld1q_u8(src+pos);
+            v=vaddq_u8(v,vextq_u8(zero,v,12));
+            return vaddq_u8(v,vextq_u8(zero,v,8));
+        };
+        for(;x+64<=n;x+=64){
+            auto a=local(x),b=local(x+16),c=local(x+32),d=local(x+48);
+            auto ab=vqtbl1q_u8(vaddq_u8(a,b),lanes);
+            auto cd=vqtbl1q_u8(vaddq_u8(c,d),lanes);
+            auto half=vaddq_u8(carry,ab);
+            b=vaddq_u8(b,vaddq_u8(carry,vqtbl1q_u8(a,lanes)));
+            d=vaddq_u8(d,vaddq_u8(half,vqtbl1q_u8(c,lanes)));
+            a=vaddq_u8(a,carry);
+            c=vaddq_u8(c,half);
+            carry=vaddq_u8(half,cd);
+            vst1q_u8(dst+x,a);vst1q_u8(dst+x+16,b);
+            vst1q_u8(dst+x+32,c);vst1q_u8(dst+x+48,d);
+        }
+    }
     for(;x+16<=n;x+=16){
         auto a=vld1q_u8(src+x);
         a=vaddq_u8(a,vextq_u8(zero,a,16-Step));

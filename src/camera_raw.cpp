@@ -2482,6 +2482,7 @@ Image decode_camera(std::span<const std::uint8_t> b) {
     auto s = raw::unpack_camera(b);
     if (!s.bayer && s.channels==1 && camera_signature(b)=="CRW")return complementary(s,false);
     if (s.stacked_rgb || s.emerald_gain != 1) {
+        if(s.subsampled_rg)raw::camera::calibrate_quattro(s);
         auto guide = camera_guide(camera_info(b));
         return raw::render(s, &guide);
     }

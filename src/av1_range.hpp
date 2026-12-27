@@ -4,6 +4,10 @@
 #include <span>
 #include <stdexcept>
 namespace cpv {
+// Only these two entropy conditions may be reported as partial stills.
+// Syntax, geometry, reference, resource and decoder-state errors propagate.
+struct Av1Exhausted : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Av1BadTermination : std::runtime_error { using std::runtime_error::runtime_error; };
 struct Av1RangeState {
     unsigned range{},value{};
     std::int64_t remaining{};
