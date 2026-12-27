@@ -155,7 +155,7 @@ ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
     }
     return result;
 }
-struct JpegHeader {bool standalone{},lossless{},baseline{};unsigned width{},height{},scans{},orientation=1;View preview;unsigned preview_orientation=1;};
+struct JpegHeader {bool standalone{},lossless{},baseline{},progressive{};unsigned width{},height{},scans{},orientation=1,bands{};View preview;unsigned preview_orientation=1;};
 JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,bool dimensionsOnly=false){
     if(!starts(bytes,{255,216}))invalid("Thumbnail JPEG SOI");
     JpegHeaderGaps gaps;
@@ -192,6 +192,8 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
             if(result.width||payload.size()<6||(payload[0]!=8&&(payload[0]!=12||marker==0xc0)))invalid("Thumbnail JPEG frame");
             result.height=u16(payload,1,false);result.width=u16(payload,3,false);
             result.baseline=marker==0xc0;
+            result.progressive=standalone&&marker==0xc2&&payload[0]==8&&
+                (payload[5]==1||payload[5]==3);
             if(dimensionsOnly&&result.width&&result.height)return result;
         }else if(marker>=0xc0&&marker<=0xcf&&marker!=0xc4&&marker!=0xc8&&marker!=0xcc){
             unsupported("Thumbnail JPEG coding mode");
@@ -206,6 +208,14 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
         }
         if(marker==0xda){
             if(!result.width||++result.scans>512)invalid("Thumbnail JPEG scan count");
+            // A progressive DC or narrow refinement pass touches only part
+            // of each block. Always charge at least 1/8 block for traversal.
+            unsigned cost=64;
+            if(result.progressive&&payload.size()>=6&&payload.size()==4u+2u*payload[0]){
+                const unsigned lo=payload[payload.size()-3],hi=payload[payload.size()-2];
+                if(lo<=hi&&hi<64)cost=std::max(8u,hi-lo+1);
+            }
+            result.bands+=cost;
             while(p<bytes.size()){
                 auto mark=static_cast<const std::uint8_t*>(std::memchr(bytes.data()+p,255,bytes.size()-p));
                 if(!mark){p=bytes.size();break;}
@@ -240,7 +250,7 @@ bool suitable(unsigned width,unsigned height,unsigned orientation,unsigned sourc
 }
 Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const ThumbnailLimits& limits,
     ThumbnailDecodeInfo& info,bool allow_preview){
-    const bool large=header.standalone&&header.baseline&&header.scans==1&&
+    const bool large=header.standalone&&((header.baseline&&header.scans==1)||header.progressive)&&
         limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels;
     const auto count=geometry(header.width,header.height,large?limits.decode_work_pixels:limits.jpeg_coded_pixels,limits);
     View selected=bytes;auto chosen=header;
@@ -259,8 +269,10 @@ Image jpeg_image(View bytes,const JpegHeader& header,unsigned edge,const Thumbna
     (void)geometry((chosen.width+info.jpeg_denominator-1)/info.jpeg_denominator,
         (chosen.height+info.jpeg_denominator-1)/info.jpeg_denominator,limits.source_pixels,limits);
     const auto pixels=U(chosen.width)*chosen.height;
-    if(chosen.scans>limits.decode_work_pixels/pixels)budget("Thumbnail JPEG scan work budget");
-    work(info.admitted_work_pixels,pixels*chosen.scans,limits);
+    const bool spectral=chosen.progressive&&limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels;
+    const U charged=spectral?(pixels*std::max(64u,chosen.bands)+63)/64:pixels*chosen.scans;
+    if(charged>limits.decode_work_pixels)budget("Thumbnail JPEG scan work budget");
+    work(info.admitted_work_pixels,charged,limits);
     info.orientation=chosen.orientation;
     if(info.path.empty())info.path=info.jpeg_denominator==1?"jpeg-native":"jpeg-reduced-idct";
     if(chosen.standalone){
@@ -360,7 +372,13 @@ DecodedThumbnail tiff_image(TiffInput input,unsigned edge,const ThumbnailLimits&
             return {finish_thumbnail(std::move(im),edge,1,limits,cancel),info};
         }catch(const ThumbnailError&){throw;}
         catch(const std::runtime_error&){
-            if(level.offset==main.offset)throw;
+            if(level.offset==main.offset){
+                if(pixels>limits.source_pixels)throw;
+                cancel.check();
+                auto im=recover_tiff_rows(input,main.offset);
+                info.path="tiff-partial";info.decoded_height=im.height;
+                return {finish_thumbnail(std::move(im),edge,1,limits,cancel),info};
+            }
             level=main; // An optional damaged overview must not hide the master.
         }
     }

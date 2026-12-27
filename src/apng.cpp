@@ -44,7 +44,23 @@ bool has_apng_control(View b) noexcept{
 static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batch=true){
     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     Apng result;
-    Bytes header,palette,transparency,defaultData,frameData;
+    Bytes header,palette,transparency;
+    // Workers join before the parser releases the input. A one-chunk
+    // rectangle can borrow it. Join split streams only on the second chunk.
+    struct Payload {
+        View first;
+        Bytes joined;
+        View view()const{return first.empty()?View(joined):first;}
+        bool empty()const{return view().empty();}
+        std::size_t size()const{return view().size();}
+        void materialize(){
+            if(!first.empty()){
+                joined.assign(first.begin(),first.end());
+                first={};
+            }
+        }
+    };
+    Payload defaultData,frameData;
     bool havePalette=false,haveTransparency=false,haveActl=false,haveIdat=false,idatClosed=false,ended=false;
     bool defaultDecoded=false,active=false,frameUsesIdat=false;
     std::uint32_t declared=0;std::uint64_t nextSequence=0;
@@ -52,14 +68,18 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     View lastData,control;
     std::size_t pairSplit=0,pairEnd=0;
     ApngFrame frame;
-    auto append=[](Bytes& out,View data){
+    auto append=[](Payload& out,View data){
         if(data.size()>pack::limit-out.size())bad();
-        out.insert(out.end(),data.begin(),data.end());
+        if(data.empty())return;
+        if(out.empty()){out.first=data;return;}
+        if(!out.first.empty())out.joined.reserve(out.size()+data.size());
+        out.materialize();
+        out.joined.insert(out.joined.end(),data.begin(),data.end());
     };
     // The original IDAT and fdAT CRCs were checked on input. Let PNG
     // borrow the compressed frame, avoiding a second copy and two more
     // CRC passes. The zlib checksum and scanline validation are unchanged.
-    auto expand=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
+    auto expand=[&](std::uint32_t w,std::uint32_t h,Payload& compressed){
         if(!w||!h||compressed.empty())bad();
         const auto count=std::uint64_t(w)*h;
         if(count>pack::limit/4||count>retainedLimit/4)bad();
@@ -69,16 +89,16 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         if(havePalette)chunk(png,PLTE,palette);
         if(haveTransparency)chunk(png,TRNS,transparency);
         chunk(png,IDAT,{});chunk(png,IEND,{});
-        auto im=decode_png_frame(png,compressed);
-        Bytes().swap(compressed);
+        auto im=decode_png_frame(png,compressed.view());
+        compressed={};
         return im;
     };
-    auto decode=[&](std::uint32_t w,std::uint32_t h,Bytes& compressed){
+    auto decode=[&](std::uint32_t w,std::uint32_t h,Payload& compressed){
         if(std::uint64_t(w)*h>(retainedLimit-retained)/4)bad();
         auto im=expand(w,h,compressed);
         retained+=im.pixels.size();return im;
     };
-    struct Job {std::size_t index; Bytes data;};
+    struct Job {std::size_t index; Payload data;};
     std::vector<Job> jobs;
     // Align batches with the available performance cores on Apple silicon.
     // Compressed data, retained bytes and the per-frame cap remain bounded.
@@ -98,7 +118,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     };
     // A first IDAT frame is independent too. Include it in the initial
     // batch so parsing the rest need not wait for a full serial decode.
-    auto enqueue=[&](Bytes& compressed){
+    auto enqueue=[&](Payload& compressed){
         const auto w=frame.image.width,h=frame.image.height;
         // Charge the full retained size before starting any worker. Leave
         // exceptional frame layouts and prefix recovery on the serial path.
@@ -109,9 +129,11 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
             retained+=pixels*4;
             buffered+=compressed.size();
             jobs.push_back({result.frames.size(),std::move(compressed)});
-            compressed.clear();
+            compressed={};
             result.frames.push_back(std::move(frame));active=false;
-            if(jobs.size()==lanes*2)flush();
+            // Leave a batch together for load balancing when all frame
+            // payloads are borrowed. Keep a fixed ceiling on queued jobs.
+            if(jobs.size()==lanes*4)flush();
             return true;
         }
         return false;
@@ -140,7 +162,9 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
             // stream in correct file order. Prefer that order whenever
             // it decodes. Retry a transposed pair at most once.
             if(pairSplit&&pairEnd<=frameData.size()){
-                std::rotate(frameData.begin(),frameData.begin()+pairSplit,frameData.begin()+pairEnd);
+                frameData.materialize();
+                auto first=frameData.joined.begin();
+                std::rotate(first,first+pairSplit,first+pairEnd);
                 frame.image=decode(w,h,frameData);
                 result.frames.push_back(std::move(frame));active=false;
                 return;
@@ -149,7 +173,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
             // Only accept complete RGBA rows from a verified zlib member.
             const std::size_t stride=1+4ull*w;
             if(!recovery||header[8]!=8||header[9]!=6||header[12]||stride*h>8u*1024*1024)throw;
-            const auto size=deflate::inflate_zlib_bounded(frameData,2*stride*h).size();
+            const auto size=deflate::inflate_zlib_bounded(frameData.view(),2*stride*h).size();
             if(!size||size%stride||size/stride==h)throw;
             frame.image=decode(w,static_cast<std::uint32_t>(size/stride),frameData);
             if(frame.image.height>h){

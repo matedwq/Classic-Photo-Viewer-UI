@@ -472,7 +472,13 @@ void check_all(Bytes b,Result& r,const Progress& progress){
             if(std::uint64_t(page.full.width)*page.full.height>64ull*1024*1024){
                 count(tiff_overview(b,page));
                 r.detail="OVERVIEW";
-            }else count(decode_tiff_region(b,page.full.offset));
+            }else{
+                try{count(decode_tiff_region(b,page.full.offset));}
+                catch(const std::runtime_error&){
+                    if(pages.size()!=1)throw;
+                    count(recover_tiff_rows(b,page.full.offset));r.detail="PARTIAL";
+                }
+            }
         }
     }else if(scene_signature(b)&&!alternative_raster(b)){
         ScenePlayback doc(b);

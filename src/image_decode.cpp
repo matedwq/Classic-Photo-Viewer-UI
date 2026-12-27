@@ -58,6 +58,12 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
         const auto page=tiff_pages(b,true).front();
         if(std::uint64_t(page.full.width)*page.full.height>64ull*1024*1024)
             return tiff_overview(b,page);
+        try{return decode_tiff(b);}
+        catch(const std::runtime_error&){
+            auto image=recover_tiff_rows(b,page.full.offset);
+            if(incomplete)*incomplete=true;
+            return image;
+        }
     }
     try{return decode_impl(b,heif_base,saved_composite);}
     catch(const std::runtime_error&){

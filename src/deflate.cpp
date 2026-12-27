@@ -579,12 +579,21 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                     std::size_t j=0;
                     for(;j+12<=amount;j+=12)std::memcpy(dst+j,pattern.data(),12);
                     if(j<amount)std::memcpy(dst+j,pattern.data(),amount-j);
-                }else if(distance==4){
-                    std::uint32_t pattern;
-                    std::memcpy(&pattern,dst-4,4);
+                }else if(distance==4||distance==2||distance==8){
+                    // Short channel periods. Broadcast a full word before
+                    // writing, including when a match straddles scanlines.
+                    std::uint64_t word;
+                    if(distance==4){
+                        std::uint32_t p;std::memcpy(&p,dst-4,4);
+                        word=p*0x100000001ULL;
+                    }else if(distance==2){
+                        std::uint16_t p;std::memcpy(&p,dst-2,2);
+                        word=p*0x1000100010001ULL;
+                    }else std::memcpy(&word,dst-8,8);
+                    const std::array<std::uint64_t,2> pair{word,word};
                     std::size_t j=0;
-                    for(;j+4<=amount;j+=4)std::memcpy(dst+j,&pattern,4);
-                    if(j<amount)std::memcpy(dst+j,&pattern,amount-j);
+                    for(;j+16<=amount;j+=16)std::memcpy(dst+j,pair.data(),16);
+                    if(j<amount)std::memcpy(dst+j,pair.data(),amount-j);
                 }else{
                     // Double the available match on each non-overlapping copy.
                     std::size_t valid=distance,left=amount;

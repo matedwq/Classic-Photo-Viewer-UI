@@ -180,6 +180,21 @@ void measure(View data,Result& r,Config cfg,std::stop_token stop,const std::func
     r.rate=work&&v3::latency(*work)?r.median_ms:median(rates);
 }
 }
+static std::string instructions(){
+    const auto f=pixel_ops::features();
+    std::string list;
+    auto add=[&](bool available,const char* name){
+        if(available){if(!list.empty())list+=' ';list+=name;}
+    };
+    add(f.neon,"NEON");
+    add(f.sse2,"SSE2");add(f.ssse3,"SSSE3");add(f.sse41,"SSE4.1");
+    add(f.avx2,"AVX2");add(f.fma3,"FMA3");add(f.bmi2,"BMI2");add(f.avx512,"AVX-512");
+    return list.empty()?"Scalar":list;
+}
+std::string selected_instructions(Simd isa){
+    ScopedDecodePolicy scope({false,isa==Simd::scalar,isa==Simd::avx2});
+    return instructions();
+}
 Machine system_info(){
     Machine out;
     out.cpu=brand();
@@ -210,13 +225,7 @@ Machine system_info(){
     struct sysinfo m{};
     if(!sysinfo(&m))out.ram_mib=(std::uint64_t(m.totalram)*m.mem_unit)>>20;
 #endif
-    const auto f=pixel_ops::features();
-    auto add=[&](bool available,const char* name){
-        if(available){if(!out.features.empty())out.features+=' ';out.features+=name;}
-    };
-    add(f.neon,"NEON");
-    add(f.sse2,"SSE2");add(f.ssse3,"SSSE3");add(f.sse41,"SSE4.1");
-    add(f.avx2,"AVX2");add(f.fma3,"FMA3");add(f.bmi2,"BMI2");add(f.avx512,"AVX-512");
+    out.features=instructions();
     return out;
 }
 bool supported(Simd isa){

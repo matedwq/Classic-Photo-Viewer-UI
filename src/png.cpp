@@ -480,7 +480,14 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             const auto s=x*channels,d=4*(edge||sink?x:((pass.y+y*pass.dy)*w+pass.x+x*pass.dx));
             auto* out=(edge||sink?line.data():image.pixels.data())+d;
             if(color==3){
-                const auto index=sampleAt(s);if(index>=entryCount)bad();
+                const auto index=sampleAt(s);
+                if(index>=entryCount){
+                    // Only earlier, fully unfiltered rows can be trusted.
+                    // Exclude the entire offending row, even its valid prefix.
+                    if(!recover||interlace||!y||edge||sink||streaming)bad();
+                    image.height=unsigned(y);image.pixels.resize(y*w*4);
+                    return;
+                }
                 std::copy(entries[index].begin(),entries[index].end(),out);
 #ifdef CPV_PIXEL_OPS
                 if(wide)converter->store(out,out[2],out[1],out[0],out[3]);
@@ -533,7 +540,11 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         prev.swap(current);
       };
       if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native);
-      else while(y<pass.h){consume(View(filtered).subspan(offset,row+1));offset+=row+1;}
+      else while(y<pass.h){
+          consume(View(filtered).subspan(offset,row+1));
+          if(!interlace&&recover&&image.height!=h)return image;
+          offset+=row+1;
+      }
     }
     if(offset!=filtered.size())bad();
     return image;

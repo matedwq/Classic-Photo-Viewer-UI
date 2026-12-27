@@ -22,14 +22,16 @@ struct Cursor{
 };
 Bytes subblocks(Cursor& c){
     Bytes out;
-    // Walk long sub-block chains once to reserve the exact payload. The
-    // checked cursor still enforces every block and the terminator.
-    if(!c.done()&&c.b[c.p]==255){
-        auto probe=c;
-        std::size_t size=0;
-        while(auto n=probe.byte()){probe.take(n);size+=n;}
-        if(size>pack::limit)bad();
-        out.reserve(size);
+    // Validate full-length runs in place, then unpack with fixed-size
+    // copies. Keep the checked cursor for short tails and mixed chains.
+    const auto start=c.p;
+    while(c.b.size()-c.p>=256&&c.b[c.p]==255)c.p+=256;
+    const auto blocks=(c.p-start)/256;
+    if(blocks>pack::limit/255)bad();
+    if(blocks){
+        out.resize(blocks*255);
+        for(std::size_t i=0;i<blocks;++i)
+            std::memcpy(out.data()+255*i,c.b.data()+start+256*i+1,255);
     }
     for(;;){auto n=c.byte();if(!n)return out;auto v=c.take(n);
         if(n>pack::limit-out.size())bad();out.insert(out.end(),v.begin(),v.end());}

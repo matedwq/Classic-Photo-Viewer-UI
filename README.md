@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.2/ClassicPhotoViewer-1.4.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.3/ClassicPhotoViewer-1.4.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -17,13 +17,13 @@ Choose the installer for your operating system and processor. On Windows, use De
 ## What you can do
 
 - **Browse photos.** Move through supported files in either direction, wrap around at the ends of a folder, zoom, pan, rotate the view and switch to full screen. On Windows, start a slideshow with **F5**.
-- **Zoom into large photos.** For supported baseline JPEGs and large HEIC grids, the viewer reads source detail for the visible area while keeping the overview on screen.
+- **Zoom into large photos.** For supported baseline and progressive JPEGs and large HEIC grids, the viewer reads source detail for the visible area while keeping the overview on screen.
 - **Play animations.** Open GIF, APNG, animated WebP, animated JPEG XL and supported AVIF and HEIF sequences. AVIF can animate transparency independently of the colour frames. The viewer also handles selected scanline FLIF, SVG, SVGZ, Lottie, dotLottie, TGS, MNG, cursor and sprite animations. SVG rendering works offline with scripts and external resource loading disabled.
 - **Inspect camera images.** View supported sensor data, HEIC photos with depth or portrait masks, embedded previews, exposure settings and other available metadata. The viewer applies orientation and supported colour profiles and maps selected HDR images to SDR.
 - **Read documents.** Turn pages independently of folder navigation. For supported PDF and XPS content, zooming redraws visible detail from the page description. A scan retains the resolution of its source pixels.
 - **Check a file.** Open Properties or Checksums from the context menu. Calculate CRC32, MD5, SHA-1, SHA-256 and SHA-512 on demand. Viewing, rotating the view and inspecting a file leave the original unchanged.
 - **Diagnose compatibility.** Use **File → Diagnostic** to test opening and thumbnail generation separately. Classic Photo Diagnostic 2 can also check the pages of supported documents or a full animation cycle. Its text report includes format details, timings and process peak memory. It excludes file paths, names, embedded metadata and image contents.
-- **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
+- **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
 ## Controls
 
@@ -43,7 +43,7 @@ The [format registry](src/format_registry.hpp) lists **240 extensions** for open
 
 ### What to expect
 
-- **Photos and animations.** Coverage depends on the codec profile, bit depth, frame dependencies and file integrity. Some damaged files yield a partial image. Some sequences yield only a poster or key frame. AV1 and camera frame support is for image inspection. The viewer does not provide general video playback.
+- **Photos and animations.** Coverage depends on the codec profile, bit depth, frame dependencies and file integrity. The viewer can show complete rows from some damaged JPEG, PNG, TIFF and BigTIFF files. Some sequences yield only a poster or key frame. AV1 and camera frame support is for image inspection. The viewer does not provide general video playback.
 - **RAW and layered artwork.** Camera model and compression determine whether the viewer can develop the sensor image or use an embedded preview. RAW colours are approximate. Design files may display a saved composite or preview. Layer effects, fonts, masks and vector filters can differ from the authoring application.
 - **Documents and scientific data.** Page, slice and zoom support depends on the file layout. Comic books open as image pages. Medical images are for visual inspection only.
 - **Thumbnails.** The shell can use an embedded preview, a reduced decode, the first frame or the first page. It has stricter memory and work limits than the viewer, so some large files open without a shell thumbnail.
@@ -164,4 +164,4 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage47-1.4.2/docs/STAGE_47.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage48-1.4.3/docs/STAGE_48.md) · [License](LICENSE)

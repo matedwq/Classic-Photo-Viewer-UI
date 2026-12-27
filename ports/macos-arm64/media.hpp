@@ -219,9 +219,16 @@ struct Media {
             if(source){source->stop=stop;source->verify();}
             auto input=raster_input();
             const bool overview=std::uint64_t(p.full.width)*p.full.height>64ull*1024*1024;
-            auto next=overview?tiff_overview(input,p):decode_tiff_region(input,p.full.offset);
+            Image next;
+            bool recovered=false;
+            try{next=overview?tiff_overview(input,p):decode_tiff_region(input,p.full.offset);}
+            catch(const std::runtime_error&){
+                if(stop.stop_requested()||pages!=1||overview)throw;
+                next=recover_tiff_rows(input,p.full.offset);
+                recovered=true;
+            }
             if(source)source->verify();
-            still=std::move(next);
+            still=std::move(next);partial=recovered;
             preview=overview;
         }
         vector=std::move(prepared);

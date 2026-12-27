@@ -2,6 +2,7 @@
 #include "jpeg.hpp"
 #include "photo_detail.hpp"
 #include <cstring>
+#include <bit>
 #ifdef CPV_PIXEL_OPS
 #include "heif_icc.hpp"
 #endif
@@ -191,6 +192,67 @@ using Progressive=std::array<std::int16_t,64>;
 using Samples=std::array<Byte,64>;
 Byte sample(double v){return static_cast<Byte>(std::lround(std::clamp(v,0.0,255.0)));}
 #include "jpeg_arithmetic.inc"
+// Large SOF2 images can exceed the plane budget even with an 8:1
+// overview. Keep exact DC separately and pack only nonzero AC values.
+// AC scans visit a single component in raster order. One group is
+// mutable while scanning, then the index is read-only for parallel IDCT.
+struct PackedScans {
+    static constexpr unsigned span=128;
+    struct Group {
+        std::array<std::uint64_t,span> masks{};
+        std::array<std::uint16_t,span> starts{};
+        std::vector<std::int16_t> values;
+    };
+    std::vector<Group> groups;
+    std::vector<std::int16_t> dc;
+    std::array<Progressive,span> tile;
+    std::size_t active=std::size_t(-1);
+    PackedScans(std::size_t blocks,std::uint64_t& available){
+        const auto count=(blocks+span-1)/span;
+        const auto bytes=sizeof(PackedScans)+count*sizeof(Group)+blocks*sizeof(std::int16_t);
+        if(bytes>available)fail("JPEG packed directory budget");
+        available-=bytes;
+        groups.resize(count);dc.resize(blocks);
+    }
+    void get(std::size_t i,Progressive& block)const{
+        block.fill(0);block[0]=dc[i];
+        const auto& group=groups[i/span];
+        auto j=group.starts[i%span];
+        for(auto mask=group.masks[i%span];mask;mask&=mask-1)
+            block[std::countr_zero(mask)]=group.values[j++];
+    }
+    void flush(std::uint64_t& available){
+        if(active==std::size_t(-1))return;
+        auto& group=groups[active];
+        unsigned count=0;
+        const auto n=std::min<std::size_t>(span,dc.size()-active*span);
+        for(unsigned j=0;j<n;++j){
+            const auto& b=tile[j];
+            std::uint64_t mask=0;
+            for(unsigned k=1;k<64;++k)if(b[k])mask|=1ull<<k;
+            group.starts[j]=std::uint16_t(count);
+            group.masks[j]=mask;
+            count+=std::popcount(mask);
+        }
+        available+=group.values.size()*sizeof(std::int16_t);
+        if(count*sizeof(std::int16_t)>available)fail("JPEG packed AC budget");
+        available-=count*sizeof(std::int16_t);
+        if(count!=group.values.size())std::vector<std::int16_t>(count).swap(group.values);
+        unsigned out=0;
+        for(unsigned j=0;j<n;++j)
+            for(auto mask=group.masks[j];mask;mask&=mask-1)
+                group.values[out++]=tile[j][std::countr_zero(mask)];
+        active=std::size_t(-1);
+    }
+    Progressive& edit(std::size_t i,std::uint64_t& available){
+        if(i/span!=active){
+            flush(available);active=i/span;
+            for(std::size_t j=0;j<span&&active*span+j<dc.size();++j)
+                get(active*span+j,tile[j]);
+        }
+        return tile[i%span];
+    }
+};
 struct Component {
     unsigned id=0,h=0,v=0,q=0,dc=0,ac=0;
     int predictor=0;
@@ -199,6 +261,7 @@ struct Component {
     bool sharedRow=false;
     unsigned bw=0,bh=0;
     std::vector<Progressive> coefficients;
+    std::unique_ptr<PackedScans> packed;
     std::array<int,64> approximation{};
     std::array<unsigned,64> progressiveQuant{};
     bool quantLocked=false,sequentialDone=false;
@@ -216,6 +279,13 @@ struct IndexedJpeg final:PhotoDetail {
     unsigned mw{},mh{},stride{64},perRow{};
     Image region(unsigned,unsigned,unsigned,unsigned,std::stop_token)const override;
 };
+struct ProgressiveJpeg final:PhotoDetail {
+    std::vector<Byte> bytes;
+    std::array<Component,4> coded;
+    unsigned ncomp{},maxh{},maxv{};
+    bool rgb{};
+    Image region(unsigned,unsigned,unsigned,unsigned,std::stop_token)const override;
+};
 struct Window {
     const IndexedJpeg& index;
     unsigned firstX,firstY,endX,endY;
@@ -223,6 +293,8 @@ struct Window {
 };
 struct Decoder {
     IndexedJpeg* indexing{};
+    std::uint64_t packedBudget{};
+    bool retainScans=false;
     const Window* crop{};
     Cursor c;
     const CmykIcc* tiffInk{};
@@ -393,7 +465,7 @@ struct Decoder {
         height=s.word();width=s.word();ncomp=s.byte();
         if(expectedWidth&&(width!=expectedWidth||height!=expectedHeight))fail("BMP JPEG geometry");
         const auto area=std::uint64_t(width)*height;
-        if(!width||!height||(area>budget/4&&(!display||progressive||arithmetic||extended||area>budget))||(ncomp!=1&&ncomp!=3&&ncomp!=4))
+        if(!width||!height||(area>budget/4&&(!display||arithmetic||extended||area>budget||(progressive&&(precision!=8||ncomp==4))))||(ncomp!=1&&ncomp!=3&&ncomp!=4))
             fail("JPEG frame dimensions or components");
         if(!sensor.empty()&&(width!=tiffWidth||height!=tiffHeight||precision!=12||
            ncomp!=1||!extended||arithmetic||progressive))fail("DNG JPEG geometry");
@@ -523,9 +595,32 @@ struct Decoder {
         }
         // Each component releases its coefficient storage before the next
         // plane is allocated. The output follows the last such release.
-        if(coefficients+largest>budget || planes+std::uint64_t(outputWidth())*outputHeight()*4>budget)fail("JPEG progressive combined budget");
+        const auto raster=[&]{return planes+std::uint64_t(outputWidth())*outputHeight()*4;};
+        const bool simple=display&&!arithmetic&&precision==8&&ncomp<=3;
+        const bool oversized=coefficients+largest>budget||raster()>budget;
+        if(oversized&&!simple)fail("JPEG progressive combined budget");
+        if(oversized){
+            // Only change the requested scale when the old path could not
+            // return an image. Leave enough room for the spectral bands.
+            while(denominator<8&&raster()>budget/6){
+                denominator*=2;planes=largest=0;
+                for(unsigned i=0;i<ncomp;++i){
+                    auto& p=comp[i];planeSize(p);
+                    planes+=std::uint64_t(p.sw)*p.sh;
+                    largest=std::max(largest,std::uint64_t(p.sw)*p.sh);
+                }
+            }
+        }
+        if(raster()>budget)fail("JPEG progressive overview budget");
+        retainScans=simple&&indexing&&denominator!=1;
+        const auto reserve=retainScans?raster():largest;
+        const bool compact=coefficients+reserve>budget;
+        packedBudget=budget-reserve;
         for(unsigned i=0;i<ncomp;++i){
-            auto& p=comp[i];p.coefficients.resize(std::size_t(p.bw)*p.bh);
+            auto& p=comp[i];
+            auto count=std::size_t(p.bw)*p.bh;
+            if(compact)p.packed=std::make_unique<PackedScans>(count,packedBudget);
+            else p.coefficients.resize(count);
         }
     }
     static void setCoefficient(std::int16_t& dst,int value,unsigned al){
@@ -679,7 +774,15 @@ struct Decoder {
                 auto& p=comp[order[i]];
                 const unsigned h=interleaved?p.h:1,v=interleaved?p.v:1;
                 for(unsigned by=0;by<v;++by)for(unsigned bx=0;bx<h;++bx){
-                    auto& block=p.coefficients[std::size_t(my*v+by)*p.bw+mx*h+bx];
+                    const auto pos=std::size_t(my*v+by)*p.bw+mx*h+bx;
+                    if(p.packed&&!ss){
+                        Progressive dcBlock;
+                        dcBlock[0]=p.packed->dc[pos];
+                        progressiveBlock(bits,p,dcBlock,ss,se,ah,al,eob);
+                        p.packed->dc[pos]=dcBlock[0];
+                        continue;
+                    }
+                    auto& block=p.packed?p.packed->edit(pos,packedBudget):p.coefficients[pos];
                     if(engine)arithmeticBlock(*engine,order[i],block,ss,se,ah,al);
                     else progressiveBlock(bits,p,block,ss,se,ah,al,eob);
                 }
@@ -689,14 +792,22 @@ struct Decoder {
         bits.align();
         completeDC=std::all_of(comp.begin(),comp.begin()+ncomp,[](const auto& p){return p.approximation[0]>=0;});
     }
-    Image finishProgressive(){
-        if(!scans)fail("JPEG missing progressive scans");
+    Image finishProgressive(const ProgressiveJpeg* source=nullptr,unsigned mx=0,unsigned my=0,
+                            std::stop_token stop={}){
+        if(!scans&&!source)fail("JPEG missing progressive scans");
         for(unsigned i=0;i<ncomp;++i){
-            auto& p=comp[i];if(p.approximation[0]<0||!p.quantLocked)fail("JPEG missing progressive DC");
+            auto& p=comp[i];
+            if(!source&&(p.approximation[0]<0||!p.quantLocked))fail("JPEG missing progressive DC");
+            if(p.packed)p.packed->flush(packedBudget);
+            const auto& coded=source?source->coded[i]:p;
             p.plane.resize(std::size_t(p.sw)*p.sh);
             raw::rows((p.fullh+7)/8,p.fullw*8,[&](unsigned first,unsigned last){
             for(unsigned by=first;by<last;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
-                const auto& raw=p.coefficients[std::size_t(by)*p.bw+bx];
+                if(!bx&&stop.stop_requested())fail("JPEG detail cancelled");
+                const auto pos=std::size_t(by+my*p.v)*coded.bw+bx+mx*p.h;
+                Progressive unpacked;
+                if(coded.packed)coded.packed->get(pos,unpacked);
+                const auto& raw=coded.packed?unpacked:coded.coefficients[pos];
                 // The 1/8 IDCT uses only DC. Match sample(128 + DC/8)
                 // exactly, including ties, without dequantizing 63 AC terms.
                 if(denominator==8&&precision==8){
@@ -717,7 +828,10 @@ struct Decoder {
                 store(p,idct(dequant),bx,by);
             }
             });
-            std::vector<Progressive>().swap(p.coefficients);
+            if(!retainScans){
+                p.packed.reset();
+                std::vector<Progressive>().swap(p.coefficients);
+            }
         }
         return render();
     }
@@ -1311,6 +1425,32 @@ struct Decoder {
         }
     }
 };
+Image ProgressiveJpeg::region(unsigned x,unsigned y,unsigned w,unsigned h,std::stop_token stop)const{
+    if(stop.stop_requested()||!w||!h||w>width||h>height||x>width-w||y>height-h)
+        fail("JPEG progressive detail bounds");
+    // Include a full MCU halo for centered chroma, then trim in display space.
+    const unsigned mw=8*maxh,mh=8*maxv;
+    const unsigned mx=x<mw?0:x/mw-1,my=y<mh?0:y/mh-1;
+    const unsigned left=x-mx*mw,top=y-my*mh;
+    Decoder decoder(bytes);
+    decoder.width=std::min(width-mx*mw,left+w+mw);
+    decoder.height=std::min(height-my*mh,top+h+mh);
+    if(std::uint64_t(decoder.width)*decoder.height>budget/8)fail("JPEG progressive detail budget");
+    decoder.ncomp=ncomp;decoder.maxh=maxh;decoder.maxv=maxv;decoder.adobe=rgb?0:1;
+    for(unsigned i=0;i<ncomp;++i){
+        auto& p=decoder.comp[i];const auto& original=coded[i];
+        p.h=original.h;p.v=original.v;p.progressiveQuant=original.progressiveQuant;
+        decoder.planeSize(p);
+    }
+    auto im=decoder.finishProgressive(this,mx,my,stop);
+    for(unsigned i=0;i<h;++i)
+        std::memmove(im.pixels.data()+4ull*i*w,im.pixels.data()+4ull*((top+i)*im.width+left),4ull*w);
+    im.width=w;im.height=h;im.pixels.resize(4ull*w*h);
+#ifdef CPV_PIXEL_OPS
+    manage_jpeg(im,bytes);
+#endif
+    return im;
+}
 Image IndexedJpeg::region(unsigned x,unsigned y,unsigned w,unsigned h,std::stop_token stop)const{
     if(stop.stop_requested()||!w||!h||w>width||h>height||x>width-w||y>height-h)
         fail("JPEG detail bounds");
@@ -1351,7 +1491,15 @@ JpegDisplay open_jpeg_view(std::vector<std::uint8_t>& input,std::shared_ptr<cons
 #ifdef CPV_PIXEL_OPS
     manage_jpeg(im,input);
 #endif
-    if(!index.rows.empty()&&!decoder.partial&&!decoder.xt&&decoder.scans==1){
+    if(decoder.retainScans&&!decoder.partial&&!decoder.xt){
+        auto saved=std::make_shared<ProgressiveJpeg>();
+        saved->width=decoder.width;saved->height=decoder.height;
+        saved->ncomp=decoder.ncomp;saved->maxh=decoder.maxh;saved->maxv=decoder.maxv;
+        saved->rgb=decoder.rgbColor();
+        for(auto& p:decoder.comp)std::vector<Byte>().swap(p.plane);
+        saved->coded=std::move(decoder.comp);saved->bytes=std::move(input);
+        detail=std::move(saved);
+    }else if(!index.rows.empty()&&!decoder.partial&&!decoder.xt&&decoder.scans==1){
         index.width=decoder.width;index.height=decoder.height;
         index.bytes=std::move(input);
         detail=std::make_shared<IndexedJpeg>(std::move(index));
