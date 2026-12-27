@@ -51,8 +51,13 @@ jobs:
           import hashlib,json,pathlib,subprocess,urllib.parse
           folder=pathlib.Path('heif-samples')
           folder.mkdir()
-          for i,line in enumerate(pathlib.Path('docs/stage46-heif.jsonl').read_text().splitlines()):
-              r=json.loads(line)
+          bursts=pathlib.Path('docs/stage46-heif.jsonl').read_text().splitlines()
+          files=dict(enumerate(map(json.loads,bursts)))
+          corpus=pathlib.Path('tests/compatibility_corpus.jsonl').read_text(encoding='utf-8').splitlines()
+          files['C044']=next(r for r in map(json.loads,corpus)
+              if r['sha256']=='550443448520e724af11734f86d51e50a8e42e3f4b5ed47debc2c5d25fdb3190')
+          assert len(files)==22
+          for i,r in files.items():
               url=r['url']
               assert url.startswith('https://raw.githubusercontent.com/')
               org,repo,rev,path=urllib.parse.urlsplit(url).path[1:].split('/',3)
