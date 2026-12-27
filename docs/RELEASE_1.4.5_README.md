@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.4.5
 
-Native C++23 photo viewer by **matedwq**. [Download 1.4.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.4.5) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.4.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage50-1.4.5/docs/STAGE_48.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.4.5 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.4.5) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.4.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage50-1.4.5/docs/STAGE_50.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 

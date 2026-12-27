@@ -1,0 +1,14 @@
+{
+  "apng": {
+    "files": 460,
+    "frames": 30818
+  },
+  "gif": {
+    "files": 681,
+    "frames": 39771
+  },
+  "webp": {
+    "files": 344,
+    "frames": 19296
+  }
+}

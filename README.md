@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.4.4 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.4.5 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.4.0
 
-[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance. [Stage 48](docs/STAGE_48.md) covers large progressive JPEGs, row recovery, animations and JPEG XL. [Stage 49](docs/STAGE_49.md) covers camera sensor modes, Capture One EIP and PNG performance on Apple silicon.
+[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance. [Stage 48](docs/STAGE_48.md) covers large progressive JPEGs, row recovery, animations and JPEG XL. [Stage 49](docs/STAGE_49.md) covers camera sensor modes, Capture One EIP and PNG performance on Apple silicon. [Stage 50](docs/STAGE_50.md) covers RAW colour, HDR checks, PDF support, damaged image recovery and WebP, animation and thumbnail performance on Apple silicon.
 
 ## Roadmap after 1.3.0
 
@@ -12,7 +12,7 @@ This branch keeps the full development tree for 1.4.4 and the roadmap for subseq
 
 ## Continue development
 
-1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage49-1.4.4 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
+1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage50-1.4.5 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
 2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.3 qualification report](docs/STAGE_48.md) and [build instructions](docs/RELEASE_1.4.3_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.

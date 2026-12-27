@@ -1,0 +1,216 @@
+[
+  {
+    "sha256": "83a6a0fea8090b56219777deaa8bf038b17c577d228f6cd9999835cbc230ae08",
+    "bytes": 140352,
+    "dimensions": "493x373",
+    "thumbnail_dimensions": [
+      "96x73",
+      "128x97",
+      "256x194",
+      "493x373",
+      "493x373"
+    ],
+    "source": "https://sembiance.com/fileFormatSamples/image/kodakK25/DC0002H.K25",
+    "holdout_mae": [
+      16.211,
+      16.128
+    ]
+  },
+  {
+    "sha256": "a45c1d9589d20e28cbe7087624db77d5f39633910ecc6412a55cf1bd7f986724",
+    "bytes": 140352,
+    "dimensions": "493x373",
+    "thumbnail_dimensions": [
+      "96x73",
+      "128x97",
+      "256x194",
+      "493x373",
+      "493x373"
+    ],
+    "source": "https://sembiance.com/fileFormatSamples/image/kodakK25/DC0003H.K25",
+    "holdout_mae": [
+      11.011,
+      10.556
+    ]
+  },
+  {
+    "sha256": "3c324bc78f6b20d9f7a81e3f339398ea3b52812249dd6b780bd6865d6df8e0d8",
+    "bytes": 140352,
+    "dimensions": "493x373",
+    "thumbnail_dimensions": [
+      "96x73",
+      "128x97",
+      "256x194",
+      "493x373",
+      "493x373"
+    ],
+    "source": "https://sembiance.com/fileFormatSamples/image/kodakK25/DC0004H.K25",
+    "holdout_mae": [
+      10.81,
+      9.993
+    ]
+  },
+  {
+    "sha256": "9b52a3e04ebb90d588dbe75c78225a55e912f357a830bda0558ce54aa9e7426f",
+    "bytes": 140352,
+    "dimensions": "493x373",
+    "thumbnail_dimensions": [
+      "96x73",
+      "128x97",
+      "256x194",
+      "493x373",
+      "493x373"
+    ],
+    "source": "https://sembiance.com/fileFormatSamples/image/kodakK25/DC0005H.K25",
+    "holdout_mae": [
+      10.319,
+      9.198
+    ]
+  },
+  {
+    "sha256": "9c58631db32908b282d5353ff2b12ee504df51be37ab6280935af258b280e57a",
+    "bytes": 77888,
+    "dimensions": "320x240",
+    "thumbnail_dimensions": [
+      "96x72",
+      "128x96",
+      "256x192",
+      "320x240",
+      "320x240"
+    ],
+    "source": "https://sembiance.com/fileFormatSamples/image/kodakK25/DC0007S.K25",
+    "holdout_mae": [
+      16.9,
+      16.28
+    ]
+  },
+  {
+    "sha256": "617a6e9936adfd1accda47a89d27e7b6163ae4dec132284175fa5c724db73948",
+    "bytes": 77888,
+    "dimensions": "320x240",
+    "thumbnail_dimensions": [
+      "96x72",
+      "128x96",
+      "256x192",
+      "320x240",
+      "320x240"
+    ],
+    "source": "https://sembiance.com/fileFormatSamples/image/kodakK25/DC0008S.K25",
+    "holdout_mae": [
+      17.959,
+      17.578
+    ]
+  },
+  {
+    "sha256": "9e3095dd20237d35117faaaf1c66e22d0c271ab931f60775b3538519b49f54aa",
+    "bytes": 57197852,
+    "dimensions": "5446x3624",
+    "thumbnail_dimensions": [
+      "96x72",
+      "128x96",
+      "256x192",
+      "512x384",
+      "1024x769"
+    ],
+    "source": "https://raw.pixls.us/getfile.php/1111/nice/Sigma%20-%20DP0%20Quattro.X3F",
+    "id": 1111,
+    "reference_changed_sites": 154020,
+    "cpv_changed_sites": 154020,
+    "absolute_error_sum": [
+      149417169,
+      10468736
+    ],
+    "preview": [
+      4816,
+      3616
+    ],
+    "preview_mae": [
+      7.618,
+      7.639
+    ]
+  },
+  {
+    "sha256": "c6823f88e7dae554d3ec951d2366aab4b9ba2f8d64ad2d93028b2f9c50c811f2",
+    "bytes": 65875572,
+    "dimensions": "6208x4160",
+    "thumbnail_dimensions": [
+      "96x64",
+      "128x85",
+      "256x171",
+      "512x341",
+      "1024x683"
+    ],
+    "source": "https://raw.pixls.us/getfile.php/2494/nice/Sigma%20-%20sd%20Quattro%20H%20-%203:2.X3F",
+    "id": 2494,
+    "reference_changed_sites": 162916,
+    "cpv_changed_sites": 162913,
+    "absolute_error_sum": [
+      82904038,
+      3181947
+    ],
+    "preview": [
+      6192,
+      4128
+    ],
+    "preview_mae": [
+      7.085,
+      7.023
+    ]
+  },
+  {
+    "sha256": "e89f40df6881bbf60a83e56eee92d04f71b89e9ff55d6ff5d498afd4590cfcb3",
+    "bytes": 54740948,
+    "dimensions": "5446x3624",
+    "thumbnail_dimensions": [
+      "96x64",
+      "128x85",
+      "256x171",
+      "512x341",
+      "1024x683"
+    ],
+    "source": "https://raw.pixls.us/getfile.php/5540/nice/Sigma%20-%20SIGMA%20dp2%20Quattro%20-%203:2.X3F",
+    "id": 5540,
+    "reference_changed_sites": 154020,
+    "cpv_changed_sites": 154020,
+    "absolute_error_sum": [
+      164090658,
+      7513550
+    ],
+    "preview": [
+      5424,
+      3616
+    ],
+    "preview_mae": [
+      10.2,
+      10.101
+    ]
+  },
+  {
+    "sha256": "bf26469746e5937ca4f9cfb34a022891f9c8518febd676355930b805b9307b48",
+    "bytes": 58232884,
+    "dimensions": "5446x3624",
+    "thumbnail_dimensions": [
+      "96x64",
+      "128x85",
+      "256x171",
+      "512x341",
+      "1024x683"
+    ],
+    "source": "https://raw.pixls.us/getfile.php/6756/nice/Sigma%20-%20sd%20Quattro%20-%203:2.X3F",
+    "id": 6756,
+    "reference_changed_sites": 122247,
+    "cpv_changed_sites": 122280,
+    "absolute_error_sum": [
+      71059815,
+      6673563
+    ],
+    "preview": [
+      5424,
+      3616
+    ],
+    "preview_mae": [
+      6.577,
+      6.248
+    ]
+  }
+]
