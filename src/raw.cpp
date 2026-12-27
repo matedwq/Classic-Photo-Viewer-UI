@@ -148,7 +148,8 @@ struct Lines {
         if(!s.delta_h.empty())black+=s.delta_h[ax];
         if(!s.delta_v.empty())black+=s.delta_v[ay];
         verify(black<s.white[c]);
-        auto raw=s.samples[(std::size_t(y)*s.width+x)*s.channels+c];
+        const auto index=(std::size_t(y)*s.width+x)*s.channels+c;
+        const double raw=s.floating.empty()?double(s.samples[index]):double(s.floating[index]);
         float v=float(std::clamp((raw-black)/(s.white[c]-black),0.,1.));
         if(s.emerald_gain!=1 && !(ax%2 || ay%2))v=float(v*s.emerald_gain);
         if(s.has_gains){
@@ -171,6 +172,10 @@ struct Lines {
     float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
     void load(unsigned y){
         auto p=line(y);
+        if(!s.floating.empty()){
+            for(unsigned x=s.left;x<s.right;++x)p[x]=level(x,y,0);
+            return;
+        }
         if(!levels.empty()){
             const auto input=s.samples.data()+std::size_t(y)*s.width;
             for(unsigned x=s.left;x<s.right;++x)p[x]=levels[input[x]];
@@ -478,7 +483,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
     if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(w)*h);
     // Use identical per-site rounding for repeated levels in calibrated Bayer data.
     std::vector<float> levels;
-    if(s.bayer&&!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
+    if(s.floating.empty()&&s.bayer&&!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
        s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
         const double black=s.black[0],range=s.white[0]-black;
         verify(range>0);
@@ -488,7 +493,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge){
     // Parallelize by sensor work, even for a small requested thumbnail.
     rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
         Lines samples(s);
-        const bool plain=s.bayer && !s.xtrans && !s.has_gains && s.black.size()==1 &&
+        const bool plain=s.floating.empty() && s.bayer && !s.xtrans && !s.has_gains && s.black.size()==1 &&
             s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty();
         if(plain)verify(s.white[0]>s.black[0]);
         for(unsigned j=begin;j<end;++j){
@@ -829,7 +834,7 @@ Image render(const Sensor &s, const Image *guide) {
     // Amortize the exact double-to-float normalization over the frame.
     // Keep per-site calibration for DNG gain maps, curves and RGBE.
     std::vector<float> levels;
-    if(s.bayer&&!diamond&&s.black.size()==1&&!s.has_gains&&s.emerald_gain==1&&
+    if(s.floating.empty()&&s.bayer&&!diamond&&s.black.size()==1&&!s.has_gains&&s.emerald_gain==1&&
        s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
         const double black=s.black[0],range=s.white[0]-black;
         verify(range>0);
@@ -839,7 +844,7 @@ Image render(const Sensor &s, const Image *guide) {
     // Two black levels per row, alternating with CFA phase. Keep the
     // same normalization and rounding as level() for every 16-bit input.
     std::vector<float> phases;
-    if(s.bayer&&!diamond&&!s.has_gains&&s.emerald_gain==1&&s.black.size()==4&&
+    if(s.floating.empty()&&s.bayer&&!diamond&&!s.has_gains&&s.emerald_gain==1&&s.black.size()==4&&
        s.black_w==2&&s.black_h==2&&s.delta_h.empty()&&s.delta_v.empty()&&
        s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
         phases.resize(4*65536);

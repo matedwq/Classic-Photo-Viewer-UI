@@ -7,7 +7,7 @@ foreach(line IN LISTS formats)
   string(APPEND CPV_EXTENSIONS "<string>${CMAKE_MATCH_1}</string>")
 endforeach()
 list(LENGTH formats n)
-if(NOT n EQUAL 240)
+if(NOT n EQUAL 241)
   message(FATAL_ERROR "Bundle extensions differ from the file registry: ${n}")
 endif()
 # Only this host-side icon generator runs during cross compilation.

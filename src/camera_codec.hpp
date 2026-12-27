@@ -26,8 +26,10 @@ inline void capture_levels(Sensor& s,std::string_view format,std::string_view mo
     // Alternate 12- and 14-bit NEFs can have identical geometry.
     const bool variable=format=="NEF"&&(model=="NIKON D800"||model=="NIKON D300"||
         model=="NIKON D3"||model=="NIKON D700"||model=="NIKON D850"||model=="NIKON Z 7"||
-        model=="NIKON D5300"||model=="NIKON Z fc");
+        model=="NIKON D5300"||model=="NIKON D810"||model=="NIKON D500"||
+        model=="NIKON D6"||model=="NIKON Z 6"||model=="NIKON Z 6_2"||model=="NIKON Z fc");
     if(variable&&s.depth==12&&profile_white==16383)s.black[0]*=.25;
+    if(variable&&s.depth==14&&profile_white==4095)s.black[0]*=4;
     s.white.fill(variable?(1u<<s.depth)-1:profile_white);
 }
 struct Data{

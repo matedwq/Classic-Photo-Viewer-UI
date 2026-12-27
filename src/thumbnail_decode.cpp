@@ -2,6 +2,7 @@
 #include "scene.hpp"
 #include "documents.hpp"
 #include "layers.hpp"
+#include "camera_package.hpp"
 #include "extra_formats.hpp"
 #include <cstring>
 #include "j2k.hpp"
@@ -646,6 +647,25 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         budget("Thumbnail encoded input budget");
     const auto edge=std::min(requested_edge,limits.output_edge);
     ThumbnailDecodeInfo info;Image image;
+    if(starts(bytes,{'P','K',3,4})){
+        layers::Archive zip{TiffInput(bytes)};
+        layers::CameraPackage package(zip);
+        if(!package.member.empty()){
+            if(package.entry.size>limits.input_bytes)budget("Thumbnail EIP member budget");
+            auto raw=package.original(zip);
+            // original() accepts only matching standalone camera signatures.
+            if(package.extension=="IIQ"){
+                try{
+                    auto result=tiff_image(raw,edge,limits,cancellation);
+                    result.info.format="EIP";
+                    return result;
+                }catch(const std::runtime_error&){cancellation.check();}
+            }
+            auto result=decode_thumbnail(raw,requested_edge,limits,cancellation,host);
+            result.info.format="EIP";
+            return result;
+        }
+    }
     if(alternative_raster(bytes)){
         auto d=extra_info(bytes);
         info.format=d.format;info.path="native-raster";
@@ -1424,6 +1444,62 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             const bool pdn=starts(b,{'P','D','N','3'});
             if(pdn||mdi||sai||rar||starts(b,{'P','K',3,4})){
                 auto requested=std::min(edge,limits.output_edge);
+                if(starts(b,{'P','K',3,4})){
+                    layers::Archive zip{TiffInput{length,&src,Source::read}};
+                    layers::CameraPackage package(zip);
+                    if(!package.member.empty()&&package.entry.size>=4096){
+                        // Offsets in a stored member are relative to the camera
+                        // file. Never let the preview reader cross its end.
+                        struct Member {
+                            Source* input;
+                            U start,size;
+                            View prefix,tail;
+                            static void read(void* ctx,U at,std::span<std::uint8_t> out){
+                                auto& m=*static_cast<Member*>(ctx);
+                                if(at>m.size||out.size()>m.size-at)invalid("Thumbnail EIP extent");
+                                if(m.input)Source::read(m.input,m.start+at,out);
+                                else{
+                                    if(at>=m.size-m.tail.size()){
+                                        std::copy_n(m.tail.data()+(at-(m.size-m.tail.size())),out.size(),out.data());
+                                    }else{
+                                        if(at>m.prefix.size()||out.size()>m.prefix.size()-at)
+                                            invalid("Thumbnail outside EIP preview window");
+                                        std::copy_n(m.prefix.data()+at,out.size(),out.data());
+                                    }
+                                }
+                            }
+                        } m{&src,package.offset,package.entry.size,{},{}};
+                        std::vector<std::uint8_t> prefix,tail;
+                        if(package.entry.method){
+                            const unsigned bound=package.extension=="IIQ"?65536u:4u<<20;
+                            auto input=zip.read(package.offset,std::min(bound,package.entry.packed));
+                            prefix=deflate::inflate_camera_member(input,std::min(bound,package.entry.size),true);
+                            m.input=nullptr;
+                            m.prefix=prefix;
+                        }
+                        std::array<std::uint8_t,4096> header{};
+                        Member::read(&m,0,header);
+                        TiffInput inner{m.size,&m,Member::read};
+                        if(package.extension=="IIQ"&&starts(header,{'I','I',42,0})&&
+                           starts(View(header).subspan(8),{'I','I','I','I','C','w','a','R'})){
+                            if(package.entry.method&&u32(header,4,true)>=prefix.size()){
+                                auto n=std::min(2u<<20,package.entry.packed);
+                                auto input=zip.read(package.offset+package.entry.packed-n,n);
+                                tail=layers::CameraPackage::preview_tail(input,std::min(4u<<20,package.entry.size));
+                                m.tail=tail;
+                            }
+                            auto result=tiff_image(inner,requested,limits,cancel);
+                            result.info.format="EIP";
+                            return result;
+                        }
+                        if(package.matches(header)){
+                            if(auto result=camera_stream(inner,header,requested,limits,cancel)){
+                                result->info.format="EIP";
+                                return std::move(*result);
+                            }
+                        }
+                    }
+                }
                 auto cover=[&]() -> std::optional<layers::Quick>{
                     TiffInput input{length,&src,Source::read};
                     if(pdn){

@@ -3,6 +3,7 @@
 #include "document_zip.hpp"
 #include "deflate.hpp"
 #include "layers.hpp"
+#include "camera_package.hpp"
 #include "png.hpp"
 #include <charconv>
 #include <map>
@@ -504,6 +505,28 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
 Scene archive(B b) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     auto format = a->format();
+    if(format.empty()){
+        auto package=std::make_shared<CameraPackage>(*a);
+        if(!package->member.empty()){
+            auto bytes=package->original(*a);
+            RawInfo info;
+            if(has_cr2_signature(bytes))info=cr2_info(bytes);
+            else if(has_dng_signature(bytes))info=dng_info(bytes);
+            else info=camera_info(bytes);
+            unsigned width=info.crop_width?info.crop_width:info.width;
+            unsigned height=info.crop_height?info.crop_height:info.height;
+            if(info.orientation>=5)std::swap(width,height);
+            Scene photo{{"EIP",width,height}};
+            // A stored member borrows the source. The captured package owns
+            // inflated bytes for the whole lifetime of a deferred render.
+            photo.draw=[package,bytes](unsigned,unsigned){
+                if(package->extension=="CR2")return decode_cr2(bytes);
+                if(package->extension=="DNG")return decode_dng(bytes);
+                return decode_camera(bytes);
+            };
+            return photo;
+        }
+    }
     if(format=="Procreate"){
         try{return procreate_canvas(a);}
         catch(const std::runtime_error&){return procreate(*a);}

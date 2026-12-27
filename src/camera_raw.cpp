@@ -425,6 +425,16 @@ struct Profile{
 constexpr Profile profiles[]{
 #include "camera_profiles.inc"
 };
+// Lumix bodies can change both the packed line width and the unused
+// columns when switching aspect ratio. Do not infer a sensor layout from
+// the embedded JPEG. A cropped mode must also match its packing and depth.
+struct CropMode {
+    Text model;
+    unsigned width,height,active,depth,version;
+};
+constexpr CropMode crops[]{
+#include "camera_crops.inc"
+};
 // Shared Sony word mask, restarted for each independent section.
 template<class Emit> void sony_words(Bytes bytes,unsigned key,Emit emit){
     std::array<unsigned,128> pad{};
@@ -1362,8 +1372,9 @@ struct Layout{
         }
         else if(info.format=="MRW")minolta(b);
         else parse_tiff(b);
-        const bool smallNef=info.format=="NEF"&&info.model=="NIKON D810"&&s.width==3680&&
-            s.height==2456&&s.depth==12&&p.packing==34713&&p.stream.size()==3ull*s.width*s.height;
+        const bool smallNef=info.format=="NEF"&&
+            ((info.model=="NIKON D810"&&s.width==3680&&s.height==2456)||
+             (info.model=="NIKON D4S"&&s.width==2464&&s.height==1640))&&s.depth==12&&p.packing==34713&&p.stream.size()==3ull*s.width*s.height;
         if(smallNef||(info.format=="NEF"&&info.model.starts_with("Nikon COOLSCAN "))){
             require(s.orientation>=1&&s.orientation<=8&&std::uint64_t(s.width)*s.height<=32u*1024*1024);
             info.width=info.crop_width=s.right=s.w=s.width;
@@ -1374,7 +1385,8 @@ struct Layout{
             s.white.fill(smallNef?16383:65535);s.black={0,0,0};
             if(smallNef){
                 s.camera.matrix=true;
-                s.camera.color[0]={.9369,-.3195,-.0791,-.4488,1.243,.2301,-.0893,.1796,.6872};
+                if(info.model=="NIKON D4S")s.camera.color[0]={.8598,-.2848,-.0857,-.5618,1.3606,.2195,-.1002,.1773,.7137};
+                else s.camera.color[0]={.9369,-.3195,-.0791,-.4488,1.243,.2301,-.0893,.1796,.6872};
             }
             return;
         }
@@ -1391,6 +1403,25 @@ struct Layout{
             if(info.format=="ARW"&&((a.phase=="422")!=(s.depth==16&&p.packing==7)))return false;
             return info.format==a.format&&info.model==a.model&&s.width==a.width&&s.height==a.height;
         });
+        Profile alternate{};
+        if(match==std::end(profiles)&&(info.format=="RW2"||info.format=="RWL")){
+            auto mode=std::find_if(std::begin(crops),std::end(crops),[&](const CropMode& c){
+                return c.width==s.width&&c.height==s.height&&c.version==p.version&&
+                       c.depth==s.depth&&c.model==info.model;
+            });
+            if(mode!=std::end(crops)){
+                auto original=std::find_if(std::begin(profiles),std::end(profiles),[&](const Profile& a){
+                    return a.format==info.format&&a.model==mode->model&&a.phase.size()==4;
+                });
+                if(original==std::end(profiles))unsupported();
+                alternate=*original;
+                alternate.width=s.width;
+                alternate.height=alternate.h=s.height;
+                alternate.x=alternate.y=0;
+                alternate.w=mode->active;
+                match=&alternate;
+            }
+        }
         if(match==std::end(profiles))unsupported();
         auto& a=*match;
         s.directional=a.phase.size()==4;
@@ -1778,7 +1809,7 @@ void Layout::unpack(){
                 s.samples[i]=uint16_t(s.depth==8?257*data[i]:strip.word(2*i));
             return;
         }
-        // D810 small NEF: two 12-bit luma samples followed by two
+        // Small NEF on D810 and D4S: two 12-bit luma samples followed by two
         // signed-offset chroma codes. Interpolate only within a row.
         // Nominal inverse response at 64-code intervals, measured against
         // a linear D810 reference. Tonality above the measured range is approximate.
@@ -1984,13 +2015,15 @@ void Layout::unpack(){
             p.version=(info.model=="NIKON 1 J1"||info.model=="NIKON 1 V1")?1:0;
             return nikon(s,p);
         }
-        // Some Z fc files carry Compression=34713 but no predictor
-        // metadata. Validate their exact packed 12-bit row footprint.
-        if(info.model=="NIKON Z fc"&&s.depth==12&&p.le&&s.width%2==0&&
-           data.size()==std::size_t(s.width/2)*3*s.height){
+        // Some Nikon bodies use Compression=34713 without predictor
+        // data for ordinary packed pairs. Accept only an exact payload
+        // with either tight rows or 16-byte row alignment.
+        const unsigned packed=s.width/2*3;
+        const unsigned stride=data.size()==std::size_t(packed)*s.height?packed:(packed+15)&~15u;
+        if(s.depth==12&&p.le&&s.width%2==0&&data.size()==std::size_t(stride)*s.height){
             rows(s.height,s.width,[&](unsigned begin,unsigned end){
                 for(unsigned y=begin;y<end;++y){
-                    auto q=data.data()+std::size_t(y)*s.width/2*3;
+                    auto q=data.data()+std::size_t(y)*stride;
                     auto dst=s.samples.data()+y*s.width;
                     for(unsigned x=0;x<s.width;x+=2,q+=3){
                         dst[x]=std::uint16_t(q[0]|((q[1]&15)<<8));

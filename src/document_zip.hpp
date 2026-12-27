@@ -81,6 +81,14 @@ struct Archive {
         }
         require(reader.data.empty());
     }
+    Size payload(Str name, const Item& e) const {
+        auto local = read(e.offset, 30);
+        require(le(local, 0) == 0x04034b50 && le(local, 8, 2) == e.method && le(local, 26, 2) == name.size());
+        require(text(read(Size(e.offset) + 30, name.size())) == name);
+        auto p = Size(e.offset) + 30 + name.size() + le(local, 28, 2);
+        require(p + e.packed <= start);
+        return p;
+    }
     Bytes get(Str name, Size limit) {
         auto it = entries.find(name);
         require(it != entries.end());
@@ -88,11 +96,7 @@ struct Archive {
         require(!(e.flags & 1) && (!e.method || e.method == 8) && e.size && e.size <= limit && e.size <= left &&
                 e.packed <= limit + 65536);
         left -= e.size;
-        auto local = read(e.offset, 30);
-        require(le(local, 0) == 0x04034b50 && le(local, 8, 2) == e.method && le(local, 26, 2) == name.size());
-        require(text(read(Size(e.offset) + 30, name.size())) == name);
-        auto p = Size(e.offset) + 30 + name.size() + le(local, 28, 2);
-        require(p + e.packed <= start);
+        auto p = payload(name, e);
         auto data = read(p, e.packed);
         if (e.method)
             data = deflate::inflate_raw(data, e.size);

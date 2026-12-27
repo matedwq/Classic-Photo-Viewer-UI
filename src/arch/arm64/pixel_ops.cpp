@@ -68,8 +68,16 @@ std::size_t sub(const std::uint8_t* src,std::uint8_t* dst,std::size_t n){
         if constexpr(Step*2<16)a=vaddq_u8(a,vextq_u8(zero,a,16-2*Step));
         if constexpr(Step*4<16)a=vaddq_u8(a,vextq_u8(zero,a,16-4*Step));
         if constexpr(Step*8<16)a=vaddq_u8(a,vextq_u8(zero,a,16-8*Step));
-        a=vaddq_u8(a,carry);
-        carry=vqtbl1q_u8(a,lanes);
+        // For complete pixels the last local prefix is independent
+        // of the previous vector. Only one add stays on the carry chain.
+        if constexpr(16%Step==0){
+            const auto delta=vqtbl1q_u8(a,lanes);
+            a=vaddq_u8(a,carry);
+            carry=vaddq_u8(carry,delta);
+        }else{
+            a=vaddq_u8(a,carry);
+            carry=vqtbl1q_u8(a,lanes);
+        }
         vst1q_u8(dst+x,a);
     }
     return x;
