@@ -1,5 +1,6 @@
 #pragma once
 #include "viewer_playback.hpp"
+#include "viewport.hpp"
 #include "avif_raster.hpp"
 #include "camera_raw.hpp"
 #include "cr2.hpp"
@@ -170,6 +171,7 @@ struct Media {
     std::vector<float> linear;
     std::shared_ptr<ViewerPlayback> animation;
     std::unique_ptr<ScenePlayback> book;
+    viewport::PageHistory history;
     std::shared_ptr<SvgPage> vector;
     std::vector<TiffPage> directories;
     Bytes tiff;
@@ -198,7 +200,18 @@ struct Media {
     void select(unsigned n,std::stop_token stop={}){
         if(n>=pages)throw std::runtime_error("Page outside document");
         std::shared_ptr<SvgPage> prepared;
-        if(book)still=book->page(n,&prepared);
+        if(book){
+            if(still.width && n==page)return;
+            auto entry=history.take(n);
+            Image next;
+            if(entry.overview.width){
+                next=std::move(entry.overview);
+                prepared=std::move(entry.page);
+            } else next=book->page(n,&prepared);
+            if(stop.stop_requested())throw std::runtime_error("Page request cancelled");
+            history.remember({page,std::move(still),std::move(vector),{},0,0,0});
+            still=std::move(next);
+        }
         else {
             const auto& p=directories.at(n);
             if(source){source->stop=stop;source->verify();}

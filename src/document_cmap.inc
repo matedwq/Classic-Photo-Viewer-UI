@@ -106,6 +106,48 @@ struct CharacterMap {
         return fallback;
     }
 };
+// PDF Differences use glyph names, not Unicode. Decode PDF name escapes
+// first and ignore alternate glyph suffixes only after the name is decoded.
+static U namedGlyph(S s) {
+    static constexpr S punctuation[]={
+        "space","exclam","quotedbl","numbersign","dollar","percent","ampersand","quotesingle",
+        "parenleft","parenright","asterisk","plus","comma","hyphen","period","slash",
+        "zero","one","two","three","four","five","six","seven","eight","nine",
+        "colon","semicolon","less","equal","greater","question","at"};
+    static constexpr S latin[]={
+        "Agrave","Aacute","Acircumflex","Atilde","Adieresis","Aring","AE","Ccedilla",
+        "Egrave","Eacute","Ecircumflex","Edieresis","Igrave","Iacute","Icircumflex","Idieresis",
+        "Eth","Ntilde","Ograve","Oacute","Ocircumflex","Otilde","Odieresis","multiply",
+        "Oslash","Ugrave","Uacute","Ucircumflex","Udieresis","Yacute","Thorn","germandbls",
+        "agrave","aacute","acircumflex","atilde","adieresis","aring","ae","ccedilla",
+        "egrave","eacute","ecircumflex","edieresis","igrave","iacute","icircumflex","idieresis",
+        "eth","ntilde","ograve","oacute","ocircumflex","otilde","odieresis","divide",
+        "oslash","ugrave","uacute","ucircumflex","udieresis","yacute","thorn","ydieresis"};
+    static constexpr S russian[]={
+        "A","Be","Ve","Ge","De","Ie","Zhe","Ze","Ii","Iishort","Ka","El","Em","En","O","Pe",
+        "Er","Es","Te","U","Ef","Ha","Tse","Che","Sha","Shcha","Hardsign","Yeru","Softsign","E","Yu","Ya","Io"};
+    static constexpr std::pair<S,U> other[]={
+        {"minus",8722},{"endash",8211},{"emdash",8212},{"bullet",8226},{"ellipsis",8230},
+        {"guillemotleft",171},{"guillemotright",187},{"quoteleft",8216},{"quoteright",8217},
+        {"quotedblleft",8220},{"quotedblright",8221},{"quotedblbase",8222},{"quotesinglbase",8218},
+        {"bracketleft",91},{"backslash",92},{"bracketright",93},{"asciicircum",94},{"underscore",95},
+        {"grave",96},{"braceleft",123},{"bar",124},{"braceright",125},{"asciitilde",126},
+        {"copyright",169},{"registered",174},{"degree",176},{"plusminus",177},{"paragraph",182},
+        {"section",167},{"Euro",8364},{"fi",64257},{"fl",64258},{"numero",8470},{"nonbreakingspace",160}};
+    if(s.empty() || s.size()>24)return 0;
+    if(s.ends_with("cyrillic")){
+        s.remove_suffix(8);
+        if(s.empty())return 0;
+        bool lower=s.front()>='a' && s.front()<='z';
+        for(U i=0;i<std::size(russian);++i)
+            if(s.front()==russian[i].front()+32*lower && s.substr(1)==russian[i].substr(1))
+                return (i==32?0x401:0x410+i)+32*lower+(i==32&&lower?48:0);
+    }
+    for(U i=0;i<std::size(punctuation);++i)if(s==punctuation[i])return 32+i;
+    for(U i=0;i<std::size(latin);++i)if(s==latin[i])return 192+i;
+    for(auto [name,ch]:other)if(s==name)return ch;
+    return 0;
+}
 struct FontCodes {
     struct Unit { U id, scalar; bool space; };
     const CharacterMap *encoding{}, *toUnicode{};

@@ -53,28 +53,86 @@ struct DC25 {
                             p,high?1:2,high?250:124);
         float curve[256];
         for (unsigned i=0;i<256;++i) curve[i]=std::sqrt(255.f*float(i));
-        for (unsigned y=0;y<h;++y) {
-            float sy=2.5f+(float(y)+.5f)*240.f/float(h);
-            Tap lines[2]={tap(sy,0,1,121),tap(sy,1,1,120)};
-            for (unsigned x=0;x<w;++x) {
-                float samples[4];
-                for (unsigned i=0;i<4;++i) {
-                    auto a=cols[2*x+(i&1)],b=lines[i/2];
-                    auto at=[&](unsigned j) {
-                        auto row=strip.data()+stride*j;
-                        float first=curve[row[a.a]];
-                        return first+a.f*(curve[row[a.b]]-first);
-                    };
-                    float first=at(b.a);
-                    samples[i]=first+b.f*(at(b.b)-first);
+        // Cache horizontally interpolated sensor lines. The two adjacent
+        // rows for either filter phase always fit in four consecutive slots.
+        std::array<std::array<float,986>,4> cache;
+        unsigned tags[4]={};
+        auto line=[&](unsigned j){
+            auto dst=cache[j%4].data();
+            if(tags[j%4]!=j){
+                const auto row=strip.data()+stride*j;
+                for(unsigned i=0;i<2*w;++i){
+                    auto t=cols[i];
+                    float a=curve[row[t.a]];
+                    dst[i]=a+t.f*(curve[row[t.b]]-a);
                 }
+                tags[j%4]=j;
+            }
+            return dst;
+        };
+        auto lines=[&](unsigned y){
+            float sy=2.5f+(float(y)+.5f)*240.f/float(h);
+            return std::array{tap(sy,0,1,121),tap(sy,1,1,120)};
+        };
+        auto interpolate=[&](unsigned x,const auto& taps,const auto& rows,float *samples){
+            for(unsigned i=0;i<4;++i){
+                unsigned col=2*x+(i&1),j=i&2;
+                float a=rows[j][col];
+                samples[i]=a+taps[j/2].f*(rows[j+1][col]-a);
+            }
+        };
+        auto transform=[&](unsigned k,const float *samples){
+            float v=matrix[k][4];
+            for(unsigned i=0;i<4;++i)v+=samples[i]*matrix[k][i];
+            return v;
+        };
+        for(unsigned y=0;y<h;++y){
+            auto t=lines(y);
+            std::array rows{line(t[0].a),line(t[0].b),line(t[1].a),line(t[1].b)};
+            for(unsigned x=0;x<w;++x){
+                float samples[4];
+                interpolate(x,t,rows,samples);
                 auto dst=out.pixels.data()+4*(y*w+x);
-                for (unsigned k=0;k<3;++k) {
-                    float v=matrix[k][4];
-                    for (unsigned i=0;i<4;++i) v+=samples[i]*matrix[k][i];
+                for(unsigned k=0;k<3;++k){
+                    float v=transform(k,samples);
                     dst[k]=std::uint8_t(std::clamp(v+.5f,0.f,255.f));
                 }
             }
+        }
+        // Compare area means, not individual high-frequency sensor sites,
+        // with the 80 x 60 camera reference. Only three global offsets are
+        // applied. The median suppresses misregistered edges and outliers.
+        if(!info.rgb_preview.empty()){
+            unsigned histogram[3][33]{};
+            for(unsigned y=0,top=0;y<60;++y){
+                unsigned bottom=top+h/60+(y<h%60);
+                for(unsigned x=0,left=0;x<80;++x){
+                    unsigned right=left+w/80+(x<w%80),n=(bottom-top)*(right-left);
+                    unsigned sum[3]{};
+                    for(unsigned j=top;j<bottom;++j){
+                        auto q=out.pixels.data()+4*(j*w+left);
+                        for(unsigned i=left;i<right;++i,q+=4)
+                            for(unsigned k=0;k<3;++k)sum[k]+=q[k];
+                    }
+                    for(unsigned k=0;k<3;++k){
+                        int diff=info.rgb_preview[3*(80*y+x)+2-k]-int((sum[k]+n/2)/n);
+                        ++histogram[k][16+std::clamp(diff,-16,16)];
+                    }
+                    left=right;
+                }
+                top=bottom;
+            }
+            int offset[3]{};
+            for(unsigned k=0;k<3;++k){
+                unsigned count=0;
+                for(int j=0;j<=32;++j){
+                    count+=histogram[k][j];
+                    if(count>=2400){offset[k]=j-16;break;}
+                }
+            }
+            for(size_t i=0;i<out.pixels.size();i+=4)
+                for(unsigned k=0;k<3;++k)
+                    out.pixels[i+k]=std::uint8_t(std::clamp(out.pixels[i+k]+offset[k],0,255));
         }
         return out;
     }

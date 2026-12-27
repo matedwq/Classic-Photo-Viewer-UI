@@ -127,11 +127,17 @@ struct Tree {
         return p->model;
     }
 };
-void read(B file, Output &o) {
-    check(file.size() >= 10 && file[5] == '1' && (file[4] == '1' || file[4] == '3' || file[4] == '4'));
-    U channels = file[4] - '0';
+bool animated(B b){
+    return b.size()>=10 && is(b,"FLIF") && (b[4]=='Q'||b[4]=='S'||b[4]=='T');
+}
+void read(B file, Output &o, Scene* movie=nullptr) {
+    check(file.size() >= 10 && file[5] == '1' &&
+          (animated(file) || file[4]=='1' || file[4]=='3' || file[4]=='4'));
+    U channels = file[4]&15;
     Cursor r{file, 6};
     U w = 1 + r.var(), h = 1 + r.var();
+    U frames=animated(file)?2+r.var():1;
+    check(frames<=1024 && (!animated(file)||frames>=2) && w && h);
     for (U i = 0;; i++) {
         check(i < 256);
         U tag = r.word(1);
@@ -141,11 +147,22 @@ void read(B file, Output &o) {
         r.take(3);
         r.take(r.var());
     }
-    check(size_t(w) * h <= 16u * 1024 * 1024);
+    check(size_t(w) * h <= 16u * 1024 * 1024 / frames);
     if (!o.init("FLIF", w, h))
         return;
     Decoder d(file.subspan(r.pos));
     bool skip = channels == 4 && d.bit();
+    if(frames>1){
+        U loops=U(d.uniform(100));
+        std::vector<U> delays(frames);
+        for(auto &ms:delays)ms=U(d.uniform(60000));
+        if(movie){
+            movie->info=o.info;
+            movie->frames=frames;
+            movie->plays=loops;
+            movie->delay=[ms=std::move(delays)](unsigned i){return ms.at(i);};
+        }
+    }
     check(!d.bit());
     std::array<Range, 4> lim{};
     std::array<std::vector<int>, 4> compact;
@@ -211,15 +228,18 @@ void read(B file, Output &o) {
             props[n++] = {-diff, diff};
         if (diff)
             trees[c].parse(d, props, n);
-        planes[c].assign(size_t(w) * h, int16_t(lim[c].low));
+        planes[c].assign(size_t(w) * h * frames, int16_t(lim[c].low));
     }
     for (U c : {3u, 0u, 1u, 2u}) {
         if (c >= channels || lim[c].low == lim[c].high)
             continue;
         auto &p = planes[c];
+        // Arithmetic contexts are shared across frames, spatial neighbours
+        // are confined to the current frame. FLIF interleaves by scanline.
         for (U y = 0; y < h; ++y)
+          for (U frame=0;frame<frames;++frame)
             for (U x = 0; x < w; ++x) {
-                size_t i = size_t(y) * w + x;
+                size_t i = (size_t(frame)*h+y)*w+x;
                 Range range = lim[c];
                 int props[10]{}, n = 0;
                 if (c < 3) {
@@ -278,12 +298,18 @@ void read(B file, Output &o) {
     auto feed = [&](byte v) { crc = (crc >> 8) ^ lut[(crc ^ v) & 255]; };
     // Keep only the final row during opaque thumbnail conversion. Reuse
     // the consumed predictor planes for the planar checksum pass.
-    OpaqueRows rows(o);
+    std::vector<Image> images;
+    if(movie)images.reserve(frames);
+    for(U f=0;f<((movie||checksum)?frames:1u);++f){
+    const auto base=size_t(f)*w*h;
+    Output temp{o.info,{},true,o.edge};
+    auto &out=f?temp:o;
+    OpaqueRows rows(out);
     rows.start(channels != 4);
     for (U y = 0; y < h; ++y) {
         auto dst = rows.line(y);
         for (U x = 0; x < w; ++x) {
-            size_t i = size_t(y) * w + x;
+            size_t i = base+size_t(y) * w + x;
             int values[4] = {0, 0, 0, 255};
             for (U c = 0; c < channels; c++)
                 values[order[c]] = planes[c][i] + (subtract && c > 0 && c < 3 ? planes[0][i] : 0);
@@ -321,11 +347,23 @@ void read(B file, Output &o) {
     if (checksum) {
         for (U c = 1; c < channels; c++)
             for (size_t i = 0; i < size_t(w) * h; i++) {
-                feed(byte(planes[c][i]));
+                feed(byte(planes[c][base+i]));
                 if (c == 1 || c == 2)
                     feed(0);
             }
-        check(~crc == expected);
     }
+    if(movie)images.push_back(std::move(out.im));
+    }
+    if(checksum)check(~crc==expected);
+    if(movie){
+        auto surfaces=std::make_shared<const std::vector<Image>>(std::move(images));
+        movie->draw=[surfaces](U i,U){return surfaces->at(i);};
+    }
+}
+Scene sequence(B b){
+    Scene movie;
+    Output out{{},{},true,0};
+    read(b,out,&movie);
+    return movie;
 }
 } // namespace flif

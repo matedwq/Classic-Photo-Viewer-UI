@@ -150,7 +150,9 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
     auto scale = get(mdhd, mdhd[0] ? 20 : 12);
     require(scale != 0);
     auto elst = child(child(trak, "edts"), "elst");
-    struct Edit {std::uint64_t start,length;unsigned rate=65536;};
+    struct Edit {std::uint64_t start,length;unsigned rate=65536;bool reverse=false;};
+    unsigned lead=0;
+    std::uint64_t playLength=0;
     std::vector<Edit> edits;
     if (!elst.empty()&&!poster) {
         unsigned count = get(elst, 4);
@@ -162,9 +164,17 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             unsigned offset = 8 + i * (field * 2 + 4);
             auto length = wideFields ? wide(elst, offset) : get(elst, offset);
             auto start = wideFields ? wide(elst, offset + field) : get(elst, offset + field);
-            const unsigned rate=get(elst,offset+2*field);
+            const auto code=get(elst,offset+2*field);
+            const bool reverse=hevc&&code==0xffff0000u;
+            const unsigned rate=reverse?65536:code;
             require(length && length <= UINT64_MAX - segment && rate>=4096 && rate<=16*65536);
             segment += length;
+            if (hevc && !i && start==(wideFields?UINT64_MAX:UINT32_MAX)) {
+                // The viewer holds the initial image through a leading empty edit.
+                require(movieScale && count>1 && code==65536 && length<=3600ull*movieScale);
+                lead=unsigned((length*1000+movieScale/2)/movieScale);
+                continue;
+            }
             require(start <= (wideFields ? std::uint64_t(INT64_MAX) : INT32_MAX));
             // Media timestamps and movie durations have different scales.
             // Keep the usual complete, zero-origin track when mvhd is absent.
@@ -179,7 +189,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
                 ticks=(ticks*rate+32768)/65536;
             }
             require(ticks && ticks <= UINT64_MAX - start);
-            edits.push_back({start, ticks,rate});
+            edits.push_back({start,ticks,rate,reverse});
         }
         if (elst[3] & 1) {
             auto tkhd = child(trak, "tkhd");
@@ -188,8 +198,15 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             if (duration == (tkhd[0] ? UINT64_MAX : UINT32_MAX) || duration == INT64_MAX)
                 track.plays = 0;
             else {
-                require(duration && duration % segment == 0);
-                track.plays = duration / segment;
+                if (hevc && duration && duration % segment) {
+                    // A finite looping edit can finish partway through its last play.
+                    require(movieScale && duration<=3600ull*movieScale && duration/segment<1024);
+                    playLength=(duration*1000+movieScale/2)/movieScale;
+                    require(playLength>0);
+                } else {
+                    require(duration && duration % segment == 0);
+                    track.plays = duration / segment;
+                }
             }
         }
     }
@@ -258,6 +275,9 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
         // Decode dependencies in storage order. Apply edits and durations
         // only after sorting a contiguous composition timeline.
         auto pts=[&](unsigned i){return std::int64_t(starts[i])+shifts[i];};
+        // The reserved signed composition offset marks a decode-only sample.
+        if(hevc) std::erase_if(display,[&](unsigned i){return shifts[i]==INT32_MIN;});
+        require(!display.empty());
         std::ranges::sort(display,{},pts);
         require(pts(display.front())>=0);
         std::vector<std::uint64_t> ordered{std::uint64_t(pts(display.front()))};
@@ -274,7 +294,8 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
         require(edit.start < starts.back());
         std::uint64_t time=0;
         const auto origin=previous;
-        for (unsigned j = 0; j < n; ++j) {
+        for (unsigned step=0; step<display.size(); ++step) {
+            const unsigned j=edit.reverse?unsigned(display.size())-step-1:step;
             auto begin = std::max(edit.start, starts[j]);
             auto end = std::min(edit.start + edit.length, starts[j + 1]);
             if (begin >= end)
@@ -288,7 +309,21 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
             previous = ms;
         }
     }
-    require(!track.order.empty());
+    require(!track.order.empty() && track.delays.front()<=3600000-lead);
+    track.delays.front()+=lead;
+    if(playLength){
+        auto indices=std::move(track.order), delays=std::move(track.delays);
+        track.order.clear();
+        track.delays.clear();
+        for(unsigned i=0;playLength;i=(i+1)%unsigned(indices.size())){
+            require(track.order.size()<1024);
+            unsigned ms=unsigned(std::min<std::uint64_t>(delays[i],playLength));
+            track.order.push_back(indices[i]);
+            track.delays.push_back(ms);
+            playLength-=ms;
+        }
+        track.plays=1;
+    }
     auto map = child(table, "stsc"), offsets = child(table, "stco");
     auto co64 = child(table, "co64");
     require(bool(co64.data()) != bool(offsets.data()));

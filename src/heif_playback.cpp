@@ -147,8 +147,9 @@ struct Timeline {
             auto kind=get(child(media,"hdlr"),8);
             if((kind!=fourcc('p','i','c','t')&&kind!=fourcc('v','i','d','e'))||
                child(ref,"auxl").data()||child(ref,"thmb").data())continue;
-            if(poster&&!track.samples.empty())continue;
-            require(track.samples.empty());
+            // Alternative picture tracks are separate presentations. Keep the
+            // first primary track, consistently for thumbnails and playback.
+            if(!track.samples.empty())continue;
             track=read_track(trak,media,data,scale,true,poster);
             auto desc=child(child(child(media,"minf"),"stbl"),"stsd");
             require(desc.size()>=94&&get(desc,8)==desc.size()-8);

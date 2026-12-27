@@ -976,7 +976,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                 image=decode_heif_image(bytes,typed,primary,workers);
             }
         }
-    }else if(scene_signature(bytes)){
+    }else if(scene_signature(bytes) && std::memcmp(bytes.data(),"FLIF",4)!=0){
         cancellation.check();
         auto scene=docs::thumbnail_scene(bytes);
         info.format=scene.info.format;info.path="native-raster";

@@ -16,7 +16,7 @@
 | 41 | [1.3.6](STAGE_41.md) | Layered artwork and full-resolution compositing |
 | 42 | [1.3.7](STAGE_42.md) | Rare camera, still image and 2D drawing formats |
 | 43 | [1.3.8](STAGE_43.md) | Scientific images, medical images and textures |
-| 44 | 1.3.9 | Documents, scanned pages and sharp zoom |
+| 44 | [1.3.9](STAGE_44.md) | Documents, scanned pages and sharp zoom |
 | 45 | 1.4.0 | CPU and memory optimisation, navigation and [optional CPV-3](#benchmark-suite-selection) |
 
 ## Starting point
@@ -76,6 +76,8 @@ Investigate EIP, K25, BAY, CAP, OBM, PTX, PXN and RWZ using verified camera samp
 Extend FITS and XISF for astrophotography, DICOM, NIfTI, microscopy and JPEG-LS for multidimensional images, and DDS, ASTC, KTX2 and Basis Universal for textures. Investigate ECW, MrSID and WSQ specifications, sample availability and implementation rights before committing to support.
 
 ### 44 · Documents and scans
+
+[Implementation, tests, performance and limits](STAGE_44.md) · [Stage branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage44-1.3.9)
 
 Improve PDF fonts, encodings, transparency and gradients. Check DjVu, XPS, EPS, PS and JBIG2 with bounded parsing and rendering. Cache pages and redraw the visible region at the requested scale in the background, retaining the current image until the replacement is ready. Page Up and Page Down turn pages. Left and Right arrows and the Previous and Next buttons navigate files.
 
