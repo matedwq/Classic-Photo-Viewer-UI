@@ -1,0 +1,53 @@
+name: Stage 45 Apple first display
+on:
+  push:
+    branches: ['stage45-1.4.0']
+    paths: ['.github/workflows/stage45-paint.yml','tools/stage45_paint.cpp']
+permissions:
+  contents: read
+jobs:
+  paint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Build native viewers with timing entry point
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          for tree in new old; do
+            ref="$GITHUB_SHA"
+            if [ "$tree" = old ]; then ref=af5893376fbf108724bbdb9898d23f55b84bb9cefe53505fdfd69f974a467940; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$ref"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            dir="$tree/ports/macos-arm64"
+            mv "$dir/main.cpp" "$dir/viewer.cpp"
+            cp new/tools/stage45_paint.cpp "$dir/main.cpp"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target ClassicPhotoViewer
+          done
+      - name: Measure both launch orders through first AppKit display
+        run: |
+          set -euo pipefail
+          exe=out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          "new/$exe" --prepare
+          for tree in old new; do
+            "$tree/$exe" sample-0
+          done
+          for id in 0 4 6 7 9 11 13; do
+            for tree in old new new old new old old new; do
+              "$tree/$exe" "sample-$id" > result.txt
+              grep '^paint ' result.txt | sed "s/^/$tree /" >> times.txt
+            done
+          done
+          test "$(wc -l < times.txt)" -eq 56
+          cat times.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paint-${{ matrix.os }}
+          path: times.txt
+          retention-days: 7

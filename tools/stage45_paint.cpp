@@ -1,0 +1,39 @@
+// Test-only entry point in a disposable macOS checkout. The normal AppKit
+// UI, open worker and drawing code are compiled into the same translation unit.
+#define main viewer_entry_point
+#include "viewer.cpp"
+#undef main
+#include "benchmark_encode.hpp"
+#include "benchmark_data.hpp"
+
+int main(int argc,char** argv)try{
+    using namespace cpv::mac;
+    const auto start=Clock::now();
+    if(argc!=2)return 2;
+    if(std::string_view(argv[1])=="--prepare"){
+        for(auto i:{0u,4u,6u,7u,9u,11u,13u}){
+            auto data=cpv::bench::encode::make(i);
+            if(data.size()!=cpv::bench::sizes[i])return 3;
+            std::ofstream out("sample-"+std::to_string(i),std::ios::binary);
+            out.write(reinterpret_cast<const char*>(data.data()),data.size());
+            out.close();
+            if(!out)return 4;
+        }
+        return 0;
+    }
+    Pool pool;
+    build();
+    auto& s=ui();
+    send(s.app,"finishLaunching");
+    const auto request=Clock::now();
+    open_file(fs::absolute(argv[1]));
+    while(!s.front.image&&s.busy&&Clock::now()-start<30s)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,.001,true);
+    if(!s.front.image||!s.front.width||!s.front.height)return 5;
+    send(s.view,"display");
+    const auto end=Clock::now();
+    auto ms=[&](auto t){return std::chrono::duration<double,std::milli>(end-t).count();};
+    std::cout<<"paint "<<argv[1]<<" "<<s.front.width<<" "<<s.front.height<<" "
+             <<ms(start)<<" "<<ms(request)<<std::endl;
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 6;}
