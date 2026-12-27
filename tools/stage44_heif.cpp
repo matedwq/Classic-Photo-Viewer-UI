@@ -2,6 +2,7 @@
 // The fixture path is local and never included in the results.
 #include "thumbnail_decode.hpp"
 #include "heif_playback.hpp"
+#include "png.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -24,7 +25,7 @@ struct Reader final:cpv::ThumbnailInputStream {
 };
 }
 int main(int argc,char** argv)try{
-    if(argc!=2)return 2;
+    if(argc!=2&&argc!=3)return 2;
     std::ifstream f(argv[1],std::ios::binary);
     Reader r;r.b.assign(std::istreambuf_iterator<char>(f),{});
     for(unsigned edge:{96,128,256,512,1024}){
@@ -35,14 +36,17 @@ int main(int argc,char** argv)try{
         const auto& b=candidate.bitmap;
         if(a.width!=b.width||a.height!=b.height||a.has_alpha!=b.has_alpha||
            a.pixels!=b.pixels||candidate.info.path!=reference.info.path)return 3;
+        if(argc==3)std::cout<<a.width<<" "<<a.height<<" "<<cpv::image_crc32(a.pixels)<<" ";
         std::cout<<edge<<" "<<r.total<<" "<<r.b.size()<<" "<<candidate.info.path<<"\n";
     }
     if(cpv::heif_timed(r.b)){
         cpv::HeifPlayback play(r.b);
         for(unsigned n=0;n<1024;++n){
             if(!play.delay_ms()||play.image().pixels.empty())return 4;
+            if(argc==3)std::cout<<play.image().width<<" "<<play.image().height<<" "<<cpv::image_crc32(play.image().pixels)<<" ";
             std::cout<<"frame "<<play.index()<<" "<<play.delay_ms()<<"\n";
             if(!play.advance()||play.completed_plays())break;
+            if(n==1023)return 5;
         }
     }
     return 0;

@@ -64,14 +64,23 @@ Image compose_heif_grid(const HeifGrid& g,std::span<const Image> tiles){
     }
     return out;
 }
-Image heif_crop(Image im,const HeifAperture& a){
-    check(im);
+HeifWindow heif_window(unsigned width,unsigned height,const HeifAperture& a){
+    if(width>65536||height>65536)fail("HEIF aperture dimensions");
     if(!a.width_d||!a.height_d||!a.width_n||!a.height_n||
        a.width_n%a.width_d||a.height_n%a.height_d)
         fail("HEIF unsupported/nonintegral clap extent");
     unsigned w=a.width_n/a.width_d,h=a.height_n/a.height_d;
-    unsigned x=crop_start(im.width,w,a.horizontal_n,a.horizontal_d),
-             y=crop_start(im.height,h,a.vertical_n,a.vertical_d);
+    return {crop_start(width,w,a.horizontal_n,a.horizontal_d),
+            crop_start(height,h,a.vertical_n,a.vertical_d),w,h};
+}
+Image heif_crop(Image im,const HeifAperture& a){
+    const auto rect=heif_window(im.width,im.height,a);
+    return heif_crop_window(std::move(im),rect);
+}
+Image heif_crop_window(Image im,HeifWindow rect){
+    check(im);
+    const auto [x,y,w,h]=rect;
+    if(!w||!h||w>im.width||h>im.height||x>im.width-w||y>im.height-h)fail("HEIF crop bounds");
     // Destination never follows source; compact the owned buffer in place.
     if(w==im.width&&h==im.height)return im;
     for(unsigned j=0;j<h;++j)

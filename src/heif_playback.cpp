@@ -3,6 +3,7 @@
 #include "bmff_track.hpp"
 #include "hevc_cabac.hpp"
 #include "hevc_levels.hpp"
+#include "hevc_intra_prediction.hpp"
 #include "decode_policy.hpp"
 #include <bit>
 #include <future>
@@ -18,6 +19,7 @@ bool heif_timed(std::span<const std::uint8_t> b){
 namespace {
 using namespace bmff_track;
 #include "hevc_prediction.inc"
+#include "hevc_inter.inc"
 // A repeat needs no separate surface. For explicit inter blocks, keep
 // only the operations that actually change the decoded reference.
 void check_prediction(const HevcPicture& pic,std::vector<InterBlock>& changes,bool movedReference){
@@ -162,6 +164,20 @@ struct Timeline {
             const auto props=desc.subspan(94);
             auto hv=child(props,"hvcC");require(!hv.empty());
             config=std::get<HevcConfig>(property(hv,fourcc('h','v','c','C')));
+            // Some bursts store their initial IDR as the primary still.
+            // Only a grouped burst with an exact decoder configuration and
+            // an explicit missing POC 0 can borrow it. Never scan mdat gaps.
+            if(track.predictive&&!track.samples.empty()){
+                B group;
+                for(const auto& box:parse_bmff(b).meta_children)
+                    if(box.type==fourcc('g','r','p','l'))
+                        group=child(b.subspan(box.payload_offset,box.payload_size),"brst");
+                if(group.size()==16&&get(group,0)==0&&get(group,8)==1){
+                    auto tk=child(trak,"tkhd");
+                    if(!tk.empty()&&get(group,12)==get(tk,tk[0]?20:12))
+                        link_burst(b,hv);
+                }
+            }
             if(auto col=child(props,"colr");!col.empty()){
                 auto c=std::get<HeifColor>(property(col,fourcc('c','o','l','r')));
                 if(c.type==fourcc('n','c','l','x'))nclx=c;else icc=c;
@@ -180,8 +196,33 @@ struct Timeline {
             throw HeifUnsupported("HEIF sample geometry or format");
         return pic;
     }
+    void link_burst(B b,B hv){
+        const auto first=picture(b,0,64u*1024*1024);
+        const auto& h=first.slices.front().header;
+        if(h.type==2)return;
+        require(h.type==1&&h.poc&&h.reference_deltas.size()==1&&h.reference_deltas.front()==-int(h.poc));
+        auto data=parse_heif_typed(b);
+        const auto id=data.graph.items.primary_id;
+        const auto* still=data.graph.items.find(id);
+        require(still&&still->extents.size()==1&&still->type==fourcc('h','v','c','1'));
+        const auto props=select_heif_direct(data,id);
+        bool same=false;
+        for(const auto& a:data.graph.associations)if(a.item_id==id&&a.property_index){
+            const auto& box=data.graph.properties.at(a.property_index-1);
+            if(box.type==fourcc('h','v','c','C'))
+                same=std::ranges::equal(hv,b.subspan(box.payload_offset,box.payload_size));
+        }
+        const auto e=still->extents.front();
+        require(same&&b.data()+e.offset+e.size<=track.samples.front().data());
+        track.samples.insert(track.samples.begin(),b.subspan(e.offset,e.size));
+        const auto base=picture(b,0,64u*1024*1024);
+        const auto nal=base.slices.front().nal.type;
+        require((nal==19||nal==20)&&base.slices.front().header.type==2);
+        validate_heif_direct_geometry(props,base.sps.core.prefix);
+        for(auto& i:track.order)++i; // reference only, no new display time
+    }
     std::vector<unsigned> sources;
-    struct Transition {unsigned parent;std::array<HevcWeight,3> weights;std::vector<InterBlock> blocks;bool moved{};};
+    struct Transition {unsigned parent;std::array<HevcWeight,3> weights;std::vector<InterBlock> blocks;bool moved{},reconstruct{};};
     std::vector<Transition> transitions;
     void index_sources(B b){
         struct Ref {int poc;unsigned source;};
@@ -216,7 +257,16 @@ struct Timeline {
             transitions.push_back({source,h.weights,{}});
             if(h.type<2){
                 auto& change=transitions.back();
-                check_prediction(pic,change.blocks,transitions[source].moved);
+                // Retain the compact repeat/DC representation when possible.
+                // A later B picture may refer to two identical source frames.
+                try{
+                    check_prediction(pic,change.blocks,transitions[source].moved);
+                }catch(const HeifUnsupported&){
+                    if(!PredictivePicture::supported(pic)||transitions[source].parent!=source)throw;
+                    change.blocks.clear();
+                    change.moved=change.reconstruct=true;
+                    source=i;
+                }
                 operations+=change.blocks.size();
                 if(operations>(1u<<20))throw HeifUnsupported("HEIF inter block budget");
                 if(!change.blocks.empty()){
@@ -241,7 +291,11 @@ struct Timeline {
             }
         }
     }
-    Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers)const{
+    // One decoder at a time per stream. The next frame is requested only
+    // after consuming the pending future. Keep one immutable key picture.
+    std::optional<HevcVisiblePicture> anchor;
+    unsigned anchorId{};
+    Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers){
         std::vector<unsigned> chain;
         if(!sources.empty()){
             i=sources.at(i);
@@ -252,11 +306,26 @@ struct Timeline {
         }
         auto pic=picture(b,i,limit);
         if(pic.slices.front().header.type!=2)throw HeifUnsupported("HEIF dependent poster");
-        auto image=reconstruct_hevc_visible(pic);
+        HevcVisiblePicture image;
+        const HevcVisiblePicture* input=&image;
+        if(!sources.empty()&&std::uint64_t(width)*height<=(32u<<20)){
+            if(!anchor||anchorId!=i){
+                anchor.reset();
+                anchor=reconstruct_hevc_visible(pic);
+                anchorId=i;
+            }
+            input=&*anchor;
+        }else image=reconstruct_hevc_visible(pic);
         // Integer sample prediction commutes with cropping. Stay in native
         // YCbCr and round and clip at every reference boundary, before RGB.
         for(auto it=chain.rbegin();it!=chain.rend();++it){
             const auto& change=transitions[*it];
+            if(change.reconstruct){
+                image=PredictivePicture(picture(b,*it,limit),*input).decode();
+                input=&image;
+                continue;
+            }
+            if(input!=&image){image=*input;input=&image;}
             if(!change.blocks.empty())predict(image,change.blocks);
             for(unsigned c=0;c<3;++c){
                 const auto w=transitions[*it].weights[c];
@@ -267,7 +336,7 @@ struct Timeline {
                     v=std::uint16_t(std::clamp(((int(v)*w.scale+round)>>w.shift)+off,0,max));
             }
         }
-        return render_heif_srgb(image,resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr),
+        return render_heif_srgb(*input,resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr),
                                 b,icc?&*icc:nullptr,workers);
     }
 };
@@ -281,7 +350,7 @@ struct HeifPlayback::Stream {
     Timeline timeline;
     std::future<Image> pending;
     explicit Stream(B b):timeline(b){}
-    Image decode(std::size_t i)const{
+    Image decode(std::size_t i){
         return timeline.frame(storage,timeline.track.order.at(i),64u*1024*1024,4);
     }
 };

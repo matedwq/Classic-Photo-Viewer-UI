@@ -19,6 +19,9 @@ struct HeifDirectProperties {
 struct HeifUnsupported : std::runtime_error {using std::runtime_error::runtime_error;};
 // Shared property selection only; caller must validate item dependencies.
 HeifDirectProperties select_heif_image_properties(const HeifTyped& typed,std::uint32_t id,bool grid);
+// Extract the clean aperture in source coordinates, leaving rotations and
+// reflections to be applied to the selected region after resampling.
+HeifWindow take_heif_window(unsigned width,unsigned height,HeifDirectProperties& props);
 Image apply_heif_transforms(Image image,const HeifDirectProperties& props);
 // Select one direct hvc1 item. No derived/auxiliary composition yet.
 HeifDirectProperties select_heif_direct(const HeifTyped& typed,std::uint32_t id);

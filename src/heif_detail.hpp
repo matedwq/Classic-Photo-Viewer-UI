@@ -10,6 +10,7 @@ class HeifGridDetail final : public PhotoDetail {
     std::vector<std::uint8_t> bytes;
     HeifTyped typed;
     HeifGridPlan plan;
+    HeifWindow window;
     unsigned tw{},th{};
 public:
     explicit HeifGridDetail(std::vector<std::uint8_t>& input,unsigned expectedWidth,unsigned expectedHeight):typed(parse_heif_for_display(input)){
@@ -20,7 +21,8 @@ public:
         plan=select_heif_grid(input,typed,id,true);
         const auto tile=select_heif_image_properties(typed,plan.tiles.front(),false);
         tw=tile.spatial->width;th=tile.spatial->height;
-        width=plan.grid.width;height=plan.grid.height;
+        window=take_heif_window(plan.grid.width,plan.grid.height,plan.properties);
+        width=window.width;height=window.height;
         for(auto* t:plan.properties.transforms){
             if(auto* r=std::get_if<HeifRotation>(t);r&&(r->quarter_turns_ccw&1))
                 std::swap(width,height);
@@ -34,8 +36,7 @@ public:
     Image region(unsigned x,unsigned y,unsigned w,unsigned h,std::stop_token stop={})const override{
         if(stop.stop_requested()||!w||!h||w>width||h>height||x>width-w||y>height-h)
             throw std::runtime_error("HEIF detail bounds");
-        // Invert the ordered transforms on a half-open rectangle. Overview
-        // validation has already excluded clean apertures and alpha.
+        // Invert orientation within the clean aperture before adding its origin.
         unsigned W=width,H=height;
         for(auto it=plan.properties.transforms.rbegin();it!=plan.properties.transforms.rend();++it){
             if(auto* r=std::get_if<HeifRotation>(*it)){
@@ -48,6 +49,8 @@ public:
                 if(m->axis)x=W-x-w;else y=H-y-h;
             }
         }
+        x+=window.x;y+=window.y;
+        W=plan.grid.width;H=plan.grid.height;
         // Two extra samples retain the global chroma interpolation footprint.
         // Tile origins are multiples of four, preserving the original phase.
         const unsigned col=(x>2?x-2:0)/tw,row=(y>2?y-2:0)/th;

@@ -13,7 +13,7 @@ Bytes inflate_zlib_member(View input,std::size_t expected);
 // Strict streaming sink for large static rasters. Each callback receives a
 // complete row. The caller must discard the result on any error (including Adler).
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
-                       const std::function<void(View)>& row);
+                       const std::function<void(View)>& row,bool allowWorker=false);
 // Complete RFC 1950 stream of unknown size, with a strict output ceiling.
 Bytes inflate_raw_bounded(View input,std::size_t limit);
 Bytes inflate_zlib_bounded(View input,std::size_t limit);

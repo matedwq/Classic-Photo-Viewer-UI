@@ -532,7 +532,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         ++y;
         prev.swap(current);
       };
-      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume);
+      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native);
       else while(y<pass.h){consume(View(filtered).subspan(offset,row+1));offset+=row+1;}
     }
     if(offset!=filtered.size())bad();

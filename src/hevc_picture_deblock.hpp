@@ -9,6 +9,7 @@ public:
     HevcDeblockMap(unsigned width,unsigned height,unsigned depth);
     void set_cu_qp(unsigned x,unsigned y,unsigned log2_size,int qp);
     void restrict_ctu(unsigned x,unsigned y,unsigned side,unsigned mask);
+    void set_prediction_edge(unsigned x,unsigned y,bool vertical,unsigned strength);
     void mark_tu(unsigned x,unsigned y,unsigned log2_size);
     void mark_lossless(unsigned x,unsigned y,unsigned log2_size);
     bool lossless(unsigned x,unsigned y) const;

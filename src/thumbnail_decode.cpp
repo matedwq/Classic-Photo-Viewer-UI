@@ -538,7 +538,7 @@ bool large_heif(const HeifTyped& h,std::uint32_t id,const ThumbnailLimits& limit
     auto w=p.spatial->width,y=p.spatial->height;
     if(U(w)*y<=limits.source_pixels||U(w)*y>48u*1024*1024||
         select_heif_alpha(h,id,bytes))return false;
-    for(auto* v:p.transforms)if(std::holds_alternative<HeifAperture>(*v))return false;
+    (void)take_heif_window(w,y,p);
     // Do not turn a rejected thumbnail relationship into expensive work
     // on the primary. A compact grid that repeats a tile is also ineligible
     // for this exception to the normal shell raster limit.
@@ -574,16 +574,20 @@ struct PreviewWorkers {
 };
 Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned workers,
                    unsigned edge,const ThumbnailLimits& limits,ThumbnailCancellation cancel,ThumbnailDecodeInfo& info){
-    auto convert=[&](const HeifDirectProperties& p,const HevcVisiblePicture& pic,HevcColorConfig color){
+    auto convert=[&](HeifDirectProperties p,const HevcVisiblePicture& pic,HevcColorConfig color){
         const auto w=pic.planes[0].width,hgt=pic.planes[0].height;
-        if(w%4||hgt%4||p.icc){
+        const auto box=take_heif_window(w,hgt,p);
+        if(w%4||hgt%4||p.icc||box.width!=w||box.height!=hgt){
             // Preserve every fractional edge and apply ICC before reduction.
             // Only rotation and mirroring commute with this area filter.
             info.path="heif-strips";
-            ThumbnailRows rows(w,hgt,edge,limits,cancel,false,true);
+            ThumbnailRows rows(box.width,box.height,edge,limits,cancel,false,true);
+            unsigned y=0;
             render_heif_srgb_strips(pic,color,bytes,p.icc,workers,[&](const Image& band){
                 cancel.check();
-                rows.batch<4,false>(band.pixels,4u*w,band.height);
+                unsigned first=std::max(y,box.y),last=std::min(y+band.height,box.y+box.height);
+                if(first<last)rows.batch<4,false>(View(band.pixels).subspan(4ull*((first-y)*w+box.x)),4u*w,last-first);
+                y+=band.height;
             });
             auto t=rows.finish();
             return apply_heif_transforms({t.width,t.height,std::move(t.pixels)},p);
