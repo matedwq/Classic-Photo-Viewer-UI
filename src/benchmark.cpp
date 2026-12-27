@@ -1,4 +1,5 @@
 #include "benchmark.hpp"
+#include "benchmark_v3.hpp"
 #include "benchmark_data.hpp"
 #include "benchmark_decode.hpp"
 #include "benchmark_reference.hpp"
@@ -93,13 +94,19 @@ double units(const Result& r){
     return r.task==animation?double(c.frames):1.;
 }
 std::vector<Result> schedule(const Config& cfg){
-    if(unsigned(cfg.mode)>=modes.size()||unsigned(cfg.execution)>=threads.size()||
+    if(unsigned(cfg.suite)>=suites.size()||unsigned(cfg.mode)>=modes.size()||unsigned(cfg.execution)>=threads.size()||
        (cfg.jobs&&(cfg.execution!=Threads::multi||cfg.jobs<2||cfg.jobs>64||!std::has_single_bit(cfg.jobs)))||
        !supported(cfg.isa)||!cfg.minutes||cfg.minutes>1440||
        (cfg.tasks&~all_tasks)||(cfg.selected&~all_formats))throw std::invalid_argument("Invalid benchmark settings.");
     if(cfg.mode!=Mode::custom&&(cfg.selected!=all_formats||cfg.tasks!=all_tasks))
         throw std::invalid_argument("Use Custom to select individual tests.");
     std::vector<Result> rows;
+    if(cfg.suite==Suite::cpv3){
+        if(cfg.tasks!=all_tasks||!cfg.selected)throw std::invalid_argument("Select a CPV-3 workload.");
+        for(unsigned i=0;i<v3::tests.size();++i)
+            if(cfg.selected&(1u<<i))rows.push_back({i,workload});
+        return rows;
+    }
     for(auto task:{photo,thumb,animation})for(unsigned i=0;i<cases.size();++i){
         auto& c=cases[i];
         if(!(cfg.selected&(1u<<c.format))||!(cfg.tasks&task))continue;
@@ -118,12 +125,13 @@ unsigned workers(const Config& cfg,const Case& item){
     return std::max(1u,std::min({cfg.jobs?cfg.jobs:64u,std::thread::hardware_concurrency(),unsigned(budget/per_job)}));
 }
 void measure(View data,Result& r,Config cfg,std::stop_token stop,const std::function<void()>& step){
-    const auto& c=cases[r.index];
-    const auto expected=reference[r.index][r.task==thumb].digest;
+    const auto* work=r.task==workload?&v3::tests.at(r.index):nullptr;
+    const auto& c=work?work->image:cases[r.index];
+    const auto expected=work?work->pixels:reference[r.index][r.task==thumb].digest;
     const auto policy=DecodePolicy{cfg.execution!=Threads::automatic,cfg.isa==Simd::scalar,cfg.isa==Simd::avx2};
     auto one=[&](){
         ScopedDecodePolicy scope(policy);
-        auto t=decode(data,c,r.task,stop);
+        auto t=work?v3::execute(data,r.index,stop):decode(data,c,r.task,stop);
         if(t.pixels.value()!=expected||t.ms<=0)throw std::runtime_error("Pixel check or clock failed.");
         return t;
     };
@@ -163,13 +171,13 @@ void measure(View data,Result& r,Config cfg,std::stop_token stop,const std::func
             times.push_back(t.ms);
             r.working_set=std::max(r.working_set,t.resident);
         }
-        rates.push_back(1000*units(r)*count/(end-begin));
+        rates.push_back(1000*(work?v3::units(*work):units(r))*count/(end-begin));
         step();
     }
     r.samples=unsigned(times.size());
     r.median_ms=median(times);
     r.p95_ms=times[(times.size()*95+99)/100-1];
-    r.rate=median(rates);
+    r.rate=work&&v3::latency(*work)?r.median_ms:median(rates);
 }
 }
 Machine system_info(){
@@ -215,7 +223,29 @@ bool supported(Simd isa){
     const auto f=pixel_ops::features();
     return isa==Simd::automatic||isa==Simd::scalar||(isa==Simd::neon&&f.neon)||(isa==Simd::avx2&&f.avx2)||(isa==Simd::avx512&&f.avx512);
 }
+double relative_speed(const Result& r){
+    if(r.task==workload){
+        const auto& w=v3::tests.at(r.index);
+        return v3::latency(w)?w.ms/r.rate:r.rate*w.ms/(1000*v3::units(w));
+    }
+    return r.rate*detail::reference[r.index][r.task==thumb].ms/(1000*units(r));
+}
 Scores score(const std::vector<Result>& rows){
+    if(!rows.empty()&&rows.front().task==workload){
+        unsigned seen=0;
+        double sums[8]{},weights[8]{},total=0;
+        for(auto& row:rows){
+            if(row.task!=workload||row.index>=v3::tests.size()||!std::isfinite(row.rate)||
+               row.rate<=0||(seen&(1u<<row.index)))return {};
+            seen|=1u<<row.index;
+            auto& w=v3::tests[row.index];
+            double term=w.weight*std::log(relative_speed(row));
+            sums[w.group]+=term;weights[w.group]+=w.weight;total+=term;
+        }
+        auto category=[&](unsigned g){return weights[g]?10000*std::exp(sums[g]/weights[g]):0.;};
+        return {category(0),category(1),category(2),seen==all_formats?10000*std::exp(total/100):0.};
+    }
+    if(std::ranges::any_of(rows,[](auto& row){return row.task==workload;}))return {};
     // Equal shares within each family. Normalize each test independently
     // so different pixel counts and FPS cannot dominate a category.
     constexpr double weights[]={20,15,10,15,10,5,5};
@@ -260,15 +290,16 @@ Report run(const Config& cfg,std::stop_token stop,const Notify& notify){
     for(const auto& job:jobs)needed[job.index]=true;
     p.total=unsigned(std::ranges::count(needed,true));
     for(unsigned i=0;i<inputs.size();++i)if(needed[i]){
-        p.activity=std::string("Preparing in RAM   /   ")+cases[i].name;
+        const auto* work=cfg.suite==Suite::cpv3?&v3::tests.at(i):nullptr;
+        p.activity=std::string("Preparing in RAM   /   ")+(work?work->image.name:cases[i].name);
         if(notify)notify(p);
         auto& input=inputs[i];
-        input=encode::make(i,stop);
+        input=work?v3::prepare(i,stop):encode::make(i,stop);
         check(stop);
         Digest stream;
         stream.observe(input);
-        if(input.size()!=sizes[i]||stream.value()!=fingerprints[i])
-            throw std::runtime_error(std::string(cases[i].name)+" - input verification failed.");
+        if(input.size()!=(work?work->bytes:sizes[i])||stream.value()!=(work?work->input:fingerprints[i]))
+            throw std::runtime_error(std::string(work?work->image.name:cases[i].name)+" - input verification failed.");
         ++p.done;
         if(notify)notify(p);
         check(stop);

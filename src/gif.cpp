@@ -110,6 +110,10 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 std::array<std::uint8_t,16> word;
                 std::memcpy(word.data(),out.data()+phrase.offset,16);
                 std::memcpy(out.data()+written,word.data(),16);
+            }else if(phrase.length<=32&&expected-written>=32){
+                std::array<std::uint8_t,32> word;
+                std::memcpy(word.data(),out.data()+phrase.offset,32);
+                std::memcpy(out.data()+written,word.data(),32);
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];

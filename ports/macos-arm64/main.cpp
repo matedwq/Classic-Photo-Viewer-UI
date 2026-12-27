@@ -9,6 +9,7 @@
 #include "detail.hpp"
 #include <CoreFoundation/CoreFoundation.h>
 #include "benchmark.hpp"
+#include "benchmark_v3.hpp"
 #include "version.hpp"
 #include <chrono>
 #include <atomic>
@@ -26,7 +27,7 @@ namespace z=cpv::zoom_model;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full,Pause,PrevPage,NextPage,
-    Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy,DiagnosticAll};
+    Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy,DiagnosticAll,ChangeSuite,ChangeMode};
 struct Frame{
     Picture image;
     unsigned width{},height{},overviewEdge{},page{},pages{};
@@ -53,6 +54,8 @@ struct State{
     std::vector<Patch> detail;
     std::stop_source refinement,opening;
     id report{},text{},score{},threads{},mode{},isa{},format{},tasks{},saveAs{};
+    id suite{},runButton{},stopButton{},exportButton{},compareButton{};
+    unsigned benchTicket{};
     bool running=false;
     std::stop_source cancel;
     std::optional<bench::Report> result;
@@ -172,7 +175,11 @@ Frame prepare(Media& m,bool advancing=false){
             catch(const std::exception&){m.linear.clear();}
         }
         if(m.sharedStill){
-            if(has_transparency(im))f.image=raster(im);
+            if(has_transparency(im)){
+                Bytes pixels(im.pixels.size());
+                pixel_ops::convert(im.pixels.data(),pixels.data(),pixels.size()/4,pixel_ops::Op::premultiply);
+                f.image=picture(im.width,im.height,std::move(pixels));
+            }
             else {
                 auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
                 f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
@@ -235,7 +242,9 @@ void open_file(fs::path path,int step=0,int pageStep=0){
             if(ui().request!=ticket)return;
             auto m=pageStep?old:std::make_shared<Media>(path,edr,stop);
             if(pageStep)m->select(page,stop);
+            if(stop.stop_requested()||ticket!=ui().request)return;
             auto next=prepare(*m);
+            if(stop.stop_requested()||ticket!=ui().request)return;
             main_thread([ticket,path,m=std::move(m),next=std::move(next)]()mutable{
                 auto& s=ui();if(ticket!=s.request)return;
                 s.busy=false;s.path=path;s.media=std::move(m);
@@ -365,13 +374,56 @@ id popup(id parent,double x,double y,double w,std::initializer_list<const char*>
     for(auto item:items)send(p,"addItemWithTitle:",string(item));
     send(parent,"addSubview:",p);send(p,"release");return p;
 }
+void bench_controls(){
+    auto& s=ui();
+    bool idle=!s.running,custom=send<long>(s.mode,"indexOfSelectedItem")==long(bench::Mode::custom);
+    for(id item:{s.mode,s.threads,s.isa,s.suite,s.runButton})send(item,"setEnabled:",BOOL(idle));
+    send(s.stopButton,"setEnabled:",BOOL(!idle));
+    send(s.exportButton,"setEnabled:",BOOL(idle&&s.result.has_value()));
+    send(s.compareButton,"setEnabled:",BOOL(idle&&s.result&&s.result->complete&&s.result->config.mode!=bench::Mode::stress));
+    send(s.format,"setEnabled:",BOOL(idle&&custom));
+    send(s.tasks,"setEnabled:",BOOL(idle&&custom&&!send<long>(s.suite,"indexOfSelectedItem")));
+}
+void choose_suite(){
+    auto& s=ui();
+    if(s.running)return;
+    s.result.reset();
+    bool v3mode=send<long>(s.suite,"indexOfSelectedItem")!=0;
+    const std::string name=bench::suites[v3mode];
+    send(s.report,"setTitle:",string("Benchmark · "+name));
+    send(s.format,"removeAllItems");
+    send(s.format,"addItemWithTitle:",string(v3mode?"All workloads":"All formats"));
+    for(auto entry:(v3mode?bench::v3::names:bench::formats))send(s.format,"addItemWithTitle:",string(entry));
+    send(s.format,"selectItemAtIndex:",0L);send(s.tasks,"selectItemAtIndex:",0L);
+    send(s.score,"setStringValue:",string(name+"  ·  Generated locally in memory"));
+    send(s.text,"setString:",string(v3mode?
+        "Custom selects a workload. First open and folder steps use in-memory images.\nLower latency is better. Throughput and Overall increase with speed.":
+        "Select Custom to restrict formats or tasks.\nAuto uses the same decoder policy as the viewer."));
+    bench_controls();
+}
+void close_bench(id,SEL,id note){
+    auto& s=ui();
+    if(send<id>(note,"object")!=s.report)return;
+    ++s.benchTicket;
+    s.cancel.request_stop();s.running=false;
+    send(s.suite,"selectItemAtIndex:",0L);
+    choose_suite();
+}
 void benchmark(){
     auto& s=ui();
     if(!s.report){
         s.report=window("Benchmark · CPV-2",850,590);
         send(s.report,"setContentMinSize:",CGSizeMake(850,590));
         auto view=send<id>(s.report,"contentView");
-        s.text=text_box(view,CGRectMake(14,121,822,454));
+        auto title=label(view,CGRectMake(16,552,133,22));
+        send(title,"setStringValue:",string("Benchmark suite"));
+        s.suite=popup(view,150,551,130,{"CPV-2","CPV-3"});
+        send(s.suite,"setTag:",long(ChangeSuite));send(s.suite,"setTarget:",s.delegate);
+        send(s.suite,"setAction:",sel_registerName("perform:"));
+        send(send<id>(type("NSNotificationCenter"),"defaultCenter"),
+             "addObserver:selector:name:object:",s.delegate,sel_registerName("closeBench:"),
+             string("NSWindowWillCloseNotification"),s.report);
+        s.text=text_box(view,CGRectMake(14,121,822,416));
         s.score=label(view,CGRectMake(18,88,812,26));
         send(s.score,"setFont:",send<id>(type("NSFont"),"boldSystemFontOfSize:",16.));
         send(s.score,"setStringValue:",string("CPV-2  ·  Generated locally in memory"));
@@ -379,14 +431,16 @@ void benchmark(){
         s.threads=popup(view,160,53,192,{"Auto (Viewer)","Single Thread","Multi Thread (Batch)"});
         s.isa=popup(view,358,53,106,{"Auto","Scalar","NEON"});
         s.format=popup(view,470,53,172,{"All formats"});
-        for(auto name:bench::formats)send(s.format,"addItemWithTitle:",string(name));
+        send(s.mode,"setTag:",long(ChangeMode));send(s.mode,"setTarget:",s.delegate);
+        send(s.mode,"setAction:",sel_registerName("perform:"));
         s.tasks=popup(view,648,53,188,{"All tasks","Photos","Thumbnails","Animation"});
-        button(view,"Run",Run,CGRectMake(12,11,100,32));
-        button(view,"Stop",Cancel,CGRectMake(113,11,100,32));
-        button(view,"Compare…",Compare,CGRectMake(220,11,130,32));
+        s.runButton=button(view,"Run",Run,CGRectMake(12,11,100,32));
+        s.stopButton=button(view,"Stop",Cancel,CGRectMake(113,11,100,32));
+        s.compareButton=button(view,"Compare…",Compare,CGRectMake(220,11,130,32));
         s.saveAs=popup(view,585,13,104,{"TXT","CSV","JSON"});
-        button(view,"Export…",Export,CGRectMake(694,11,144,32));
-        send(s.text,"setString:",string("Select Custom to restrict formats or tasks.\nAuto uses the same decoder policy as the viewer."));
+        s.exportButton=button(view,"Export…",Export,CGRectMake(694,11,144,32));
+        for(id item:{title,s.suite})send(item,"setAutoresizingMask:",12ul);
+        choose_suite();
     }
     send(s.report,"makeKeyAndOrderFront:",id{});
 }
@@ -401,38 +455,58 @@ void run_bench(){
     if(s.running)return;
     auto selection=[](id p){return unsigned(send<long>(p,"indexOfSelectedItem"));};
     bench::Config cfg;
+    cfg.suite=bench::Suite(selection(s.suite));
     cfg.execution=bench::Threads(selection(s.threads));
     cfg.mode=bench::Mode(selection(s.mode));
     auto isa=selection(s.isa);
     cfg.isa=isa==2?bench::Simd::neon:bench::Simd(isa);
     if(cfg.mode==bench::Mode::custom){
         if(auto f=selection(s.format))cfg.selected=1u<<(f-1);
-        if(auto task=selection(s.tasks))cfg.tasks=1u<<(task-1);
+        if(auto task=selection(s.tasks);task&&cfg.suite==bench::Suite::cpv2)cfg.tasks=1u<<(task-1);
     }
     s.running=true;s.cancel=std::stop_source{};s.result.reset();
     send(s.text,"setString:",string("Preparing test inputs…"));
-    post(s.auxiliary,[cfg,stop=s.cancel.get_token()]{
+    const unsigned ticket=++s.benchTicket;
+    bench_controls();
+    send(s.score,"setStringValue:",string(bench::suites[unsigned(cfg.suite)]));
+    post(s.auxiliary,[cfg,ticket,stop=s.cancel.get_token()]{
         try{
-            auto result=bench::run(cfg,stop,[](const bench::Progress& p){
+            auto result=bench::run(cfg,stop,[ticket](const bench::Progress& p){
                 std::string lines;
                 for(const auto& r:p.rows)lines+=bench::label(r)+"    "+bench::performance(r)+"\n";
-                main_thread([msg=p.activity+"    "+std::to_string(p.done)+" / "+std::to_string(p.total),lines]{
+                main_thread([ticket,msg=p.activity+"    "+std::to_string(p.done)+" / "+std::to_string(p.total),lines]{
+                    if(ticket!=ui().benchTicket||!ui().running)return;
                     send(ui().score,"setStringValue:",string(msg));
                     if(!lines.empty())send(ui().text,"setString:",string(lines));
                 });
             });
-            main_thread([result=std::move(result)]()mutable{
-                auto& s=ui();s.running=false;
+            main_thread([ticket,result=std::move(result)]()mutable{
+                auto& s=ui();
+                if(ticket!=s.benchTicket)return;
+                s.running=false;
+                if(s.cancel.stop_requested()){
+                    send(s.score,"setStringValue:",string("Stopped"));
+                    send(s.text,"setString:",string("No score recorded."));
+                    bench_controls();return;
+                }
                 s.result=std::move(result);
                 auto& r=*s.result;
                 send(s.text,"setString:",string(bench::serialize(r,bench::Output::text)));
-                send(s.score,"setStringValue:",string(r.scores.overall>0?
-                    "Overall    "+std::to_string(std::lround(r.scores.overall)):"Completed"));
+                const std::string name=bench::suites[unsigned(r.config.suite)];
+                send(s.score,"setStringValue:",string(name+"   ·   "+(r.scores.overall>0?
+                    "Overall    "+std::to_string(std::lround(r.scores.overall))+" points":"Completed")));
+                bench_controls();
             });
         }catch(...){
             std::string reason="Stopped";
             try{throw;}catch(const std::exception& e){reason=e.what();}catch(...){}
-            main_thread([reason]{ui().running=false;send(ui().score,"setStringValue:",string(reason));});
+            main_thread([ticket,reason]{
+                if(ticket!=ui().benchTicket)return;
+                ui().running=false;
+                send(ui().score,"setStringValue:",string(reason));
+                send(ui().text,"setString:",string("No score recorded."));
+                bench_controls();
+            });
         }
     });
 }
@@ -451,13 +525,19 @@ void perform(id,SEL,id sender)try{
     case Full:send(s.window,"toggleFullScreen:",id{});break;
     case Pause:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
     case Properties:case Checksums:case Diagnostic:case DiagnosticAll:inspect(action);break;
-    case About:message("Classic Photo Viewer UI","0.8.0 · macOS Apple silicon (arm64)\nCPV-2 · Native C++23");break;
+    case About:{
+        std::string version;
+        for(auto c:version_text)if(c)version+=char(c);
+        message("Classic Photo Viewer UI",version+" · macOS Apple silicon (arm64)\nCPV-2 / CPV-3 · Native C++23");break;
+    }
     case Bench:benchmark();break;
+    case ChangeSuite:choose_suite();break;
+    case ChangeMode:bench_controls();break;
     case Run:run_bench();break;
     case Cancel:s.cancel.request_stop();break;
     case Export:if(s.result){
         unsigned n=unsigned(send<long>(s.saveAs,"indexOfSelectedItem"));
-        auto path=choose(true,n==2?"CPV-2.json":n?"CPV-2.csv":"CPV-2.txt");
+        auto path=choose(true,std::string(bench::suites[unsigned(s.result->config.suite)])+(n==2?".json":n?".csv":".txt"));
         if(!path.empty()){
             std::ofstream f(path,std::ios::binary);
             if(!(f<<bench::serialize(*s.result,bench::Output(n)))||!f.flush())
@@ -537,7 +617,7 @@ void menus(){
     add(view,"Previous File",Previous);add(view,"Next File",Next);
     add(view,"Zoom In",ZoomIn,"+");add(view,"Zoom Out",ZoomOut,"-");add(view,"Actual Size",Actual,"1");add(view,"Fit",Fit,"0");
     add(view,"Rotate Left",Left,"l");add(view,"Rotate Right",Right,"r");add(view,"Full Screen",Full,"f");add(view,"Play / Pause",Pause);
-    add(menu(bar,"Benchmark"),"CPV-2…",Bench,"b");add(menu(bar,"About"),"About…",About);
+    add(menu(bar,"Benchmark"),"Benchmark…",Bench,"b");add(menu(bar,"About"),"About…",About);
     s.context=create("NSMenu");add(s.context,"Properties",Properties);add(s.context,"Checksums",Checksums);
     add(s.context,"Show in Finder",Reveal);add(s.context,"Copy File",Copy);add(s.context,"Diagnostic",Diagnostic);
     send(s.view,"setMenu:",s.context);send(s.app,"setMainMenu:",bar);
@@ -581,6 +661,7 @@ void build(){
     method(cls,"application:openFile:",receive_file,"B@:@@");
     method(cls,"applicationShouldTerminateAfterLastWindowClosed:",close_last,"B@:@");
     method(cls,"perform:",perform,"v@:@");
+    method(cls,"closeBench:",close_bench,"v@:@");
     method(cls,"tick:",tick,"v@:@");
     method(cls,"windowDidChangeOcclusionState:",visibility,"v@:@");
     method(cls,"windowDidResize:",resize,"v@:@");
@@ -661,6 +742,16 @@ int main(int argc,char** argv)try{
         }
         benchmark();
         if(!s.view||!s.report||!s.front.image||!s.status||!t.width||!t.height)return 3;
+        if(send<long>(s.suite,"indexOfSelectedItem")!=0)return 4;
+        send(s.suite,"selectItemAtIndex:",1L);
+        choose_suite();
+        if(send<long>(s.suite,"indexOfSelectedItem")!=1||send<long>(s.format,"numberOfItems")!=11)return 5;
+        s.running=true;bench_controls();
+        if(send<BOOL>(s.suite,"isEnabled"))return 6;
+        s.running=false;bench_controls();
+        send(s.report,"close");
+        benchmark();
+        if(send<long>(s.suite,"indexOfSelectedItem")!=0||s.result||!send<BOOL>(s.suite,"isEnabled"))return 7;
         std::cout<<"AppKit viewer "<<s.front.width<<"x"<<s.front.height<<", CPV-2, thumbnail "<<t.width<<"x"<<t.height<<"\n";
         return 0;
     }

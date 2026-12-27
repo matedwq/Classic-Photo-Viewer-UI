@@ -68,7 +68,7 @@ public:
         return {std::size_t(n),n==0};
     }
 };
-inline Bytes read_file(const fs::path& path){
+inline Bytes read_image(const fs::path& path,std::stop_token stop){
     Stream stream(path);
     std::uint64_t length=0;
     stream.length(length);
@@ -85,7 +85,8 @@ inline Bytes read_file(const fs::path& path){
     Bytes data(length);
     std::span<std::uint8_t> tail(data);
     while(!tail.empty()){
-        auto part=stream.read(tail);
+        if(stop.stop_requested())throw std::runtime_error("Cancelled");
+        auto part=stream.read(tail.first(std::min<std::size_t>(tail.size(),8u<<20)));
         if(!part.bytes)throw std::runtime_error("Short image read");
         tail=tail.subspan(part.bytes);
     }
@@ -93,6 +94,7 @@ inline Bytes read_file(const fs::path& path){
     if(stream.read({&extra,1}).bytes)throw std::runtime_error("File changed");
     return data;
 }
+inline Bytes read_file(const fs::path& path){return read_image(path,{});}
 inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     static ThumbnailAdmission admission;
     Stream stream(file);
@@ -358,7 +360,7 @@ struct Media {
             }
         }
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
-        auto bytes=read_file(path);
+        auto bytes=read_image(path,stop);
         science::resolve_pair(path,bytes,read_file);
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
         static std::mutex guard;

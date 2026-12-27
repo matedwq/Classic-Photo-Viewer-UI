@@ -1,4 +1,5 @@
 #include "jxl_internal.hpp"
+#include "decode_policy.hpp"
 namespace cpv::jxl {
 Tree::Tree(Bits& b){
     Model header(b,6);
@@ -99,6 +100,23 @@ struct Adaptive {
 };
 void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,unsigned width,const std::array<int,11>& weights){
     auto& dst=p[c];dst.allocate();
+    // A leaf-only MA tree with zero or west prediction has no dependency
+    // on the adaptive predictor, other channels or the property vector.
+    // West starts each row at the first reconstructed value of the last row.
+    if(!decode_policy.scalar&&tree.nodes.size()==1&&tree.nodes[0].predictor<=1&&dst.w){
+        const auto& leaf=tree.nodes[0];
+        const bool west=leaf.predictor==1;
+        for(unsigned y=0;y<dst.h;++y){
+            auto* row=dst.data.data()+size_t(y)*dst.w;
+            i64 last=west&&y?*(row-dst.w):0;
+            for(unsigned x=0;x<dst.w;++x){
+                const i64 v=sign(input.take(leaf.context,width));
+                row[x]=narrow(leaf.bias+v*leaf.multiplier+last);
+                if(west)last=row[x];
+            }
+        }
+        return;
+    }
     List<const Plane*> refs;
     for(unsigned i=c;i>0;i--)if(p[i-1].w==dst.w&&p[i-1].h==dst.h&&p[i-1].sx==dst.sx&&p[i-1].sy==dst.sy)refs.push_back(&p[i-1]);
     Adaptive wp(weights,tree.weighted?dst.w:0);
