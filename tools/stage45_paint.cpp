@@ -11,7 +11,8 @@ int main(int argc,char** argv)try{
     const auto start=Clock::now();
     if(argc!=2)return 2;
     if(std::string_view(argv[1])=="--prepare"){
-        for(auto i:{0u,4u,6u,7u,9u,11u,13u}){
+        for(unsigned i=0;i<cpv::bench::cases.size();++i){
+            if(cpv::bench::cases[i].frames>1&&i!=13)continue;
             auto data=cpv::bench::encode::make(i);
             if(data.size()!=cpv::bench::sizes[i])return 3;
             std::ofstream out("sample-"+std::to_string(i),std::ios::binary);
