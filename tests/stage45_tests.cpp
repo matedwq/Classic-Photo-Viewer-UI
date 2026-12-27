@@ -1,4 +1,7 @@
 #include "benchmark_v3.hpp"
+#include "benchmark_encode.hpp"
+#include "decode_policy.hpp"
+#include "jxl.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -13,6 +16,15 @@ void reject(std::string_view json,const Report& report){
 }
 }
 int main()try{
+    // Odd edges cross both axes of the 256-pixel modular group grid.
+    const auto encoded=encode::jxl({513,259,Scene::city,{}},true);
+    auto fast=cpv::decode_jxl(encoded);
+    {
+        cpv::ScopedDecodePolicy scalar({true,true,false});
+        auto general=cpv::decode_jxl(encoded);
+        affirm(general.width==513&&general.height==259&&general.pixels==fast.pixels,
+               "Modular west predictor at row and group boundaries");
+    }
     Config cfg;
     affirm(cfg.suite==Suite::cpv2,"Default suite");
     cfg.suite=Suite::cpv3;

@@ -17,7 +17,7 @@
 | 42 | [1.3.7](STAGE_42.md) | Rare camera, still image and 2D drawing formats |
 | 43 | [1.3.8](STAGE_43.md) | Scientific images, medical images and textures |
 | 44 | [1.3.9](STAGE_44.md) | Documents, scanned pages and sharp zoom |
-| [45](STAGE_45.md) | 1.4.0 | CPU and memory optimisation, navigation and [optional CPV-3](#benchmark-suite-selection) |
+| 45 | [1.4.0](STAGE_45.md) | CPU and memory optimisation, navigation and [optional CPV-3](#benchmark-suite-selection) |
 
 ## Starting point
 

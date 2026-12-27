@@ -19,7 +19,7 @@ cmake --build build --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage45-139.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
+Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage45-140.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
 
 ## Production handoff
 

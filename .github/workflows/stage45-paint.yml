@@ -2,7 +2,7 @@ name: Stage 45 Apple first display
 on:
   push:
     branches: ['stage45-1.4.0']
-    paths: ['.github/workflows/stage45-paint.yml','tools/stage45_paint.cpp']
+    paths: ['.github/workflows/stage45-paint.yml','tools/stage45_paint.cpp','src/**','ports/macos-arm64/**']
 permissions:
   contents: read
 jobs:
