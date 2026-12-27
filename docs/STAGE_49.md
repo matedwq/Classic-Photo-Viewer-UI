@@ -34,6 +34,7 @@ CPV-2 Standard scores compare 1.4.3 → 1.4.4. Higher scores are better.
 * Large PNG decoding improved on both Macs. The full CPV-2 suite gives 67.01 → 38.33 ms on macOS 15 and 58.08 → 40.54 ms on macOS 26 for the 12 MP RGBA case. Windows x64 (AMD64) went from 60.56 to 58.46 ms and Windows ARM64 from 58.27 to 54.54 ms.
 * The file-backed Quick Look function returned a first 256 px PNG thumbnail in 39.15 → 36.72 ms on macOS 15 and 35.30 → 31.36 ms on macOS 26. Repeated requests took 41.28 → 33.02 ms and 37.80 → 31.58 ms respectively. All five repeated PNG sizes improved, including their p95. The first 96 px request on macOS 26 took 5.1% longer.
 * The wider results are mixed. The in-memory CPV-2 PNG thumbnail took 15.6% less time on macOS 15 and 8.6% more on macOS 26. On macOS 26 the overall score fell 6.6%, including lower photo, thumbnail and animation scores. The separate file test across ten formats also took 4.1% longer at 256 px there. On Windows ARM64 the thumbnail score fell 1.2%. These results are retained alongside the dedicated PNG measurements.
+* In the interleaved tests the 12 MP PNG median fell by 45.6% on macOS 15 and 42.0% on macOS 26. The 256 px PNG thumbnail took 13.8% and 10.7% less time respectively. All six PNG medians and all six PNG p95 timings declined. On macOS 15 the JPEG control median fell 9.6% while its p95 rose 22.9%. The WebP control median fell 2.7%.
 * The isolated macOS 26 tests include two controls. The 12 MP JPEG median declined 8.1%, while the 4 MP lossless WebP median increased from 1.645 to 2.220 ms (+34.9%). The macOS 26 WebP file test gave a faster first open on the same input, while the macOS 15 file test was slower. An improvement for every photo format is unproven.
 * A faster decoder does not guarantee faster startup or display. For the 12 MP PNG the first file open including image construction took 45.47 → 49.56 ms on macOS 15 and 49.48 → 37.87 ms on macOS 26. Across 15 photos the summed first-open time increased 4.8% on macOS 15 and was nearly unchanged on macOS 26. The hosted Apple machines showed considerable run-to-run variation.
 * For the same PNG, time from application entry to first drawing fell from 287.84 to 262.85 ms on macOS 15 and 631.47 to 615.50 ms on macOS 26. Starting the timer at the file-open request instead gave 130.17 → 106.56 ms and 241.86 → 247.81 ms respectively. For all 15 stills together, summed entry-to-display medians rose 1.72% and 6.60%. Summed request-to-display medians changed by +0.81% and −3.70%.
@@ -113,17 +114,20 @@ The tested revision is [`67e9df3553`](https://github.com/matedwq/Classic-Photo-V
 
 ## Interleaved Apple silicon measurements
 
-Both builds run on the same runner within each comparison. Each of eight process starts per build and input includes one warm-up and seven timed samples. The process order alternates in both directions. All 56 samples per build verify all decoded bytes against the same CPV-2 reference. Numbers are milliseconds for one image or one thumbnail. Lower is better.
+Both builds run on the same runner within each comparison. Each of eight process starts per build and input includes one warm-up and seven timed samples. The process order alternates in both directions. All 56 samples per build check a digest of every decoded byte against the same CPV-2 reference. Numbers are milliseconds for one image or one thumbnail. Lower is better.
 
 | Host | Case | Median ms | p95 ms |
 | --- | --- | ---: | ---: |
+| macOS 15 | JPEG 12 MP | 52.262 → 47.243 (-9.6%) | 68.871 → 84.656 (+22.9%) |
+| macOS 15 | PNG 4 MP RGB | 9.127 → 6.233 (-31.7%) | 12.179 → 7.923 (-35.0%) |
+| macOS 15 | PNG 12 MP RGBA | 78.767 → 42.834 (-45.6%) | 102.518 → 55.517 (-45.8%) |
+| macOS 15 | WebP | 2.383 → 2.319 (-2.7%) | 4.273 → 3.182 (-25.6%) |
+| macOS 15 | PNG 12 MP thumbnail, 256 px | 50.158 → 43.229 (-13.8%) | 58.571 → 54.426 (-7.1%) |
 | macOS 26 | JPEG 12 MP | 56.730 → 52.158 (-8.1%) | 72.447 → 65.521 (-9.6%) |
 | macOS 26 | PNG 4 MP RGB | 6.377 → 5.654 (-11.3%) | 10.636 → 7.398 (-30.4%) |
 | macOS 26 | PNG 12 MP RGBA | 75.970 → 44.043 (-42.0%) | 102.138 → 53.441 (-47.7%) |
 | macOS 26 | WebP | 1.645 → 2.220 (+34.9%) | 3.449 → 3.948 (+14.5%) |
 | macOS 26 | PNG 12 MP thumbnail, 256 px | 52.342 → 46.742 (-10.7%) | 75.257 → 69.976 (-7.0%) |
-
-The additional macOS 15 interleaved run is waiting for runner capacity. The CPV-2 Standard, direct file, Quick Look and AppKit comparisons on macOS 15 completed.
 
 ## Time to first display across all 15 still images
 
