@@ -27,6 +27,9 @@ Image apply_heif_transforms(Image image,const HeifDirectProperties& props);
 HeifDirectProperties select_heif_direct(const HeifTyped& typed,std::uint32_t id);
 HevcColorConfig resolve_heif_color(const std::optional<HevcVui>& vui,const HeifColor* nclx);
 void validate_heif_direct_geometry(const HeifDirectProperties& props,const HevcSpsPrefix& sps);
+// Only after select_heif_prediction_poster has checked the pred relation
+// and selected its independent anchor. The requested id remains the master.
+Image decode_heif_prediction(std::span<const std::uint8_t>,const HeifTyped&,std::uint32_t id,unsigned workers);
 Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id,unsigned workers=1);
 Image decode_heif_direct_primary(std::span<const std::uint8_t> bytes);
 } // namespace cpv

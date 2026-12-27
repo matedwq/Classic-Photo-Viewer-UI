@@ -1150,8 +1150,8 @@
   },
   "550443448520e724af11734f86d51e50a8e42e3f4b5ed47debc2c5d25fdb3190": {
     "result": [
-      "base 1280x720",
-      "HEIF:heif-reference-poster"
+      "1280x720",
+      "HEIF:heif-predicted"
     ]
   },
   "55c9b42a335d2790056c293056fef7288363099c9ec14b82c4725ff021853aa5": {

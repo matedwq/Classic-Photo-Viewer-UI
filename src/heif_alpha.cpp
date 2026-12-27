@@ -463,8 +463,19 @@ bool select_heif_prediction_poster(HeifTyped& h,std::span<const std::uint8_t> by
 }
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes,bool* base){
     auto h=parse_heif_for_display(bytes);
+    const auto original=h.graph.items.primary_id;
+    const bool predicted=select_heif_prediction_poster(h,bytes);
+    if(predicted){
+        try{
+            auto image=decode_heif_prediction(bytes,h,original,6);
+            if(base)*base=false;
+            return image;
+        }catch(const std::runtime_error&){
+            if(!base)throw; // Only a display caller may request a fallback.
+        }
+    }
     if(base){
-        *base=select_heif_prediction_poster(h,bytes);
+        *base=predicted;
         for(const auto& v:h.values)if(auto* c=std::get_if<HevcConfig>(&v);c&&c->separate_layers)*base=true;
     }
     auto id=h.graph.items.primary_id;

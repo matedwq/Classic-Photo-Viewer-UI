@@ -4,6 +4,7 @@
 #include "hevc_cabac.hpp"
 #include "hevc_levels.hpp"
 #include "hevc_intra_prediction.hpp"
+#include "hevc_substreams.hpp"
 #include "decode_policy.hpp"
 #include <bit>
 #include <future>
@@ -340,6 +341,25 @@ struct Timeline {
                                 b,icc?&*icc:nullptr,workers);
     }
 };
+}
+Image decode_heif_prediction(B b,const HeifTyped& graph,std::uint32_t id,unsigned workers){
+    const auto anchor=graph.graph.items.primary_id;
+    const auto master=select_heif_direct(graph,id),base=select_heif_direct(graph,anchor);
+    if(master.config!=base.config||master.config->separate_layers)
+        throw HeifUnsupported("HEIF item prediction configuration");
+    auto pic=parse_hevc_picture(b,*graph.graph.items.find(id),*master.config,true);
+    const auto& h=pic.slices.front().header;
+    if(!PredictivePicture::supported(pic)||!h.poc||h.reference_deltas.size()!=1||
+       h.reference_deltas.front()!=-int(h.poc))
+        throw HeifUnsupported("HEIF item prediction reference");
+    validate_heif_direct_geometry(master,pic.sps.core.prefix);
+    auto ref=parse_hevc_picture(b,*graph.graph.items.find(anchor),*base.config);
+    validate_heif_direct_geometry(base,ref.sps.core.prefix);
+    const auto type=ref.slices.front().nal.type;
+    if((type!=19&&type!=20)||!hevc_intra_supported(ref))
+        throw HeifUnsupported("HEIF item prediction anchor");
+    auto planes=PredictivePicture(pic,reconstruct_hevc_visible(ref)).decode();
+    return render_heif_srgb(planes,resolve_heif_color(pic.sps.vui,master.nclx),b,master.icc,workers);
 }
 Image heif_poster(B b,std::uint64_t limit,unsigned workers){
     Timeline t(b,true);

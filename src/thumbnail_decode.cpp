@@ -959,7 +959,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
         }else{
             auto typed=parse_heif_for_display(bytes);
-            if(select_heif_prediction_poster(typed,bytes))info.path="heif-reference-poster";
+            const auto master=typed.graph.items.primary_id;
+            const bool predicted=select_heif_prediction_poster(typed,bytes);
+            if(predicted)info.path="heif-reference-poster";
             project_heif_sdr(typed,typed.graph.items.primary_id,bytes);
             info.format="HEIF";const auto selected=heif_thumbnail(bytes,typed,edge,limits);
             const bool reduce=large_heif(typed,selected,limits,bytes);
@@ -967,7 +969,18 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(selected!=typed.graph.items.primary_id)info.path="heif-thumbnail-item";
             PreviewWorkers slots(host,info.admitted_work_pixels>=512*1024);
             const auto workers=slots.count;
-            if(reduce){
+            if(predicted&&!reduce&&selected==typed.graph.items.primary_id){
+                // Both reconstructions count against the request before
+                // allocating either surface. Budget errors must propagate.
+                bmff_budget(typed,master,limits,info);
+                try{
+                    image=decode_heif_prediction(bytes,typed,master,workers);
+                    info.path="heif-predicted";
+                }catch(const std::runtime_error&){
+                    cancellation.check();
+                    image=decode_heif_image(bytes,typed,selected,workers);
+                }
+            }else if(reduce){
                 info.path="heif-box-4";
                 image=reduced_heif(bytes,typed,selected,workers,edge,limits,cancellation,info);
             }else try{image=decode_heif_image(bytes,typed,selected,workers);}

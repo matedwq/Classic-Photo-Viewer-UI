@@ -3,6 +3,8 @@
 #include "thumbnail_decode.hpp"
 #include "heif_playback.hpp"
 #include "png.hpp"
+#include "heif_alpha.hpp"
+#include <string_view>
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -28,6 +30,13 @@ int main(int argc,char** argv)try{
     if(argc!=2&&argc!=3)return 2;
     std::ifstream f(argv[1],std::ios::binary);
     Reader r;r.b.assign(std::istreambuf_iterator<char>(f),{});
+    const bool predicted=argc==3&&std::string_view(argv[2])=="predicted";
+    if(predicted){
+        bool base=true;
+        auto im=cpv::decode_heif_image_primary(r.b,&base);
+        if(base||im.width!=1280||im.height!=720)return 6;
+        std::cout<<"primary "<<im.width<<" "<<im.height<<" "<<cpv::image_crc32(im.pixels)<<"\n";
+    }
     for(unsigned edge:{96,128,256,512,1024}){
         r.total=0;
         auto reference=cpv::decode_thumbnail(r.b,edge);
@@ -36,6 +45,7 @@ int main(int argc,char** argv)try{
         const auto& b=candidate.bitmap;
         if(a.width!=b.width||a.height!=b.height||a.has_alpha!=b.has_alpha||
            a.pixels!=b.pixels||candidate.info.path!=reference.info.path)return 3;
+        if(predicted&&candidate.info.path!="heif-predicted")return 7;
         if(argc==3)std::cout<<a.width<<" "<<a.height<<" "<<cpv::image_crc32(a.pixels)<<" ";
         std::cout<<edge<<" "<<r.total<<" "<<r.b.size()<<" "<<candidate.info.path<<"\n";
     }
