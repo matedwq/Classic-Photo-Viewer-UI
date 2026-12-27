@@ -564,11 +564,37 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
 #ifdef CPV_PNG_PIPELINE
             // Each 16-byte load is in the history available at that step,
             // even for overlapping matches. Never write past the scanline.
-            if(distance>=16&&((n+15u)&~15u)<=end-pos&&!decode_policy.scalar){
+            if(((n+15u)&~15u)<=end-pos&&!decode_policy.scalar){
                 auto* dst=buffer.data()+pos;
-                for(unsigned i=0;i<n;i+=16)vst1q_u8(dst+i,vld1q_u8(dst+i-distance));
-                advance(n);
-                return;
+                if(distance>=16){
+                    unsigned i=0;
+                    for(;i+64<=n;i+=64){
+                        for(unsigned j=0;j<64;j+=16)
+                            vst1q_u8(dst+i+j,vld1q_u8(dst+i+j-distance));
+                    }
+                    for(;i<n;i+=16)vst1q_u8(dst+i,vld1q_u8(dst+i-distance));
+                    advance(n);
+                    return;
+                }
+                // A periodic Sub/Up residual can be shorter than one
+                // vector. Read exactly the already emitted period.
+                if((distance&(distance-1))==0){
+                    uint8x16_t tile;
+                    if(distance==1)tile=vdupq_n_u8(dst[-1]);
+                    else if(distance==2){
+                        std::uint16_t v;std::memcpy(&v,dst-2,2);
+                        tile=vreinterpretq_u8_u16(vdupq_n_u16(v));
+                    }else if(distance==4){
+                        std::uint32_t v;std::memcpy(&v,dst-4,4);
+                        tile=vreinterpretq_u8_u32(vdupq_n_u32(v));
+                    }else{
+                        auto v=vld1_u8(dst-8);
+                        tile=vcombine_u8(v,v);
+                    }
+                    for(unsigned i=0;i<n;i+=16)vst1q_u8(dst+i,tile);
+                    advance(n);
+                    return;
+                }
             }
 #else
             if(distance>=16 && n<=16 && end-pos>=16 && !decode_policy.scalar){
