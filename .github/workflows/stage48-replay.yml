@@ -1,0 +1,26 @@
+name: Stage 48 native ARM64 animation parity
+on:
+  push:
+    branches: ['stage48-1.4.3']
+    paths: ['.github/workflows/stage48-replay.yml','tools/stage48_replay.py']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - name: Build the same codec as the release candidate
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=2 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git diff --exit-code HEAD^ HEAD -- src ports CMakeLists.txt
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target cpv_thumbnail_core
+          c++ -std=c++23 -O3 -Isrc -Ibuild/generated tools/stage48_playback.cpp build/libcpv_codec.a -pthread -o build/play
+          c++ -std=c++23 -O3 -Isrc -Ibuild/generated tools/stage42_replay.cpp build/libcpv_thumbnail_core.a build/libcpv_codec.a -pthread -o build/sizes
+      - name: Verify the NEON and scalar decoders and five thumbnail sizes
+        run: python3 tools/stage48_replay.py build
