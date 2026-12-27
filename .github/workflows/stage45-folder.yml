@@ -1,0 +1,59 @@
+name: Stage 45 native folder selection
+on:
+  push:
+    branches: ['stage45-1.4.0']
+    paths: ['.github/workflows/stage45-folder.yml','tools/stage45_folder.cpp']
+permissions:
+  contents: read
+jobs:
+  folder:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Build both native selectors and verify wrap and lookahead
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tree in new old; do
+            ref="$GITHUB_SHA"
+            if [ "$tree" = old ]; then ref=af5893376fbf108724bbdb9898d23f55b84bb9cefe53505fdfd69f974a467940; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$ref"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            if [ "$RUNNER_OS" = macOS ]; then
+              xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/ports/macos-arm64" new/tools/stage45_folder.cpp -o "$tree/folder"
+            else
+              mkdir "$tree/probe"
+              cat > "$tree/probe/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.24)
+          project(selection LANGUAGES CXX)
+          add_executable(folder ../../new/tools/stage45_folder.cpp)
+          target_include_directories(folder PRIVATE ../src)
+          target_compile_features(folder PRIVATE cxx_std_23)
+          target_compile_definitions(folder PRIVATE UNICODE _UNICODE)
+          EOF
+              cmake -S "$tree/probe" -B "$tree/out" -A ${{ matrix.arch }} -T v143
+              cmake --build "$tree/out" --config Release
+              cp "$tree/out/Release/folder.exe" "$tree/folder.exe"
+            fi
+          done
+          for tree in old new new old; do
+            echo "$tree" >> times.txt
+            "$tree/folder" pictures >> times.txt
+          done
+          cat times.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: navigation-${{ matrix.os }}
+          path: times.txt
+          retention-days: 7
