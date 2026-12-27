@@ -469,7 +469,7 @@ Image Reader::image(Frame& f,Planes* sensor){
     // original channels when flattening high-depth RGB layers as well.
     bool deep=!floatPatches&&!info.animated&&!info.gray&&info.extras==1&&info.depth==info.alpha&&
               !info.associated&&!info.alphaExponent&&!info.exponent&&info.depth>8&&info.depth<=16;
-    bool saved=deep&&!channelCanvas[f.color.source].empty();
+    bool saved=deep&&(!channelCanvas[f.color.source].empty()||!channelCanvas[f.opacity.source].empty());
     if(ink||saved||(deep&&!f.last&&!f.reference&&!f.color.mode&&!f.opacity.mode&&
                      !f.gab&&!f.epf&&!f.noise&&!f.splines)){
         f.composited=true;
@@ -543,11 +543,61 @@ Image Reader::composeChannels(const Frame& f,Planes p){
             "JPEG XL CMYK samples");
     const unsigned w=info.width,h=info.height;
     const int max=(1<<info.depth)-1;
-    const unsigned colors=ink?4:3;
-    require((!ink||(f.black.mode==f.color.mode&&f.black.source==f.color.source))&&
+    if(!ink){
+        // Modular RGB layers can exceed the nominal code range between an
+        // add and a multiply. Keep normalised float planes through all five
+        // blend modes, including separate colour and alpha source slots.
+        require(p.size()==4&&info.alpha&&info.alpha==info.depth,"JPEG XL deep channels");
+        const auto& rgb=channelCanvas[f.color.source];
+        const auto& mask=channelCanvas[f.opacity.source];
+        Planes dst(4,Plane{w,h,{}});
+        for(unsigned c=0;c<4;++c){
+            const auto& prior=c==3?mask:rgb;
+            if(prior.empty())dst[c].allocate();
+            else dst[c]=prior.at(c);
+        }
+        auto blend=[](Blend op,float x,float y,float a,float b,bool alpha){
+            const float weight=op.clamp?std::clamp(a,0.f,1.f):a;
+            if(op.mode==1)return x+y;
+            if(op.mode==2){
+                const float back=b*(1-weight),sum=weight+back;
+                if(alpha)return sum;
+                return sum>0?(x*weight+y*back)/sum:0.f;
+            }
+            if(op.mode==3)return alpha?y:y+weight*x;
+            if(op.mode==4)return y*(op.clamp?std::clamp(x,0.f,1.f):x);
+            return x;
+        };
+        const float unit=1.f/max;
+        heif_parallel_for(0,f.h,u64(f.w)*f.h>=262144?4:1,[&](size_t row){
+            const int y=f.y+int(row);
+            if(y<0||unsigned(y)>=h)return;
+            for(int x=std::max(f.x,0);x<std::min(int(w),f.x+int(f.w));++x){
+                const size_t i=size_t(y)*w+x,k=row*f.w+x-f.x;
+                const float a=p[3].data[k]*unit,b=std::bit_cast<float>(dst[3].data[i]);
+                for(unsigned c=0;c<4;++c){
+                    auto& out=dst[c].data[i];
+                    const float v=blend(c==3?f.opacity:f.color,p[c].data[k]*unit,
+                                        std::bit_cast<float>(out),a,b,c==3);
+                    require(std::isfinite(v),"JPEG XL layer range");
+                    out=std::bit_cast<int>(v);
+                }
+            }
+        });
+        if(!f.last&&(!f.duration||f.slot)){
+            if(!f.duration){channelCanvas[f.slot]=std::move(dst);return {};}
+            channelCanvas[f.slot]=dst;
+        }
+        auto local=info;
+        local.depth=local.alpha=32;
+        local.exponent=local.alphaExponent=8;
+        return colorDisplay(local,dst,icc);
+    }
+    const unsigned colors=4;
+    require((f.black.mode==f.color.mode&&f.black.source==f.color.source)&&
             (!info.alpha||(f.opacity.mode==f.color.mode&&f.opacity.source==f.color.source))&&
             (f.color.mode==0||(info.alpha&&f.color.mode==2)),"JPEG XL channel blend");
-    if(ink&&info.alpha&&info.alphaIndex==0)std::swap(p[3],p[4]);
+    if(info.alpha&&info.alphaIndex==0)std::swap(p[3],p[4]);
     if(f.color.mode||f.x||f.y||f.w!=w||f.h!=h){
         auto& bg=channelCanvas[f.color.source];
         Planes dst=bg;
@@ -576,7 +626,7 @@ Image Reader::composeChannels(const Frame& f,Planes p){
         channelCanvas[f.slot]=p;
     }
     auto local=info;
-    if(ink){local.blackIndex=0;local.alphaIndex=1;}
+    local.blackIndex=0;local.alphaIndex=1;
     return colorDisplay(local,p,icc);
 }
 Image Reader::compose(const Frame& f,Image image){

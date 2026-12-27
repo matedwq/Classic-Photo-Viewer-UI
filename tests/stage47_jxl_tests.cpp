@@ -3,6 +3,7 @@
 #include <iostream>
 
 namespace {
+#include "stage37_fixtures.inc"
 using namespace cpv::jxl;
 void check(bool ok){require(ok,"JPEG XL stage 47 check");}
 void close(float a,float b){check(std::abs(a-b)<0.000001f);}
@@ -63,6 +64,29 @@ void nested(){
     alpha.data.assign(64,192);
     check(run().pixels==out.pixels);
 }
+void deepLayers(){
+    // Use a valid header, then feed the compositor one 12-bit pixel per layer.
+    Reader reader(progressive);
+    auto& info=reader.info;
+    info=cpv::JxlInfo{};
+    info.width=info.height=1;info.xyb=false;
+    info.depth=info.alpha=info.extraDepth[0]=12;info.extras=1;
+    Frame f;
+    f.w=f.h=1;f.slot=1;f.last=false;
+    auto layer=[&](unsigned mode,int channel,int alpha){
+        f.color=f.opacity=Blend{mode,1,false};
+        Planes values(4,Plane{1,1,{channel}});
+        values.back().data[0]=alpha;
+        return reader.composeChannels(f,std::move(values));
+    };
+    layer(0,4095,4095);
+    layer(2,0,1365); // 2/3
+    layer(1,4095,0); // 5/3, must not saturate here
+    layer(4,1365,4095);
+    f.last=true;
+    const auto im=layer(3,1365,1365);
+    check(im.pixels==List<uint8_t>({170,170,170,255}));
+}
 void prefix(){
     Code code;
     code.build({1,2,3,4,5,6,7,8,9,9});
@@ -81,7 +105,7 @@ void prefix(){
 int main()try{
     for(bool serial:{true,false}){
         cpv::ScopedDecodePolicy policy({serial,serial});
-        modes();nested();prefix();
+        modes();nested();deepLayers();prefix();
     }
     std::cout<<"JPEG XL masked patches, nested XYB slots and prefix tails passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

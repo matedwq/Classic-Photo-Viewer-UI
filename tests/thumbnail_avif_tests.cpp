@@ -173,6 +173,18 @@ void playback(){
         auto blob=bytes;append(blob,box("moov",moov));
         return blob;
     };
+    {
+        auto implicit=movie(offset,false);
+        auto pos=std::ranges::search(implicit,std::string_view("pitm"));
+        check(!pos.empty(),"test primary box");
+        *pos.begin()='x';
+        cpv::AvifPlayback first(implicit);
+        pixels(first.image(),32,24);
+        check(first.advance(),"implicit AVIS primary");
+        check(cpv::decode_avif_thumbnail(implicit,16).image.width==32,"implicit AVIS thumbnail");
+        implicit[11]='f';
+        rejects([&]{cpv::decode_avif_for_display(implicit);},"still needs a primary");
+    }
     cpv::AvifPlayback packed(movie(offset,false,false,false,65536,true));
     check(packed.delay_ms()==100&&packed.advance()&&packed.delay_ms()==125&&!packed.advance(),"AVIS compact sizes");
     auto fragmented=[&](bool badOffset){

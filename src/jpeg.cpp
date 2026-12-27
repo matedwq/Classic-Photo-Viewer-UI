@@ -421,7 +421,7 @@ struct Decoder {
         // Noninterleaved grayscale MCU is one block regardless of frame sampling.
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
-    Block coefficients(Bits& b,Component& p){
+    Block coefficients(Bits& b,Component& p,bool& dcOnly){
         Block block{};
         auto n=dc[p.dc].decode(b);if(n>precision+3)throw ScanDamage("JPEG DC category");
         p.predictor+=b.receive(n);
@@ -475,6 +475,7 @@ struct Decoder {
             if(denominator==8&&precision==8){b.get(size);continue;} // The 1x1 IDCT uses DC alone.
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
+        dcOnly=k==1;
         return block;
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
@@ -907,8 +908,11 @@ struct Decoder {
         const unsigned checkpoint=crop?x0/crop->index.stride:0;
         const unsigned startX=crop?checkpoint*crop->index.stride:0;
 #if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+        // On large planes the hand-off competes with the transform for
+        // memory bandwidth. Keep those scans on the caller.
+        const auto pixels=std::size_t(width)*height;
         const bool overlap=display&&!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
-            !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&std::size_t(width)*height>=(2u<<20);
+            !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&pixels>=(2u<<20)&&pixels<=(16u<<20);
         DecodeLanes lane(overlap?2:1);
         std::unique_ptr<ScanPipeline> pipeline;
         if(lane.count()>1){
@@ -959,7 +963,8 @@ struct Decoder {
                         block=idct(dequant);
                     }else if(mcu<resume)block.fill(128);
                     else try{
-                        auto values=coefficients(bits,p);
+                        bool dcOnly;
+                        auto values=coefficients(bits,p,dcOnly);
                         // Consume the entropy prefix for DC prediction but
                         // never transform or allocate off-screen blocks.
                         if(mx<x0)continue;
@@ -978,12 +983,20 @@ struct Decoder {
                             continue;
                         }
 #if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
-                        if(pipeline){
+                        if(pipeline&&!dcOnly){
                             pipeline->push(p,values,mx*h+bx,my*v+by);
                             continue;
                         }
 #endif
-                        block=idct(values);
+                        // A first-symbol EOB proves all AC terms are zero.
+                        // Round (128 + DC/8) to nearest exactly as in the IDCT,
+                        // without rescanning the 63 zero entries.
+#ifndef CPV_JPEG_FORCE_SCALAR
+                        if(dcOnly&&precision==8&&!decode_policy.scalar)
+                            block.fill(Byte(std::clamp((values[0]+1028)>>3,0,255)));
+                        else
+#endif
+                            block=idct(values);
                     }
                     catch(const ScanDamage&){
                         // A baseline restart resets all DC predictors. Only
