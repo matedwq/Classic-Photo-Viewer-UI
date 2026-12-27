@@ -1,4 +1,5 @@
 #include "webp_lossless.hpp"
+#include "decode_policy.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -47,6 +48,14 @@ public:
         return reservoir_;
     }
     unsigned available()const{return available_;}
+    Bytes input()const{return data_;}
+    std::size_t offset()const{return pos_*8-available_;}
+    void resume(std::size_t offset){
+        pos_=offset/8;
+        reservoir_=0;
+        available_=0;
+        if(offset&7)read(unsigned(offset&7));
+    }
     unsigned peek9(){
         if(available_<9)refill(9);
         return unsigned(reservoir_)&511;
@@ -96,6 +105,7 @@ public:
         for(unsigned n=1;n<=15;++n)for(unsigned i=0;i<lengths.size();++i)
             if(lengths[i]==n)symbols_.push_back(i);
     }
+    int fixed() const noexcept{return single_;}
     bool byte_symbols() const noexcept{return count_[8]==256&&symbols_.size()==256;}
     void accelerate(){
         if(single_>=0)return;
@@ -212,6 +222,20 @@ struct PrefixGroup {
         green(read_prefix(bits,280+cache_size)),red(read_prefix(bits,256)),
         blue(read_prefix(bits,256)),alpha(read_prefix(bits,256)),distances(read_prefix(bits,40)){}
 };
+// Red, blue and alpha use complete 8-bit canonical alphabets.
+inline std::uint32_t literal(unsigned v,unsigned green){
+#if defined(__clang__) && defined(__aarch64__)
+    // RBIT reverses both bit order and lane order. Restore
+    // the BGRA byte order when inserting the green literal.
+    auto reversed=__builtin_bitreverse32(v);
+    return (((reversed&0xff00)<<16)|((reversed>>8)&0xff0000)|(green<<8)|((reversed>>16)&255));
+#else
+    v=((v&0x555555)<<1)|((v>>1)&0x555555);
+    v=((v&0x333333)<<2)|((v>>2)&0x333333);
+    v=((v&0x0f0f0f)<<4)|((v>>4)&0x0f0f0f);
+    return (((v&0xff0000)<<8)|((v&255)<<16)|(green<<8)|((v>>8)&255));
+#endif
+}
 Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     const std::size_t total=std::size_t(w)*h;
     if(!w||!h||total>limit/4)bad("VP8L raster budget");
@@ -274,6 +298,42 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
         return v;
     };
     try{
+    // Consume complete literals and horizontal runs from an unaligned
+    // window. Resume the checked reader at the first long code, other
+    // distance or short tail, including a partially decoded final row.
+    if(byteChannels&&accelerated&&!cache_bits&&!decode_policy.scalar){
+        const auto data=bits.input();
+        auto at=bits.offset();
+        const auto& group=groups.front();
+        const bool horizontal=group.distances.fixed()==1;
+        while(pos<total&&at/8+8<=data.size()){
+            std::uint64_t word;
+            std::memcpy(&word,data.data()+at/8,8);
+            if constexpr(std::endian::native==std::endian::big)word=std::byteswap(word);
+            word>>=at&7;
+            unsigned used=0,g;
+            if(!group.green.short_symbol(word,used,g))break;
+            auto* dst=out.pixels.data()+4*pos;
+            if(g<256){
+                const auto pixel=literal(unsigned(word>>used),g);
+                std::memcpy(dst,&pixel,4);
+                ++pos;
+                at+=used+24;
+            }else{
+                if(!horizontal||!pos||g>=280)break;
+                const unsigned code=g-256,extra=code<4?0:(code-2)/2;
+                const unsigned n=code<4?code+1:
+                    ((2+(code&1))<<extra)+(unsigned(word>>used)&((1u<<extra)-1))+1;
+                if(n>total-pos)break;
+                std::uint32_t pixel;
+                std::memcpy(&pixel,dst-4,4);
+                for(unsigned j=0;j<n;j++)std::memcpy(dst+4*j,&pixel,4);
+                pos+=n;
+                at+=used+extra;
+            }
+        }
+        bits.resume(at);
+    }
     while(pos<total){
         const unsigned id=group_map.empty()?0:group_map[(pos/w>>prefix_bits)*map_width+((pos%w)>>prefix_bits)];
         const auto& group=groups[id];
@@ -286,17 +346,7 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             if(found && green<256 && used+24<=bits.available()){
                 unsigned v=unsigned(window>>used);
                 bits.consume(used+24);
-#if defined(__clang__) && defined(__aarch64__)
-                // RBIT reverses both bit order and lane order. Restore
-                // the BGRA byte order when inserting the green literal.
-                auto reversed=__builtin_bitreverse32(v);
-                emit(((reversed&0xff00)<<16)|((reversed>>8)&0xff0000)|(green<<8)|((reversed>>16)&255));
-#else
-                v=((v&0x555555)<<1)|((v>>1)&0x555555);
-                v=((v&0x333333)<<2)|((v>>2)&0x333333);
-                v=((v&0x0f0f0f)<<4)|((v>>4)&0x0f0f0f);
-                emit(((v&0xff0000)<<8)|((v&255)<<16)|(green<<8)|((v>>8)&255));
-#endif
+                emit(literal(v,green));
                 continue;
             }
             // Matches and cache hits use the same green alphabet. Do not

@@ -1,5 +1,8 @@
 #include "gif_playback.hpp"
 #include "gif_palette.hpp"
+#ifdef __APPLE__
+#include "heif_parallel.hpp"
+#endif
 #ifdef CPV_ARM64
 #include "arch/arm64/gif_blend.hpp"
 #endif
@@ -142,7 +145,20 @@ void GifPlayback::present(std::size_t i){
             expanded_.width=gif_.width;expanded_.height=gif_.height;
             expanded_.pixels.resize(f.indices.size()*4);
         }
-        gif_detail::expand(f.indices.data(),expanded_.pixels.data(),f.indices.size(),f.palette);
+        const auto n=f.indices.size();
+#ifdef __APPLE__
+        // Full opaque replacements have no read dependency on the previous
+        // canvas. Share the existing dispatch pool without expanding the
+        // retained frames or launching helper threads for small rectangles.
+        if(n>=256u*1024u&&!decode_policy.scalar){
+            const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
+            heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
+                const auto begin=n*part/chunks,end=n*(part+1)/chunks;
+                gif_detail::expand(f.indices.data()+begin,expanded_.pixels.data()+4*begin,end-begin,f.palette);
+            });
+        }else
+#endif
+        gif_detail::expand(f.indices.data(),expanded_.pixels.data(),n,f.palette);
     }
     index_=i;
 }

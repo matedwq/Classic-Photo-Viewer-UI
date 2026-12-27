@@ -45,6 +45,7 @@ void Code::build(const List<unsigned>& lengths){
 }
 unsigned Code::huff(Bits& b)const{
     if(constant>=0)return unsigned(constant);
+    if(count[1]==2)return values[b.get()];
     if(!prefixTable.empty()&&b.pos/8+1<b.data.size()){
         const auto p=b.data.data()+b.pos/8;
         const unsigned look=(unsigned(p[0])|(unsigned(p[1])<<8))>>(b.pos&7);

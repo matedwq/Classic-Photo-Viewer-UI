@@ -227,7 +227,17 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         models.emplace_back(hfb,495*ctx.count*presets);
     }
     if(!single)hfb.end();
-    Grid grid(size_t(bw)*bh*64);
+    // Full-chroma YCbCr has independent DCT8 blocks and no image-wide
+    // filters. Convert in the group that owns the samples, while the
+    // coefficients are hot. Subsampled chroma still needs neighbouring blocks.
+    const bool direct=f.ycbcr&&!subsampled&&!decode_policy.scalar;
+    Image raster{f.w,f.h,{}};
+    if(direct)raster.pixels.resize(size_t(f.w)*f.h*4);
+    Grid grid(direct?0:size_t(bw)*bh*64);
+    auto ycc=[](uint8_t* p,float l,float cb,float cr){
+        auto byte=[](float v){return uint8_t(std::clamp(v*255+128.5f,0.f,255.f));};
+        p[0]=byte(l+1.772f*cb);p[1]=byte(l-.3441363f*cb-.7141363f*cr);p[2]=byte(l+1.402f*cr);p[3]=255;
+    };
     // Materialize lazy scan and quant tables before workers start.
     // Blocks and extra channel groups write disjoint rectangles.
     // Allocate every lazy destination before starting the workers.
@@ -268,6 +278,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
             auto shape=shapes[block.type];
             unsigned w=8*shape.w,h=8*shape.h,num=shape.w*shape.h;
             bool flip=shape.order!=1&&h>=w;
+            bool active[3]{};
             bool all=!(x&f.subX)&&!(y&f.subY);
             for(unsigned p=0;p<3;p++){
                 unsigned c=p<2?1-p:2;
@@ -300,6 +311,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                     require(!nz,"Missing JPEG XL AC values");
                 }
                 if(!haveAC)continue;
+                active[c]=true;
                 auto& weight=weights[block.type][c];
                 float mul=65536.f/(float(scale)*block.q)*gain[c];
                 const auto& bias=info.quant;
@@ -309,8 +321,30 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                     a[j]=val*mul*weight[j];
                 }
             }
-            if(!subsampled)for(unsigned j=0;j<w*h;j++){coeff[0][j]+=block.cx*coeff[1][j];coeff[2][j]+=block.cb*coeff[1][j];}
-            for(unsigned c=0;c<3;c++)if(all||c==1)inverse(coeff[c],block.type,c,low,bw,i);
+            if(!subsampled&&active[1]){
+                for(unsigned j=0;j<w*h;j++){
+                    coeff[0][j]+=block.cx*coeff[1][j];
+                    coeff[2][j]+=block.cb*coeff[1][j];
+                }
+                active[0]|=block.cx!=0;active[2]|=block.cb!=0;
+            }
+            for(unsigned c=0;c<3;c++)if(all||c==1){
+                if(!active[c]&&!block.type&&!decode_policy.scalar)
+                    std::fill_n(coeff[c].data(),64,low[i][c]);
+                else inverse(coeff[c],block.type,c,low,bw,i);
+            }
+            if(direct){
+                const unsigned left=(ox+x)*8,top=(oy+y)*8;
+                const unsigned width=std::min(8u,f.w-left),height=std::min(8u,f.h-top);
+                for(unsigned dy=0;dy<height;dy++){
+                    auto* dst=raster.pixels.data()+4*(size_t(top+dy)*f.w+left);
+                    for(unsigned dx=0;dx<width;dx++){
+                        unsigned at=dy*8+dx;
+                        ycc(dst+4*dx,coeff[1][at],coeff[0][at],coeff[2][at]);
+                    }
+                }
+                continue;
+            }
             for(unsigned dy=0;dy<h;dy++)for(unsigned dx=0;dx<w;dx++){
                 auto& dst=grid[((oy+y)*8+dy)*bw*8+(ox+x)*8+dx];
                 dst[1]=coeff[1][dy*w+dx];
@@ -326,6 +360,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
             parts[pass].end();
         }
     });
+    if(direct)return raster;
     if(f.ycbcr){
         Image out{f.w,f.h,{}};out.pixels.resize(size_t(f.w)*f.h*4);
         int cw=int(ceilDiv(f.w,1u<<f.subX)),ch=int(ceilDiv(f.h,1u<<f.subY));
@@ -338,12 +373,11 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
             };
             return f.subY?.75f*row(v)+.25f*row(adjY):row(v);
         };
-        auto byte=[](float v){return uint8_t(std::clamp(v*255+128.5f,0.f,255.f));};
-        for(unsigned y=0;y<f.h;y++)for(unsigned x=0;x<f.w;x++){
-            auto l=grid[y*bw*8+x][1],cb=lookup(0,x,y),cr=lookup(2,x,y);
-            auto p=out.pixels.data()+4*(y*f.w+x);
-            p[0]=byte(l+1.772f*cb);p[1]=byte(l-.3441363f*cb-.7141363f*cr);p[2]=byte(l+1.402f*cr);p[3]=255;
-        }
+        heif_parallel_for(0,f.h,out.pixels.size()>=1048576?4:1,[&](size_t row){
+            const auto y=unsigned(row);
+            for(unsigned x=0;x<f.w;x++)ycc(out.pixels.data()+4*(row*f.w+x),
+                grid[row*bw*8+x][1],lookup(0,x,y),lookup(2,x,y));
+        });
         return out;
     }
     if(info.extras){extra.invert(alpha,info.alpha);expandExtras(alpha,0,f,info);}

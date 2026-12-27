@@ -98,6 +98,60 @@ struct Adaptive {
         for(int i=0;i<4;i++)t.costs[i]=unsigned((std::abs(est[i]-8*value)+3)>>3);
     }
 };
+// For a single prefix-coded leaf, a short Huffman code and its hybrid
+// integer suffix fit in the same window. Build this small table only for
+// substantial planes. LZ and ANS streams keep their stateful reader.
+bool prefixPlane(Plane& dst,const Node& leaf,Stream& in){
+    const auto& model=in.model;
+    if(!model.prefix||model.minimum||dst.data.size()<2048)return false;
+    const auto& code=model.codes.at(model.map.at(leaf.context));
+    const auto size=code.prefixTable.size();
+    if(!size||size>256||leaf.multiplier!=1||leaf.bias)return false;
+    const auto [split,hi,lo]=code.cfg;
+    if(lo)return false;
+    struct Entry {unsigned base,mask,shift,used;};
+    std::array<Entry,256> table;
+    for(size_t k=0;k<size;k++){
+        const auto hit=code.prefixTable[k];
+        if(!hit)return false;
+        const unsigned t=hit>>4,n=hit&15;
+        if(t<(1u<<split))table[k]={t,0,0,n};
+        else{
+            const unsigned extra=split-hi+((t-(1u<<split))>>hi);
+            if(extra+hi>=32||extra+n>32)return false;
+            table[k]={((1u<<hi)|(t&((1u<<hi)-1)))<<extra,(1u<<extra)-1,n,n+extra};
+        }
+    }
+    const auto data=in.b.data;
+    auto pos=in.b.pos;
+    const bool west=leaf.predictor==1;
+    for(unsigned y=0;y<dst.h;++y){
+        auto* row=dst.data.data()+size_t(y)*dst.w;
+        int prior=west&&y?*(row-dst.w):0;
+        unsigned x=0;
+        // At least 57 bits remain, a token consumes at most 8 + 31.
+        for(;x<dst.w&&pos/8+8<=data.size();++x){
+            u64 word;
+            std::memcpy(&word,data.data()+pos/8,8);
+            const unsigned bits=unsigned(word>>(pos&7));
+            const auto& e=table[bits&(size-1)];
+            pos+=e.used;
+            unsigned value=e.base|((bits>>e.shift)&e.mask);
+            row[x]=narrow(i64(prior)+sign(value));
+            if(west)prior=row[x];
+        }
+        if(x!=dst.w){
+            in.b.pos=pos;
+            for(;x<dst.w;++x){
+                row[x]=narrow(i64(prior)+sign(in.take(leaf.context)));
+                if(west)prior=row[x];
+            }
+            pos=in.b.pos;
+        }
+    }
+    in.b.pos=pos;
+    return true;
+}
 void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,unsigned width,const std::array<int,11>& weights){
     auto& dst=p[c];dst.allocate();
     // A leaf-only MA tree with zero or west prediction has no dependency
@@ -105,6 +159,7 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
     // West starts each row at the first reconstructed value of the last row.
     if(!decode_policy.scalar&&tree.nodes.size()==1&&tree.nodes[0].predictor<=1&&dst.w){
         const auto& leaf=tree.nodes[0];
+        if(prefixPlane(dst,leaf,input))return;
         const bool west=leaf.predictor==1;
         for(unsigned y=0;y<dst.h;++y){
             auto* row=dst.data.data()+size_t(y)*dst.w;

@@ -1,4 +1,5 @@
 #include "jpeg.hpp"
+#include "photo_detail.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -54,6 +55,18 @@ int main(int argc,char** argv){try{
         require(actual.pixels==expected.pixels,"progressive vs baseline coefficient/pixel parity");
         auto shown=cpv::decode_jpeg_for_display(bytes);
         require(!shown.partial&&shown.image.pixels==expected.pixels,"progressive display parity");
+        for(auto scale:{2u,4u,8u}){
+            auto owned=bytes;
+            std::shared_ptr<const cpv::PhotoDetail> detail;
+            auto view=cpv::open_jpeg_view(owned,detail,scale);
+            require(detail&&view.reduction==scale&&!view.partial,"progressive detail ownership");
+            for(unsigned x:{0u,3u,p.w-2}){
+                const auto crop=detail->region(x,1,p.w-x,p.h-1);
+                for(unsigned y=0;y<crop.height;++y)
+                    require(std::equal(crop.pixels.data()+y*crop.width*4,crop.pixels.data()+(y+1)*crop.width*4,
+                        expected.pixels.data()+4*((y+1)*p.w+x)),"progressive zoom mismatch");
+            }
+        }
         unsigned previews=0;
         for(std::size_t n=0;n<bytes.size();++n){
             cpv::JpegDisplay preview;

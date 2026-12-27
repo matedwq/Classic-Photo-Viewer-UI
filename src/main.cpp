@@ -791,7 +791,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }
             break;
         }
-        bool savedComposite=false,partialBmp=false,documentPreview=false,reducedJpeg=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
+        bool savedComposite=false,partialBmp=false,partialTiff=false,documentPreview=false,reducedJpeg=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
         bool heifBase=false,heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         if(!next.width){
             auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::science::xisf_limit,&nextSnapshot);
@@ -897,6 +897,9 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 else next=cpv::decode_hdr(data,{});
             }else {
                 next=cpv::decode_for_viewer(data,cameraPreview,&heifBase,&partialBmp,&savedComposite);
+                if(partialBmp&&!data.empty()&&(data[0]=='I'||data[0]=='M')){
+                    partialTiff=true;partialBmp=false;
+                }
             }
             if(heifBase&&!pending&&!nextDocument.book){
                 if(auto source=cpv::heif_overview_detail(data,next)){
@@ -905,7 +908,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                     nextDocument.photoSource=std::move(source);
                 }
             }
-            if(!pending&&!nextDocument.book&&next.width&&!partialJpeg&&!partialPng&&!reducedJpeg&&!data.empty()){
+            if(!pending&&!nextDocument.book&&next.width&&!partialJpeg&&!partialPng&&!partialTiff&&!reducedJpeg&&!data.empty()){
                 auto ext=std::filesystem::path(absolutePath).extension().wstring();
                 if(ext.size()<24)
                     nextDocument.book=cpv::ScenePlayback::photo_views(data,next,std::string(ext.begin(),ext.end()),nextDocument.photoType);
@@ -913,7 +916,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         }
         auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
             (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":heifBase?L" [HEIF base layer / preview] - ":basePreview?L" [AVIF base layer / overview] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
-             partialBmp?L" [Partial BMP] - ":documentPreview?L" [Document preview] - ":savedComposite?L" [Saved composite] - ":partialJpeg?L" [Partial JPEG] - ":reducedJpeg?L" [JPEG overview] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
+             partialTiff?L" [Partial TIFF] - ":partialBmp?L" [Partial BMP] - ":documentPreview?L" [Document preview] - ":savedComposite?L" [Saved composite] - ":partialJpeg?L" [Partial JPEG] - ":reducedJpeg?L" [JPEG overview] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");

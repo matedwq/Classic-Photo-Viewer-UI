@@ -87,7 +87,7 @@ struct Directory {
     const Reader& r;
     bool big;
     unsigned fieldBytes;
-    std::uint64_t ifd,next;
+    std::uint64_t ifd,next,directoryEnd;
     std::map<unsigned,Entry> entries;
     Directory(const Reader& reader,std::uint64_t offset,unsigned cap=4096):r(reader){
         const auto magic=r.u16(2);
@@ -109,6 +109,7 @@ struct Directory {
             if(!entries.emplace(tag,Entry{r.u16(p+2),big?r.u64(p+4):r.u32(p+4),p+4+fieldBytes}).second)bad();
         }
         const auto nextField=ifd+countBytes+n*entryBytes;
+        directoryEnd=nextField+fieldBytes;
         next=big?r.u64(nextField):r.u32(nextField);
         if(next){
             if(next<header||(big&&next%2)||next==ifd)bad();
@@ -226,7 +227,7 @@ struct Directory {
         }
         return code;
     }
-    Image render(TiffRegion region,double* range,bool survey=false) const;
+    Image render(TiffRegion region,double* range,bool survey=false,bool prefix=false) const;
     std::vector<std::uint8_t> jpegScan(View scan,unsigned w,unsigned h,unsigned hs,unsigned vs) const;
 };
 }
@@ -445,9 +446,10 @@ std::vector<std::uint8_t> logLuminance(View src,unsigned w,unsigned h){
     if(pos!=src.size())bad();
     return out;
 }
-Image Directory::render(TiffRegion region,double* range,bool survey) const {
+Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix) const {
     const bool little=r.little;
-    const auto [w,h,photo,spp,channels,alpha,depth,format,orientation]=layout();
+    const auto [w,declaredHeight,photo,spp,channels,alpha,depth,format,orientation]=layout();
+    auto h=declaredHeight;
     const auto compression=scalar(259,1);
     const bool interchange=compression==6&&entries.contains(513)&&(photo==6||photo<=1);
     const bool oldScan=compression==6&&!interchange&&photo==6&&scalar(512,0)==1;
@@ -586,7 +588,36 @@ Image Directory::render(TiffRegion region,double* range,bool survey) const {
     if(across*down>1048576/planes)bad();
     const std::size_t blocks=static_cast<std::size_t>(across*down);
     const auto totalBlocks=blocks*planes;
-    const auto offsets=values64(tiled&&!oldTiles?324:273,totalBlocks),counts=values64(tiled&&!oldTiles?325:279,totalBlocks);
+    const auto offsets=values64(tiled&&!oldTiles?324:273,totalBlocks);
+    auto counts=values64(tiled&&!oldTiles?325:279,totalBlocks);
+    if(prefix){
+        // Recovery is display-only. Require an intact single-page header,
+        // a complete strip table and one contiguous, physically cut raster.
+        // No inference across gaps, compressed streams or detached planes.
+        if(next||tiled||compression!=1||planar!=1||orientation!=1||format!=1||
+           predictor!=1||fill!=1||noData||photo>2||(depth!=8&&depth!=16)||
+           offsets.front()<directoryEnd||offsets.front()>=r.src.length||
+           std::uint64_t(w)*h>limit/4||r.src.contiguousOnly)bad();
+        for(unsigned tag:{273u,279u,258u}){
+            if(!entries.contains(tag))continue;
+            const auto& e=entries.at(tag);
+            const auto bytes=e.count*(e.type==3?2:e.type==4?4:8);
+            if(bytes>fieldBytes){
+                const auto location=data(e,bytes);
+                if(location>offsets.front()||bytes>offsets.front()-location)bad();
+            }
+        }
+        const auto available=r.src.length-offsets.front();
+        if(available<rowBytes||available/rowBytes>=h)bad();
+        const auto complete=unsigned(available/rowBytes);
+        for(std::size_t i=0;i<blocks;++i){
+            const auto y=i*blockHeight;
+            if(offsets[i]<offsets.front()||offsets[i]-offsets.front()!=y*rowBytes||
+               counts[i]!=std::min<std::size_t>(h-y,blockHeight)*rowBytes)bad();
+            if(y<complete)counts[i]=std::min<std::size_t>(complete-y,blockHeight)*rowBytes;
+        }
+        h=complete;
+    }
     // A few planar writers record a scanline size instead of a plane
     // size. Infer only when *every* boundary, including the IFD, agrees.
     const auto planeBytes=rowBytes*h;
@@ -1091,6 +1122,10 @@ Image decode_tiff_region(TiffInput input,std::uint64_t offset,TiffRegion region)
         }
     }
     return d.render(region,nullptr);
+}
+Image recover_tiff_rows(TiffInput input,std::uint64_t offset){
+    Reader reader(input);
+    return Directory(reader,offset).render({},nullptr,false,true);
 }
 Image decode_tiff(View bytes){
     if(bytes.size()>limit)bad();
