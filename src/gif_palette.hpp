@@ -35,6 +35,20 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
     // Keep the colour loads independent for 256-entry palettes. Constant
     // offsets allow paired stores even on unaligned subrectangles.
     for(;n>=8;n-=8,src+=8,dst+=32){
+#ifdef CPV_ARM64
+        if(!decode_policy.scalar){
+            std::uint64_t word;
+            std::memcpy(&word,src,sizeof(word));
+            if(word==std::uint64_t(src[0])*0x0101010101010101ULL){
+                std::uint32_t colour;
+                std::memcpy(&colour,&p[src[0]],4);
+                auto flat=vreinterpretq_u8_u32(vdupq_n_u32(colour));
+                vst1q_u8(dst,flat);
+                vst1q_u8(dst+16,flat);
+                continue;
+            }
+        }
+#endif
         std::memcpy(dst,   &p[src[0]],4);
         std::memcpy(dst+4, &p[src[1]],4);
         std::memcpy(dst+8, &p[src[2]],4);
@@ -52,6 +66,18 @@ inline bool opaque(std::span<const std::uint8_t> pixels) noexcept{
     // little-endian. A non-opaque result still needs full alpha validation.
     auto n=pixels.size();
     auto* p=pixels.data();
+#ifdef CPV_ARM64
+    if(!decode_policy.scalar&&n>=64){
+        auto all=vdupq_n_u8(255);
+        for(;n>=64;n-=64,p+=64){
+            auto lo=vandq_u8(vld1q_u8(p),vld1q_u8(p+16));
+            auto hi=vandq_u8(vld1q_u8(p+32),vld1q_u8(p+48));
+            all=vandq_u8(all,vandq_u8(lo,hi));
+        }
+        const auto alpha=vshrq_n_u32(vreinterpretq_u32_u8(all),24);
+        if(vminvq_u32(alpha)!=255)return false;
+    }
+#endif
     std::uint64_t mask=~std::uint64_t{};
     while(n>=16){
         std::uint64_t a,b;

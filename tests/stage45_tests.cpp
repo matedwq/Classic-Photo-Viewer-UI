@@ -1,0 +1,63 @@
+#include "benchmark_v3.hpp"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+using namespace cpv::bench;
+namespace {
+void affirm(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
+void reject(std::string_view json,const Report& report){
+    try{read_comparison(json,report);}
+    catch(const std::exception&){return;}
+    throw std::runtime_error("Incompatible results accepted");
+}
+}
+int main()try{
+    Config cfg;
+    affirm(cfg.suite==Suite::cpv2,"Default suite");
+    cfg.suite=Suite::cpv3;
+    std::vector<Result> rows;
+    for(unsigned i=0;i<v3::tests.size();++i){
+        auto& w=v3::tests[i];
+        auto& row=rows.emplace_back();
+        row.index=i;row.task=workload;
+        row.rate=v3::latency(w)?w.ms:1000*v3::units(w)/w.ms;
+        affirm(performance(row).find(v3::unit(w))!=std::string::npos,"Performance unit");
+    }
+    affirm(std::abs(score(rows).overall-10000)<1e-6,"Reference score");
+    rows.back().rate*=2;
+    affirm(score(rows).overall<10000,"Latency direction");
+    rows.back()=rows.front();
+    affirm(!score(rows).overall,"Duplicate workload");
+    rows.back().task=photo;
+    affirm(!score(rows).overall,"Mixed suites");
+    std::stop_source stop;
+    bool cancelled=false;
+    try{run(cfg,stop.get_token(),[&](const Progress&){stop.request_stop();});}
+    catch(const Cancelled&){cancelled=true;}
+    affirm(cancelled,"Cancel during preparation");
+    for(auto isa:{Simd::automatic,Simd::scalar}){
+        cfg.isa=isa;
+        auto r=run(cfg);
+        affirm(r.complete&&r.rows.size()==10&&r.scores.overall>0,"Incomplete run");
+        auto json=serialize(r,Output::json);
+        std::cout<<json<<"\n";
+        affirm(read_comparison(json,r).rows.size()==10,"JSON round trip");
+        for(auto fmt:{Output::text,Output::csv})
+            affirm(serialize(r,fmt).find("CPV-3")!=std::string::npos,"Export suite");
+        auto other=r;
+        other.config.suite=Suite::cpv2;
+        reject(json,other);
+        other=r;other.config.execution=Threads::multi;
+        reject(json,other);
+        auto tampered=json;
+        tampered.at(tampered.find(v3::profile)+4)='4';
+        reject(tampered,r);
+    }
+    cfg.mode=Mode::custom;cfg.execution=Threads::multi;cfg.jobs=2;
+    cfg.selected=1u<<5;
+    auto r=run(cfg);
+    affirm(r.complete&&r.rows.size()==1&&r.rows.front().index==5&&!r.scores.overall,"Custom batch");
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+catch(...){return 2;}

@@ -12,6 +12,8 @@
 namespace cpv::bench {
 using Bytes=std::vector<std::uint8_t>;
 using View=std::span<const std::uint8_t>;
+enum class Suite { cpv2, cpv3 };
+inline constexpr std::array suites{"CPV-2","CPV-3"};
 enum class Mode { standard,extended,stress,custom };
 enum class Threads { automatic,single,multi };
 enum class Simd { automatic,scalar,avx2,avx512,neon };
@@ -22,7 +24,7 @@ inline constexpr std::array threads{"Auto (Viewer)","Single Thread","Multi Threa
 inline constexpr std::array simd{"Auto","Scalar","AVX2","AVX-512","NEON"};
 inline constexpr unsigned all_formats=(1u<<formats.size())-1;
 inline constexpr unsigned all_tasks=7;
-enum Task:unsigned { photo=1,thumb=2,animation=4 };
+enum Task:unsigned { photo=1,thumb=2,animation=4,workload=8 };
 struct Case {
     unsigned format,w,h,frames;
     const char* name;
@@ -54,6 +56,7 @@ struct Config {
     Threads execution=Threads::automatic;
     Simd isa=Simd::automatic;
     unsigned selected=all_formats,tasks=all_tasks,minutes=10,jobs=0;
+    Suite suite=Suite::cpv2;
 };
 struct Machine {
     std::string cpu,features;
@@ -94,4 +97,5 @@ std::string label(const Result&);
 std::string serialize(const Report&,Output);
 Report read_comparison(std::string_view json,const Report& current);
 Scores score(const std::vector<Result>& rows);
+double relative_speed(const Result&);
 }

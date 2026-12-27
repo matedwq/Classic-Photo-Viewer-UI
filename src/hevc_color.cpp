@@ -1,4 +1,6 @@
 #include "plane_range.hpp"
+#include "decode_policy.hpp"
+#include <cstring>
 #include "yuv_pairs.hpp"
 #include "hevc_color.hpp"
 #include "heif_parallel.hpp"
@@ -222,7 +224,29 @@ static Image convert_picture(const HevcVisiblePicture& p,const HevcColorConfig& 
         const unsigned first=static_cast<unsigned>(strip)*32;
         const unsigned end=std::min(first+32,h);
         if(reduction==1){
-            for(unsigned y=first;y<end;++y)row(y,out.pixels.data()+std::size_t(y)*w*4);
+            // Neighbouring luma rows often repeat in flat or tiled photos.
+            // Reuse only within this worker and only if every contributing
+            // chroma tap is constant vertically, even across a phase change.
+            auto same=[](const auto& plane,unsigned a,unsigned b){
+                auto* start=plane.samples.data()+std::size_t(a)*plane.width;
+                return a==b||!std::memcmp(start,start+plane.width,
+                    std::size_t(b-a)*plane.width*sizeof(*start));
+            };
+            for(unsigned y=first;y<end;++y){
+                auto* dest=out.pixels.data()+std::size_t(y)*w*4;
+                if(y>first&&!decode_policy.scalar&&same(p.planes[0],y-1,y)){
+                    unsigned a=y-1,b=y;
+                    if(p.chroma==1){
+                        a=axis(y-1,sy[cfg.location],p.planes[1].height).a;
+                        b=axis(y,sy[cfg.location],p.planes[1].height).b;
+                    }
+                    if(!p.chroma||(same(p.planes[1],a,b)&&same(p.planes[2],a,b))){
+                        std::memcpy(dest,dest-4*w,4*w);
+                        continue;
+                    }
+                }
+                row(y,dest);
+            }
             return;
         }
         std::vector<std::uint8_t> line(w*4);

@@ -1,4 +1,5 @@
 #include "plane_range.hpp"
+#include <cstring>
 #include "hevc_visible.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -38,8 +39,10 @@ HevcVisiblePicture hevc_conformance_crop(HevcReconstruction image,const HevcSps&
         unsigned left=x.left*unit/scale,top=x.top*uy/(c?uy:1);
         unsigned dw=x.display_width/scale,dh=x.display_height/(c?uy:1);
         if(left||top||dw!=p.width||dh!=p.height){
-            for(unsigned j=0;j<dh;++j)for(unsigned i=0;i<dw;++i)
-                p.samples[std::size_t(j)*dw+i]=p.samples[std::size_t(j+top)*p.width+left+i];
+            if(left||top||dw!=p.width)
+                for(unsigned j=0;j<dh;++j)
+                    std::memmove(p.samples.data()+std::size_t(j)*dw,
+                        p.samples.data()+std::size_t(j+top)*p.width+left,dw*sizeof(p.samples[0]));
             p.samples.resize(std::size_t(dw)*dh);p.width=dw;p.height=dh;
         }
     }

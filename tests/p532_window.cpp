@@ -213,6 +213,15 @@ int wmain(int argc,wchar_t** argv)try{
     require(GetMenuItemCount(menu)==5&&GetMenuItemID(menu,2)==119,"Menu placement");
     a.open(true);
     require(a.text(ID_BENCH_SUITE).starts_with(L"CPV-2")&&!IsWindowEnabled(a.item(ID_BENCH_JOBS)),"Offline suite");
+    a.select(ID_BENCH_SUITE,1);
+    a.select(ID_BENCH_MODE,3);
+    for(int i=0;i<10;i++)if(i!=5)a.click(ID_BENCH_FIRST+i);
+    a.click(ID_BENCH_RUN);
+    require(!IsWindowEnabled(a.item(ID_BENCH_SUITE)),"Suite unlocked during CPV-3");
+    a.idle();
+    require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==1&&IsWindowEnabled(a.item(ID_BENCH_SAVE)),"CPV-3 HDR");
+    a.select(ID_BENCH_SUITE,0);
+    require(!a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)&&!IsWindowEnabled(a.item(ID_BENCH_SAVE)),"Stale results");
     a.select(ID_BENCH_THREADS,2);
     require(IsWindowEnabled(a.item(ID_BENCH_JOBS))&&a.send(ID_BENCH_JOBS,CB_GETCOUNT)==7,"Batch job selector");
     a.select(ID_BENCH_JOBS,1);
@@ -227,9 +236,11 @@ int wmain(int argc,wchar_t** argv)try{
     require(!IsWindowEnabled(a.item(ID_BENCH_JOBS)),"Single job selector");
     a.click(ID_BENCH_RUN);a.click(ID_BENCH_STOP);a.idle();
     require(!IsWindowEnabled(a.item(ID_BENCH_COMPARE))&&!IsWindowEnabled(a.item(ID_BENCH_SAVE)),"Cancelled run published a score");
+    a.select(ID_BENCH_SUITE,1);
     PostMessageW(a.dialog,WM_CLOSE,0,0);
     until([&]{return !IsWindow(a.dialog);},"Dialog close");
     a.open(false);
+    require(a.send(ID_BENCH_SUITE,CB_GETCURSEL)==0,"Reopen must select CPV-2");
     a.click(ID_BENCH_RUN);a.idle(600);
     require(a.send(ID_BENCH_LIST,LVM_GETITEMCOUNT)==28&&IsWindowEnabled(a.item(ID_BENCH_COMPARE)),"Standard did not complete");
     auto overall=a.text(ID_BENCH_OVERALL);

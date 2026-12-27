@@ -1,5 +1,5 @@
 #include "benchmark.hpp"
-#include "benchmark_reference.hpp"
+#include "benchmark_v3.hpp"
 #include "benchmark_ids.h"
 #include "dialog_style.hpp"
 #include <commctrl.h>
@@ -131,8 +131,30 @@ struct Dialog {
     unsigned selection(int id)const{return unsigned(SendDlgItemMessageW(dlg,id,CB_GETCURSEL,0,0));}
     bool checked(int id)const{return IsDlgButtonChecked(dlg,id)==BST_CHECKED;}
     void status(const std::wstring& value){text(ID_BENCH_STATUS,value);}
+    bool third()const{return selection(ID_BENCH_SUITE)==1;}
+    void change_suite(){
+        if(job)return;
+        report.reset();previous.reset();shown=0;
+        ListView_DeleteAllItems(list);
+        SendDlgItemMessageW(dlg,ID_BENCH_PROGRESS,PBM_SETPOS,0,0);
+        auto v3mode=third();
+        for(unsigned i=0;i<formats.size();++i){
+            text(ID_BENCH_FIRST+i,wide(v3mode?v3::names[i]:formats[i]));
+            CheckDlgButton(dlg,ID_BENCH_FIRST+i,BST_CHECKED);
+        }
+        for(int id:{ID_BENCH_PHOTOS,ID_BENCH_THUMBS,ID_BENCH_ANIM}){
+            ShowWindow(GetDlgItem(dlg,id),v3mode?SW_HIDE:SW_SHOW);
+            CheckDlgButton(dlg,id,BST_CHECKED);
+        }
+        text(ID_BENCH_NOTE,v3mode?L"Custom selects workloads. First open and navigation use memory.":L"Stills, thumbnails and playback");
+        text(ID_BENCH_SCORE,v3mode?L"CPV-3    ·    Select Run to generate the test images":L"CPV-2    ·    Select Run to generate the test images");
+        text(ID_BENCH_OVERALL,L"Overall     —");
+        status(L"Ready. Inputs are generated and verified in memory before timing.");
+        controls();
+    }
     Config options(){
         Config c;
+        c.suite=Suite(selection(ID_BENCH_SUITE));
         c.mode=Mode(selection(ID_BENCH_MODE));
         c.execution=Threads(selection(ID_BENCH_THREADS));
         if(c.execution==Threads::multi){
@@ -146,6 +168,7 @@ struct Dialog {
             if(checked(ID_BENCH_PHOTOS))c.tasks|=photo;
             if(checked(ID_BENCH_THUMBS))c.tasks|=thumb;
             if(checked(ID_BENCH_ANIM))c.tasks|=animation;
+            if(third())c.tasks=all_tasks;
         }
         if(c.mode==Mode::stress){
             c.minutes=GetDlgItemInt(dlg,ID_BENCH_MINUTES,nullptr,FALSE);
@@ -156,7 +179,7 @@ struct Dialog {
     void controls(){
         bool idle=!job;
         auto mode=Mode(selection(ID_BENCH_MODE));
-        for(int id:{ID_BENCH_MODE,ID_BENCH_THREADS,ID_BENCH_SIMD,ID_BENCH_RUN})
+        for(int id:{ID_BENCH_SUITE,ID_BENCH_MODE,ID_BENCH_THREADS,ID_BENCH_SIMD,ID_BENCH_RUN})
             enable(id,idle);
         enable(ID_BENCH_STOP,!idle);
         enable(ID_BENCH_JOBS,idle&&Threads(selection(ID_BENCH_THREADS))==Threads::multi);
@@ -184,6 +207,7 @@ struct Dialog {
             for(auto name:names)SendDlgItemMessageW(dlg,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(wide(name).c_str()));
             SendDlgItemMessageW(dlg,id,CB_SETCURSEL,0,0);
         };
+        combo(ID_BENCH_SUITE,suites);
         combo(ID_BENCH_MODE,modes);combo(ID_BENCH_THREADS,threads);
         std::vector<const char*> names;
         for(unsigned i=0;i<simd.size();++i)if(supported(Simd(i))){choices.push_back(Simd(i));names.push_back(simd[i]);}
@@ -205,10 +229,7 @@ struct Dialog {
         size_columns();
         SendDlgItemMessageW(dlg,ID_BENCH_PROGRESS,PBM_SETRANGE32,0,1000);
         overall_font();
-        status(L"Ready. Inputs are generated and verified in memory before timing.");
-        text(ID_BENCH_SCORE,L"Photo     —             Thumbnail     —             Animation     —");
-        text(ID_BENCH_OVERALL,L"Overall     —");
-        controls();
+        change_suite();
     }
     void rows(const std::vector<Result>& results,bool refresh=false){
         auto start=refresh?0u:shown;
@@ -221,16 +242,14 @@ struct Dialog {
                 ListView_InsertItem(list,&item);
             }
             auto cell=[&](int col,std::wstring value){ListView_SetItemText(list,int(i),col,value.data());};
-            auto c=cases[r.index];
-            double units=r.task==photo?double(c.w)*c.h/1e6:r.task==animation?c.frames:1.;
-            double base=1000*units/detail::reference[r.index][r.task==thumb].ms;
-            bars[i]=r.rate/(base+r.rate); // 50% means equal to the frozen baseline.
+            double factor=relative_speed(r);
+            bars[i]=factor/(1+factor); // 50% means equal to the frozen baseline.
             cell(1,wide(performance(r)));
-            cell(2,r.task==photo?L"—":decimal(r.rate,1)+(r.task==animation?L" FPS":L" thumb/s"));
+            cell(2,r.task==workload?wide(v3::groups[v3::tests[r.index].group]):r.task==photo?L"—":decimal(r.rate,1)+(r.task==animation?L" FPS":L" thumb/s"));
             cell(3,decimal(r.median_ms));cell(4,decimal(r.p95_ms));cell(5,decimal(r.working_set/1048576.,1));
             if(previous){
                 auto& old=previous->rows.at(i);
-                double delta=changes[i]=100*(r.rate/old.rate-1);
+                double delta=changes[i]=100*(relative_speed(r)/relative_speed(old)-1);
                 cell(6,wide(performance(old)));
                 cell(7,(delta>0?L"+":L"")+decimal(delta,1)+L"%");
             }
@@ -241,8 +260,8 @@ struct Dialog {
     void scores(){
         auto show=[](double n){return n>0?decimal(n,0):std::wstring(L"—");};
         auto& s=report->scores;
-        text(ID_BENCH_SCORE,L"Photo    "+show(s.photos)+L"         Thumbnail    "+show(s.thumbnails)+
-            L"         Animation    "+show(s.animations)+L"         Peak    "+decimal(report->peak_bytes/1048576.,1)+L" MiB");
+        text(ID_BENCH_SCORE,wide(suites.at(unsigned(report->config.suite)))+L"    Photo  "+show(s.photos)+L"    Thumbnail  "+show(s.thumbnails)+
+            L"    Animation  "+show(s.animations)+L"    Peak  "+decimal(report->peak_bytes/1048576.,1)+L" MiB");
         text(ID_BENCH_OVERALL,L"Overall    "+show(s.overall));
     }
     void start(){
@@ -251,7 +270,7 @@ struct Dialog {
         if(!cfg.tasks||!cfg.selected)
             throw std::runtime_error("Select at least one applicable format and test.");
         report.reset();previous.reset();shown=0;ListView_DeleteAllItems(list);
-        text(ID_BENCH_SCORE,L"Only complete, verified runs qualify for scores.");
+        text(ID_BENCH_SCORE,wide(suites.at(unsigned(cfg.suite)))+L"    Only complete, verified runs qualify for scores.");
         text(ID_BENCH_OVERALL,L"Overall     —");
         status(L"Preparing and checking inputs in RAM...");
         SendDlgItemMessageW(dlg,ID_BENCH_PROGRESS,PBM_SETPOS,0,0);
@@ -332,13 +351,13 @@ struct Dialog {
     }
     void compare(){
         DWORD index=1;
-        auto file=choose(dlg,L"CPV-2 JSON report\0*.json\0\0",index);
+        auto file=choose(dlg,L"Benchmark JSON report\0*.json\0\0",index);
         if(file.empty())return;
         auto b=read_file(file,128*1024);
         previous=read_comparison({reinterpret_cast<const char*>(b.data()),b.size()},*report);
         rows(report->rows,true);
         status(L"Previous: "+wide(previous->version)+L"   /   "+wide(threads[unsigned(previous->config.execution)])+
-            L"   /   "+wide(simd[unsigned(previous->config.isa)])+L". Change compares throughput. Positive is faster.");
+            L"   /   "+wide(simd[unsigned(previous->config.isa)])+L". Positive change means faster processing.");
     }
 };
 INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM w,LPARAM l)try{
@@ -362,6 +381,7 @@ INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM w,LPARAM l)try{
     if(msg==WM_COMMAND){
         int id=LOWORD(w);
         switch(id){
+        case ID_BENCH_SUITE:if(HIWORD(w)==CBN_SELCHANGE)s->change_suite();return TRUE;
         case ID_BENCH_MODE:
             if(HIWORD(w)==CBN_SELCHANGE){
                 if(s->selection(id)!=unsigned(Mode::custom))
