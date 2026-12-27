@@ -109,21 +109,52 @@ void playback(){
         check(samples.size()==768&&std::all_of(samples.begin(),samples.end(),[i](auto v){return v==20*(i+1);}),
               "AV1 reordered compound pixels");
     }
+    // Synthetic gray pictures verified against independent raw planes.
+    // The hidden key can be shown once. The next prediction uses that key.
+    const B hidden{18,0,10,9,0,0,0,2,39,238,109,124,213,50,12,8,0,255,32,0,0,65,232,194,86,96,128,26,1,136};
+    cpv::Av1Video hiddenKey;
+    check(hiddenKey.decode(hidden)->raster.planes[0].samples==std::vector<std::uint16_t>(768,35),
+          "hidden key with show-existing");
+    rejects([&]{hiddenKey.decode(B{26,1,136});},"hidden key cannot be shown twice");
+    check(hiddenKey.decode(units.subspan(26,16))->raster.planes[0].samples.front()==35,
+          "references after hidden key");
+    const B scalable{18,0,10,12,0,19,1,0,128,129,19,247,54,190,106,128,50,11,16,0,128,0,0,65,232,194,86,96,128,54,8,11,16,0,128,0,0,65,232,195,50,183,128};
     const auto master=item(1,0);
+    auto layeredItem=master;
+    layeredItem.data=scalable;
+    layeredItem.config={129,0,28,0};
+    layeredItem.extra={{"a1lx",{0,0,29,0,0,0,0},false},{"lsel",{255,255},true},{"a1op",{0},true}};
+    auto solid=[&](unsigned value){
+        bool base=true;
+        auto im=cpv::decode_avif_for_display(container({layeredItem}),&base);
+        check(!base&&im.width==32&&im.height==24,"selected scalable image");
+        for(unsigned i=0;i<768;i++)
+            check(im.pixels[4*i]==value&&im.pixels[4*i+3]==255,"scalable sample");
+    };
+    solid(20);
+    layeredItem.extra[2].body[0]=1;
+    solid(35);
+    layeredItem.extra[2].body[0]=2;
+    rejects([&]{solid(35);},"invalid operating point");
+    layeredItem.extra[2].body[0]=0;
+    layeredItem.extra[1].body={0,0};
+    solid(35);
+    layeredItem.extra[0].body[2]=28;
+    rejects([&]{solid(35);},"layer index must end at OBU boundary");
     auto bytes=container({master});bytes[11]='s';
     B data=master.data;append(data,master.data);
     auto offset=unsigned(bytes.size()+8);
     append(bytes,box("mdat",data));
     auto words=[](std::initializer_list<unsigned> list){B b;for(auto n:list)be(b,n,4);return b;};
-    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false,unsigned rate=65536,bool compact=false){
+    auto movie=[&](unsigned pos,bool dependent,bool wide=false,bool edited=false,unsigned rate=65536,bool compact=false,bool single=false){
         auto track=box("stsd",words({0,1,8,0x61763031}));
         if(compact){
             append(track,box("stz2",words({0,16,2,unsigned(master.data.size())*65537u})));
             append(track,box("ctts",words({0,1,2,0})));
-        }else append(track,box("stsz",words({0,unsigned(master.data.size()),2})));
+        }else append(track,box("stsz",words({0,unsigned(master.data.size()),single?1u:2u})));
         append(track,wide?box("co64",words({0,1,0,pos})):box("stco",words({0,1,pos})));
-        append(track,box("stsc",words({0,1,1,2,1})));
-        append(track,box("stts",words({0,2,1,100,1,125})));
+        append(track,box("stsc",words({0,1,1,single?1u:2u,1})));
+        append(track,box("stts",single?words({0,1,1,225}):words({0,2,1,100,1,125})));
         if(dependent)append(track,box("stss",words({0,1,1})));
         auto media=box("mdhd",words({0,0,0,1000,225}));
         append(media,box("hdlr",words({0,0,0x70696374})));
@@ -198,6 +229,44 @@ void playback(){
             B blob=stream;append(blob,box("moov",tracks));
             return blob;
         };
+        // Five predictive alpha samples (including hidden references)
+        // span two colour samples. Split the third mask at the colour change.
+        auto varying=[&](unsigned tick,bool reorder=false){
+            auto track=box("stsd",words({0,1,8,0x61763031}));
+            auto sizes=words({0,0,5});
+            for(unsigned k=0;k<5;++k)be(sizes,boundaries[k+1]-boundaries[k],4);
+            append(track,box("stsz",sizes));
+            append(track,box("stco",words({0,1,unsigned(stream.size()+8)})));
+            append(track,box("stsc",words({0,1,1,5,1})));
+            append(track,box("stts",words({0,1,5,tick})));
+            if(reorder)append(track,box("ctts",words({0x01000000,3,1,tick,1,0u-tick,3,0})));
+            append(track,box("stss",words({0,1,1})));
+            auto media=box("mdhd",words({0,0,0,2000,5*tick}));
+            append(media,box("hdlr",words({0,0,0x61757876})));
+            append(media,box("minf",box("stbl",track)));
+            auto moov=movie(start,false,false,false,65536,false,reorder);
+            B tracks(moov.begin()+bytes.size()+8,moov.end());
+            append(tracks,box("trak",box("mdia",media)));
+            B blob=stream;append(blob,box("mdat",ramp));append(blob,box("moov",tracks));
+            return blob;
+        };
+        cpv::AvifPlayback reordered(varying(90,true));
+        for(unsigned value:{40,20,60,80,100}){
+            check(reordered.delay_ms()==45&&reordered.image().pixels[3]==value,"reordered matte on still colour");
+            check(reordered.advance()==(value!=100),"static colour complete play");
+        }
+        cpv::AvifPlayback moving(varying(90));
+        const unsigned times[]{45,45,10,35,45,45},opacity[]{20,40,60,60,80,100};
+        for(unsigned k=0;k<6;++k){
+            check(moving.index()==k&&moving.delay_ms()==times[k],"independent mask timing");
+            const auto& out=moving.image();
+            for(unsigned j=0;j<768;++j)
+                check(out.pixels[j*4+3]==opacity[k]&&out.pixels[j*4]==40+40*(j%32>=16)+80*(j>=384),
+                      "retimed mask preserves colour and predictive samples");
+            check(moving.advance()==(k!=5),"retimed mask complete play");
+        }
+        rejects([&]{cpv::AvifPlayback bad(varying(88));},"short predictive matte");
+        rejects([&]{cpv::AvifPlayback bad(varying(92));},"long predictive matte");
         cpv::AvifPlayback alphaTrack(matte(225));
         pixels(alphaTrack.image(),32,24,true);
         check(alphaTrack.advance(),"static matte next");

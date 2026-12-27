@@ -1260,7 +1260,7 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
         }
     }
 }
-std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
+std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered,unsigned point) {
     std::shared_ptr<const Av1Picture> output;
     bool need_key = false;
     unsigned spatial = 0, temporal = 0;
@@ -1279,17 +1279,24 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             continue;
         require(!header_.empty() && (o.type == 6 || o.type == 3), "AV1 missing sequence or unsupported unit");
         const auto seq = parse_av1_obus(header_).front();
-        auto s = parse_av1_sequence(Bytes(header_).subspan(seq.payload_offset));
+        auto s = av1_layer_sequence(Bytes(header_).subspan(seq.payload_offset),point,o.spatial_id,o.temporal_id);
         require(!s.reduced, "AV1 video sequence flags");
-        if(s.operating_mask)
-            require((s.operating_mask & (1u << o.temporal_id)) &&
-                    (s.operating_mask & (256u << o.spatial_id)), "AV1 layer outside operating point");
+        if(s.operating_mask&&(!(s.operating_mask&(1u<<o.temporal_id))||
+                              !(s.operating_mask&(256u<<o.spatial_id)))){
+            require(layered && point && o.extension,"AV1 layer outside operating point");
+            if(o.type==3)while(u+1<units.size()&&units[u+1].type==4){
+                const auto& group=units[++u];
+                require(group.spatial_id==o.spatial_id&&group.temporal_id==o.temporal_id,
+                        "AV1 excluded tile layer mismatch");
+            }
+            continue;
+        }
         Bits bits{payload};
         if (bits.read()) {
             const auto slot = bits.read(3);
             bits.read(s.presentation_bits);
             require(!need_key && (!output || (layered && o.spatial_id>spatial && o.temporal_id==temporal)) &&
-                    slots_[slot] && slots_[slot]->showable && o.type == 3,
+                    slots_[slot] && slots_[slot]->showable && slots_[slot]!=shownKey_.lock() && o.type == 3,
                     "AV1 invalid show-existing reference");
             if (s.frame_id_present)
                 require(bits.read(s.frame_id_length) == slots_[slot]->raster.frame.current_frame_id,
@@ -1299,6 +1306,12 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
                 require(!bits.read(), "AV1 show-existing padding");
             spatial=o.spatial_id; temporal=o.temporal_id;
             output = slots_[slot];
+            // Showing a hidden KEY_FRAME refreshes every slot. Unlike a
+            // showable inter picture, that key cannot be shown a second time.
+            if(output->key){
+                slots_.fill(output);
+                shownKey_=output;
+            }
             continue;
         }
         if (o.type == 3) {
@@ -1310,35 +1323,34 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             }
         }
         const auto type = bits.read(2);
-        require(type <= 1 && (!need_key || type == 0), "AV1 predictive frame type");
+        require(!need_key || type == 0, "AV1 predictive frame type");
         Av1VideoFrame frame;
         auto &f = frame.geometry;
-        if (!type) {
-            f = parse_av1_frame_prefix(payload, s);
-            frame.show = true;
-        } else {
-            frame.inter = true;
-            frame.show = bits.read();
-            if(frame.show)bits.read(s.presentation_bits);
-            frame.showable = frame.show || bits.read();
-            f.error_resilient=bits.read();
-            f.disable_cdf = bits.read();
-            f.screen_tools = s.screen_tools == 2 ? bits.read() : s.screen_tools;
-            if (f.screen_tools)
-                frame.integer = s.integer_mv == 2 ? bits.read() : s.integer_mv;
-            if(s.frame_id_present)f.current_frame_id=bits.read(s.frame_id_length);
-            f.size_override=bits.read();
-            f.order_hint = bits.read(s.order_hint_bits);
-            frame.primary = f.error_resilient?7:bits.read(3);
-            if(s.removal_bits && bits.read() && s.model_present)bits.read(s.removal_bits);
-            frame.refresh = bits.read(8);
-            if (f.error_resilient && s.order_hint) {
-                for (auto &slot : slots_) {
-                    unsigned hint = bits.read(s.order_hint_bits);
-                    if (slot && slot->raster.frame.order_hint != hint)
-                        slot.reset();
-                }
+        const bool intra=type==0||type==2, switching=type==3;
+        frame.inter=!intra;
+        frame.show=bits.read();
+        if(frame.show)bits.read(s.presentation_bits);
+        frame.showable=frame.show ? type!=0 : bits.read()!=0;
+        f.error_resilient=switching||(!type&&frame.show)||bits.read();
+        f.disable_cdf=bits.read();
+        f.screen_tools=s.screen_tools==2?bits.read():s.screen_tools;
+        if(f.screen_tools)frame.integer=s.integer_mv==2?bits.read():s.integer_mv;
+        if(s.frame_id_present)f.current_frame_id=bits.read(s.frame_id_length);
+        f.size_override=switching||bits.read();
+        f.order_hint=bits.read(s.order_hint_bits);
+        frame.primary=(f.error_resilient||intra)?7:bits.read(3);
+        if(s.removal_bits && bits.read())
+            for(unsigned i=0;i<s.model_present;++i)bits.read(s.removal_bits);
+        frame.refresh=(switching||(!type&&frame.show))?255:bits.read(8);
+        require(type!=2||frame.refresh!=255,"AV1 intra-only refresh");
+        if(!type&&frame.show)slots_.fill(nullptr);
+        if((frame.inter||frame.refresh!=255)&&f.error_resilient&&s.order_hint){
+            for(auto& slot:slots_){
+                unsigned hint=bits.read(s.order_hint_bits);
+                if(slot&&slot->raster.frame.order_hint!=hint)slot.reset();
             }
+        }
+        if(frame.inter){
             const bool shortRefs = s.order_hint && bits.read();
             if (shortRefs) {
                 // AV1 7.8: LAST and GOLDEN are explicit. Order the other
@@ -1387,27 +1399,31 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
                     require(id == frame.refs[i]->raster.frame.current_frame_id, "AV1 reference ID mismatch");
                 }
             }
-            const Av1FramePrefix *inherited = nullptr;
-            if (f.size_override && !f.error_resilient)
-                for (auto ref : frame.refs)
-                    if (bits.read()) {
-                        inherited = &ref->raster.frame;
-                        break;
-                    }
-            f.upscaled_width = inherited         ? inherited->upscaled_width
-                               : f.size_override ? bits.read(s.width_bits) + 1
-                                                 : s.max_width;
-            f.height = inherited ? inherited->height : f.size_override ? bits.read(s.height_bits) + 1 : s.max_height;
-            require(f.upscaled_width <= s.max_width && f.height <= s.max_height, "AV1 predictive geometry");
-            f.use_superres = s.superres && bits.read();
-            f.superres_denom = f.use_superres ? bits.read(3) + 9 : 8;
-            f.width = (f.upscaled_width * 8 + f.superres_denom / 2) / f.superres_denom;
-            require(f.width > 0, "AV1 zero frame width");
-            f.mi_cols = 2 * ((f.width + 7) / 8);
-            f.mi_rows = 2 * ((f.height + 7) / 8);
-            f.render_different=!inherited&&bits.read();
-            f.render_width=inherited?inherited->render_width:f.render_different?bits.read(16)+1:f.upscaled_width;
-            f.render_height=inherited?inherited->render_height:f.render_different?bits.read(16)+1:f.height;
+        }
+        const Av1FramePrefix *inherited = nullptr;
+        if (frame.inter && f.size_override && !f.error_resilient)
+            for (auto ref : frame.refs)
+                if (bits.read()) {
+                    inherited = &ref->raster.frame;
+                    break;
+                }
+        f.upscaled_width = inherited         ? inherited->upscaled_width
+                           : f.size_override ? bits.read(s.width_bits) + 1
+                                             : s.max_width;
+        f.height = inherited ? inherited->height : f.size_override ? bits.read(s.height_bits) + 1 : s.max_height;
+        require(f.upscaled_width <= s.max_width && f.height <= s.max_height, "AV1 predictive geometry");
+        f.use_superres = s.superres && bits.read();
+        f.superres_denom = f.use_superres ? bits.read(3) + 9 : 8;
+        f.width = (f.upscaled_width * 8 + f.superres_denom / 2) / f.superres_denom;
+        require(f.width > 0, "AV1 zero frame width");
+        f.mi_cols = 2 * ((f.width + 7) / 8);
+        f.mi_rows = 2 * ((f.height + 7) / 8);
+        f.render_different=!inherited&&bits.read();
+        f.render_width=inherited?inherited->render_width:f.render_different?bits.read(16)+1:f.upscaled_width;
+        f.render_height=inherited?inherited->render_height:f.render_different?bits.read(16)+1:f.height;
+        if(intra){
+            if(f.screen_tools && f.upscaled_width==f.width)f.intrabc=bits.read();
+        }else{
             frame.high_precision = !frame.integer && bits.read();
             frame.filter = bits.read() ? 4 : bits.read(2);
             if (s.order_hint) {
@@ -1438,9 +1454,9 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
             }
             frame.motion_switch = bits.read();
             frame.temporal = !f.error_resilient && s.ref_frame_mvs && bits.read();
-            f.disable_end_cdf = f.disable_cdf || bits.read();
-            f.tile_info_bit_offset = bits.offset;
         }
+        f.disable_end_cdf = f.disable_cdf || bits.read();
+        f.tile_info_bit_offset = bits.offset;
         need_key = false;
         const auto pixels = std::uint64_t(f.upscaled_width) * f.height;
         work_ += pixels;
@@ -1488,6 +1504,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered) {
         result->segments=std::move(frame.segments);
         result->filter=frame.loop;
         result->showable = frame.showable;
+        result->key = type==0;
         if (frame.inter) {
 
             for (unsigned i = 0; i < 7; ++i)

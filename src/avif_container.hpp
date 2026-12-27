@@ -22,6 +22,7 @@ struct AvifPrimary {
     std::vector<std::uint8_t> pixel_depths;
     std::vector<HeifColor> colors; // ICC ranges borrow original input
     bool base_preview{};
+    unsigned operatingPoint{};
     std::vector<std::uint8_t> enhancement;
     std::vector<HeifValue> transforms; // recorded, not executed
 };

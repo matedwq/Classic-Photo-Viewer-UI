@@ -46,7 +46,9 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     if(!item||!item->located||(!graph_scope&&item->hidden))bad("AVIF primary unavailable");
     if(item->type!=fourcc('a','v','0','1'))unsupported("AVIF direct av01 primary required");
     AvifPrimary out;out.id=item->id;
-    bool config=false,spatial=false,pixi=false;
+    bool config=false,spatial=false,pixi=false,hasPoint=false,hasSelector=false;
+    unsigned selected=65535;
+    Bytes index;
     std::set<std::uint16_t> seen;
     std::set<FourCC> color_types,transform_types;
     for(const auto& a:graph.associations){
@@ -67,8 +69,24 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
             continue;
         }
         const auto type=box.type;
-        if(preview&&type==fourcc('a','1','o','p')&&box.payload_size==1&&!b[box.payload_offset])continue;
-        if(preview&&(type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x')))continue;
+        if(preview&&type==fourcc('a','1','o','p')){
+            if(hasPoint||box.payload_size!=1||b[box.payload_offset]>31)bad("AVIF operating point");
+            out.operatingPoint=b[box.payload_offset];hasPoint=true;
+            continue;
+        }
+        if(preview&&type==fourcc('l','s','e','l')){
+            if(hasSelector||box.payload_size!=2)bad("AVIF layer selector");
+            selected=unsigned(b[box.payload_offset])*256+b[box.payload_offset+1];
+            if(selected>3&&selected!=65535)bad("AVIF layer identifier");
+            hasSelector=true;
+            continue;
+        }
+        if(preview&&type==fourcc('a','1','l','x')){
+            if(!index.empty()||!((box.payload_size==7&&!b[box.payload_offset])||
+               (box.payload_size==13&&b[box.payload_offset]==1)))bad("AVIF layer index");
+            index=b.subspan(box.payload_offset,box.payload_size);
+            continue;
+        }
         if(type==fourcc('a','1','o','p')||type==fourcc('l','s','e','l')||type==fourcc('a','1','l','x'))
             unsupported("AVIF layer/operating point selection deferred");
         if(graph_scope&&type==fourcc('a','u','x','C')){
@@ -122,34 +140,63 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     if(out.data.size()!=item->total_size)bad("AVIF assembled size");
     out.obus=parse_av1_obus(out.data);
     if(preview){
-        // A layer index with every length zero describes a single layer.
-        bool single=false;
-        for(const auto& a:graph.associations)if(a.item_id==id&&a.property_index){
-            const auto& box=graph.properties.at(a.property_index-1);
-            if(box.type==fourcc('a','1','l','x')&&(box.payload_size==7||box.payload_size==13)){
-                auto payload=b.subspan(box.payload_offset,box.payload_size);
-                single=std::all_of(payload.begin()+1,payload.end(),[](auto v){return v==0;});
+        // a1lx lengths are cumulative boundaries between complete OBUs.
+        // Reject inconsistent indices before selecting or decoding a layer.
+        if(!index.empty()){
+            const unsigned field=index[0]?4:2;
+            size_t end=0;
+            bool last=false;
+            for(unsigned pos=1;pos<index.size();pos+=field){
+                unsigned bytes=0;
+                for(unsigned k=0;k<field;++k)bytes=bytes*256+index[pos+k];
+                if(!bytes){last=true;continue;}
+                if(last||bytes>out.data.size()-end)bad("AVIF layer length");
+                end+=bytes;
+                if(end!=out.data.size()&&std::ranges::none_of(out.obus,[&](auto o){return o.offset==end;}))
+                    bad("AVIF partial layer boundary");
             }
         }
-        if(single&&std::none_of(out.obus.begin(),out.obus.end(),[](auto o){return o.spatial_id!=0;}))preview=false;
-    }
-    if(preview){
-        const auto enhancement=std::find_if(out.obus.begin(),out.obus.end(),[](const auto& o){return o.spatial_id!=0;});
-        if(enhancement==out.obus.end())unsupported("AVIF missing enhancement");
+        auto seq=std::ranges::find_if(out.obus,[](auto o){return o.type==1;});
+        if(seq==out.obus.end())bad("AVIF missing sequence");
+        const auto s=av1_layer_sequence(Bytes(out.data).subspan(seq->payload_offset,seq->payload_size),
+                                        out.operatingPoint,0,0);
+        unsigned layers=0;
+        for(const auto& o:out.obus)if(o.type==6||o.type==3){
+            if(o.spatial_id>3)bad("AVIF layer index");
+            layers|=1u<<o.spatial_id;
+        }
+        if(s.operating_mask)layers&=s.operating_mask>>8;
+        if(!(layers&1)||(selected!=65535&&!(layers&(1u<<selected))))bad("AVIF unavailable layer");
+        if(selected==65535){
+            selected=3;
+            while(!(layers&(1u<<selected)))--selected;
+        }
+        auto enhancement=out.obus.end();
+        size_t end=out.data.size();
         unsigned spatial=0;
         bool split=false;
-        for(auto it=enhancement;it!=out.obus.end();++it){
-            if(it->temporal_id!=enhancement->temporal_id)unsupported("AVIF mixed temporal enhancement");
+        for(auto it=out.obus.begin();it!=out.obus.end();++it){
+            if(it->type==15||it->type==5||it->type==2)continue;
+            if(!it->spatial_id&&!spatial)continue;
+            if(it->spatial_id>selected){end=it->offset;break;}
+            if(it->temporal_id)unsupported("AVIF mixed temporal enhancement");
             if(it->type==4&&split&&it->spatial_id==spatial)continue;
             if((it->type!=6&&it->type!=3)||it->spatial_id!=spatial+1)
                 unsupported("AVIF spatial layer layout");
+            if(!spatial)enhancement=it;
             ++spatial;
             split=it->type==3;
         }
-        out.enhancement.assign(out.data.begin()+enhancement->offset,out.data.end());
-        out.data.resize(enhancement->offset);
-        out.obus.erase(enhancement,out.obus.end());
-        out.base_preview=true;
+        if(spatial!=selected)bad("AVIF layer ordering");
+        if(spatial){
+            out.enhancement.assign(out.data.begin()+enhancement->offset,out.data.begin()+end);
+            end=enhancement->offset;
+            out.base_preview=true;
+        }
+        if(end!=out.data.size()){
+            out.data.resize(end);
+            out.obus=parse_av1_obus(out.data);
+        }
     }
     unsigned sequence=0;bool frame=false;
     for(const auto& o:out.obus){

@@ -180,7 +180,7 @@ void sizeExtras(Planes& planes,unsigned first,const Frame& f,const JxlInfo& j){
         const unsigned shift=f.extraShift[c],n=1u<<shift;
         require(n>=f.scale&&n<=8,"JPEG XL extra-channel scale");
         if(n==1)continue;
-        require(!f.patches&&!f.reference&&!f.useLF&&!j.extraExponent[c]&&j.extraDepth[c]<=24,
+        require(((!f.patches&&!f.reference)||f.scale==1)&&!f.useLF&&!j.extraExponent[c]&&j.extraDepth[c]<=24,
                 "JPEG XL sampled extra-channel tools");
         auto& p=planes.at(first+c);
         p.w=(f.outputW+n-1)/n;p.h=(f.outputH+n-1)/n;
@@ -385,35 +385,80 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
     }
     return out;
 }
-Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength,float cx,float cb){
+void blendPatch(const Patch& patch,const JxlInfo& j,unsigned colors,const PatchPixel& top,PatchPixel& bottom){
+    const auto original=bottom;
+    for(unsigned c=0;c<colors+j.extras;++c){
+        const auto op=patch.ops[c<colors?0:1+c-colors];
+        if(!op.mode)continue;
+        const bool below=op.mode==5||op.mode==7;
+        const auto& fg=below?original:top;
+        const auto& bg=below?top:original;
+        auto clipped=[&](float v){return op.clamp?std::clamp(v,0.f,1.f):v;};
+        float v=fg[c];
+        if(op.mode==2)v+=bg[c];
+        if(op.mode==3)v=bg[c]*clipped(v);
+        if(op.mode>=4){
+            require(op.channel<j.extras,"JPEG XL patch mask");
+            const unsigned mask=colors+op.channel;
+            const float a=clipped(fg[mask]),b=bg[mask];
+            if(op.mode>=6)v=c==mask?bg[c]:bg[c]+a*v;
+            else if(j.premultiplied[op.channel])v+=bg[c]*(1-a);
+            else{
+                const float alpha=a+b*(1-a);
+                v=c==mask?alpha:alpha>0?(v*a+bg[c]*b*(1-a))/alpha:0;
+            }
+        }
+        require(std::isfinite(v),"JPEG XL patch range");
+        bottom[c]=v;
+    }
+}
+Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,const List<float>& strength,
+              float cx,float cb,std::span<const Plane> extras){
     unsigned w=(f.w+7)&~7u,h=(f.h+7)&~7u;
     filter(grid,int(w),int(h),f,strength);
-    if(!f.modular&&f.reference&&f.encoded){
-        // Keep filtered XYB values before output conversion. Re-quantizing
-        // these to modular integers would lose detail in repeated patches.
-        require(info.xyb&&!f.patches&&!f.splines&&!f.noise&&!info.extras,"JPEG XL complex VarDCT reference");
+    // Patch coordinates are in the filtered XYB grid. Keep each referenced
+    // extra channel in the same coordinate system, at float precision.
+    const bool save=f.reference&&f.encoded;
+    Planes masks;
+    if(info.extras&&(save||!f.copies.empty())){
+        require(info.xyb&&f.scale==1&&extras.size()==info.extras,"JPEG XL patch channel layout");
+        for(unsigned c=0;c<info.extras;++c){
+            const auto& plane=extras[c];
+            require(plane.w==f.w&&plane.h==f.h&&plane.data.size()==size_t(f.w)*f.h,
+                    "JPEG XL patch channel dimensions");
+            auto& target=masks.emplace_back(Plane{f.w,f.h,{}});
+            target.data.reserve(plane.data.size());
+            for(auto v:plane.data)
+                target.data.push_back(std::bit_cast<int>(unbounded(v,info.extraDepth[c],info.extraExponent[c])));
+        }
+    }
+    for(const auto& patch:f.copies){
+        const auto& ref=f.sources->at(patch.ref);
+        const auto& p=ref.planes;
+        require(ref.nativeXYB&&p.size()==3+info.extras,"JPEG XL XYB patch source");
+        for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
+            const size_t src=size_t(patch.sy+y)*p[0].w+patch.sx+x;
+            const size_t dst=size_t(patch.dy+y)*f.w+patch.dx+x;
+            auto& pixel=grid.at(size_t(patch.dy+y)*w+patch.dx+x);
+            PatchPixel top{},bottom{pixel[0],pixel[1],pixel[2]};
+            for(unsigned c=0;c<p.size();++c)top[c]=std::bit_cast<float>(p[c].data.at(src));
+            for(unsigned c=0;c<info.extras;++c)bottom[3+c]=std::bit_cast<float>(masks[c].data.at(dst));
+            blendPatch(patch,info,3,top,bottom);
+            std::copy_n(bottom.begin(),3,pixel.begin());
+            for(unsigned c=0;c<info.extras;++c)masks[c].data[dst]=std::bit_cast<int>(bottom[3+c]);
+        }
+    }
+    if(save){
+        require(info.xyb&&!f.splines&&!f.noise&&f.scale==1,"JPEG XL complex XYB reference");
         Planes planes(3,Plane{f.w,f.h,{}});
         for(unsigned c=0;c<3;c++){
             planes[c].allocate();
             for(unsigned y=0;y<f.h;y++)for(unsigned x=0;x<f.w;x++)
                 planes[c].at(x,y)=std::bit_cast<int>(grid[y*w+x][c]);
         }
-        f.sources->at(f.slot)={std::move(planes),{},true};
+        for(auto& mask:masks)planes.push_back(std::move(mask));
+        f.sources->at(f.slot)={std::move(planes),{},true,true};
         return {};
-    }
-    for(auto& patch:f.copies){
-        const auto& ref=f.sources->at(patch.ref);
-        const auto& p=ref.planes;
-        require(p.size()>=3,"JPEG XL patch reference planes");
-        for(unsigned i=1;i<=info.extras;i++)require(!patch.ops[i].mode,"JPEG XL patch alpha mode");
-        if(!patch.ops[0].mode)continue;
-        for(unsigned y=0;y<patch.h;++y)for(unsigned x=0;x<patch.w;++x){
-            auto& v=grid[(patch.dy+y)*w+patch.dx+x];auto i=(patch.sy+y)*p[0].w+patch.sx+x;
-            Pixel add=ref.nativeXYB?Pixel{std::bit_cast<float>(p[0].data.at(i)),
-                std::bit_cast<float>(p[1].data.at(i)),std::bit_cast<float>(p[2].data.at(i))}:Pixel{p[1].data.at(i)*ref.dq[0]/128,p[0].data.at(i)*ref.dq[1]/128,
-                       (i64(p[2].data.at(i))+p[0].data.at(i))*ref.dq[2]/128};
-            for(unsigned k=0;k<3;k++)v[k]=patch.ops[0].mode==1?add[k]:v[k]+add[k];
-        }
     }
     if(f.lowOut){*f.lowOut=std::move(grid);return {};}
     effects(grid,w,f,cx,cb);
@@ -433,7 +478,8 @@ Image display(Grid& grid,const Frame& f,const JxlInfo& info,const Plane* alpha,c
             for(int k=0;k<3;k++){float v=lms[k]-root[k];lms[k]=v*v*v+info.bias[k];}
         }
         unsigned i=y*out.width+x;
-        float opacity=alpha?sample(alpha->data.at(i),info.alpha,info.alphaExponent):1.f;
+        float opacity=!alpha?1.f:masks.empty()?sample(alpha->data.at(i),info.alpha,info.alphaExponent):
+            sample(masks.at(info.alphaIndex).data.at(i),32,8);
         auto p=out.pixels.data()+4*i;
         p[3]=uint8_t(.5f+255*opacity);
         for(unsigned channel=0;channel<3;channel++){

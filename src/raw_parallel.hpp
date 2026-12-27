@@ -20,6 +20,11 @@ template<class F> void rows(unsigned height, unsigned width, F process){
         try{process(i*height/count,(i+1)*height/count);}
         catch(...){errors[i]=std::current_exception();}
     };
+#ifdef __APPLE__
+    dispatch_apply_f(count,DISPATCH_APPLY_AUTO,&run,[](void* context,std::size_t i){
+        (*static_cast<decltype(run)*>(context))(unsigned(i));
+    });
+#else
     {
         std::array<std::jthread,3> pool;
         for(unsigned i=1;i<count;++i){
@@ -28,6 +33,7 @@ template<class F> void rows(unsigned height, unsigned width, F process){
         }
         run(0);
     }
+#endif
     for(auto& e:errors)if(e)std::rethrow_exception(e);
 }
 }

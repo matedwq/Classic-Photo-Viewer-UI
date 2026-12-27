@@ -16,7 +16,7 @@ struct Av1Picture {
     Av1FilterHeader filter;
     std::vector<unsigned char> segments;
     std::shared_ptr<Av1SavedCdfs> entropy;
-    bool showable{};
+    bool showable{},key{};
     std::array<unsigned, 7> hints{};
     std::vector<Av1MotionSample> field;
 };
@@ -25,11 +25,12 @@ struct Av1Picture {
 // only if retained by the caller or referenced by the bitstream.
 class Av1Video {
     std::array<std::shared_ptr<const Av1Picture>, 8> slots_{};
+    std::weak_ptr<const Av1Picture> shownKey_;
     std::vector<std::uint8_t> header_;
     std::uint64_t work_{};
 
   public:
-    std::shared_ptr<const Av1Picture> decode(std::span<const std::uint8_t>, bool layered = false);
+    std::shared_ptr<const Av1Picture> decode(std::span<const std::uint8_t>, bool layered = false,unsigned point=0);
 };
 struct Av1VideoFrame {
     // Shared still-image pipeline receives geometry only. Display order,

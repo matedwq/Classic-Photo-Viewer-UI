@@ -69,6 +69,8 @@ struct Code {
     int constant=-1;
     std::array<unsigned,16> first{},begin{},count{};
     List<unsigned> values;
+    // Packed canonical symbol and bit count for low-bit-first lookahead.
+    List<unsigned> prefixTable;
     void prefix(Bits&,unsigned);
     void build(const List<unsigned>&);
     unsigned huff(Bits&)const;
@@ -113,7 +115,7 @@ using Grid=List<Pixel>;
 struct Reference {
     Planes planes;
     Pixel dq{};
-    bool nativeXYB{};
+    bool nativeXYB{},floating{};
 };
 struct Patch {
     unsigned ref,sx,sy,w,h;
@@ -121,6 +123,11 @@ struct Patch {
     struct Op {uint8_t mode{},channel{};bool clamp{};};
     std::array<Op,9> ops{};
 };
+using PatchPixel=std::array<float,11>;
+// Input channels are normalised, unbounded values in the source colour space.
+// All operations read the same two pixels, even when an earlier channel is
+// itself the opacity used by another operation.
+void blendPatch(const Patch&,const JxlInfo&,unsigned colors,const PatchPixel& top,PatchPixel& bottom);
 struct Stroke {List<std::array<float,2>> nodes;float coeff[4][32]{};};
 struct Blend {unsigned mode{},source{};bool clamp{};};
 struct Frame {

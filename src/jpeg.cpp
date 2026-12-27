@@ -771,6 +771,50 @@ struct Decoder {
             p.plane.resize(std::size_t(p.sw)*p.sh*(p.sharedRow?4:1));
         }
     }
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+    // Entropy prediction is sequential. A single reserved lane can transform
+    // the preceding batch while the caller reads the next one. The component
+    // planes are fully allocated before the scan and each MCU owns its bytes.
+    struct ScanPipeline {
+        struct Job { Block block;Component* component;unsigned x,y; };
+        static constexpr unsigned batch=512;
+        Decoder& decoder;
+        DecodePolicy policy=decode_policy;
+        std::array<Job,batch> buffers[2];
+        unsigned bank=0,used=0;
+        Job* pending{};
+        dispatch_group_t group=dispatch_group_create();
+        explicit ScanPipeline(Decoder& owner):decoder(owner){}
+        void render(const Job* jobs,unsigned n) noexcept{
+            for(unsigned i=0;i<n;++i){
+                const auto& j=jobs[i];
+                decoder.store(*j.component,jpeg_idct::transform(j.block),j.x,j.y);
+            }
+        }
+        static void drain(void* context) noexcept{
+            auto& self=*static_cast<ScanPipeline*>(context);
+            ScopedDecodePolicy scope(self.policy);
+            self.render(self.pending,batch);
+        }
+        void push(Component& p,const Block& block,unsigned x,unsigned y){
+            buffers[bank][used++]={block,&p,x,y};
+            if(used!=batch)return;
+            dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+            pending=buffers[bank].data();
+            bank^=1;used=0;
+            dispatch_group_async_f(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),this,drain);
+        }
+        ~ScanPipeline(){
+            // Drain even on ScanDamage. A recoverable truncation still owns
+            // every completed block, including the last incomplete batch.
+            if(group){
+                render(buffers[bank].data(),used);
+                dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+                dispatch_release(group);
+            }
+        }
+    };
+#endif
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
         if(crop){
@@ -862,6 +906,16 @@ struct Decoder {
         if(crop&&(ns!=ncomp||x1>cols||y1>rows))fail("JPEG detail bounds");
         const unsigned checkpoint=crop?x0/crop->index.stride:0;
         const unsigned startX=crop?checkpoint*crop->index.stride:0;
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+        const bool overlap=display&&!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
+            !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&std::size_t(width)*height>=(2u<<20);
+        DecodeLanes lane(overlap?2:1);
+        std::unique_ptr<ScanPipeline> pipeline;
+        if(lane.count()>1){
+            pipeline.reset(new(std::nothrow) ScanPipeline(*this));
+            if(pipeline&&!pipeline->group)pipeline.reset();
+        }
+#endif
         for(unsigned my=y0;my<y1;++my){
           if(crop){
               if(crop->stop.stop_requested())fail("JPEG detail cancelled");
@@ -923,6 +977,12 @@ struct Decoder {
                             idct(values,sensor.data()+std::size_t(my)*8*width+mx*8,width);
                             continue;
                         }
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+                        if(pipeline){
+                            pipeline->push(p,values,mx*h+bx,my*v+by);
+                            continue;
+                        }
+#endif
                         block=idct(values);
                     }
                     catch(const ScanDamage&){

@@ -79,6 +79,10 @@ int main(){try{
     const std::uint8_t spatial[]{0x00,0x13,0x01,0x28,0x80,0x96,0x67,0xff,0xbf,0xdf,0xff,0x98,0x84};
     auto spatialHeader=cpv::parse_av1_sequence(spatial);
     check(spatialHeader.max_width==1024&&spatialHeader.max_height==768);
+    const auto base=cpv::av1_layer_sequence(spatial,1,0,0);
+    check(base.operating_mask==0x101&&base.max_width==1024);
+    const auto low=cpv::av1_layer_sequence(ordinary(true).data,1,0,0);
+    check(low.operating_mask==0x101&&low.initial_delay_minus_one==2&&low.level==3);
     for(std::size_t i=0;i<sizeof(spatial);++i)reject<std::runtime_error>(std::span(spatial).first(i));
     Writer layer;layer.put(0,12);layer.put(1,12);reject<cpv::Av1SequenceUnsupported>(layer.data);
     std::cout<<"AV1 sequence: "<<count<<" reduced color combinations, RGB, ordinary, bounded truncations and scope PASS\n";

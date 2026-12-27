@@ -12,7 +12,7 @@ struct AvifImageInfo {
     // Luma-pixel admission counts, including every repeated coded grid tile
     // and each composed grid canvas; these are not entropy-operation counts.
     std::uint64_t decode_work_pixels{},max_decoded_item_pixels{};
-    bool alpha{},base_preview{};
+    bool alpha{},base_preview{},associated{};
     AvifDisplayColor color;
     std::vector<HeifValue> transforms;
 };
@@ -58,5 +58,5 @@ public:
 // Supports 8/10/12-bit straight alpha with nearest integer 8-bit quantization.
 // Validate every input sample before changing any destination channel.
 void apply_avif_alpha(Image& image,std::span<const std::uint16_t> samples,
-    unsigned width,unsigned height,unsigned depth);
+    unsigned width,unsigned height,unsigned depth,bool associated=false);
 } // namespace cpv

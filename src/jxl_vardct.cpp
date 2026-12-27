@@ -252,7 +252,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         unsigned g=unsigned(group);
         std::array<List<float>,3> coeff;
         std::array<Bits,11> parts{};
-        List<Stream> inputs;
+        List<Stream> inputs;inputs.reserve(passes);
         unsigned offsets[11]{},counts[11][3][32]{};
         for(unsigned pass=0;pass<passes;++pass){
             auto& b=parts[pass];
@@ -347,6 +347,6 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         return out;
     }
     if(info.extras){extra.invert(alpha,info.alpha);expandExtras(alpha,0,f,info);}
-    return display(grid,f,info,info.alpha?&alpha.at(info.alphaIndex):nullptr,strength,baseX,baseB);
+    return display(grid,f,info,info.alpha?&alpha.at(info.alphaIndex):nullptr,strength,baseX,baseB,alpha);
 }
 }

@@ -45,11 +45,16 @@ void color(Bits& b,Av1Sequence& s) {
 }
 }
 Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload){
+    return av1_layer_sequence(payload,0,0,0);
+}
+Av1Sequence av1_layer_sequence(std::span<const std::uint8_t> payload,unsigned point,unsigned spatial,unsigned temporal){
+    if(spatial>3||temporal>7||point>31)throw Av1SequenceUnsupported("AV1 layer identifier");
     Bits b(payload);Av1Sequence s;
     s.profile=b.get(3);
     if(s.profile>2)throw Av1SequenceUnsupported("AV1 reserved profile");
     s.still_picture=b.get(1);s.reduced=b.get(1);
     if(s.reduced&&!s.still_picture)throw std::runtime_error("AV1 reduced requires still picture");
+    if(s.reduced&&point)throw Av1SequenceUnsupported("AV1 reduced operating point");
     if(s.reduced)s.level=b.get(5);
     else{
         unsigned delay_bits=0;
@@ -73,20 +78,22 @@ Av1Sequence parse_av1_sequence(std::span<const std::uint8_t> payload){
         }
         const bool delay=b.get(1)!=0;
         const auto extra=b.get(5);
-        if(extra && delay_bits)throw Av1SequenceUnsupported("AV1 layered decoder models");
+        if(point>extra)throw Av1SequenceUnsupported("AV1 operating point index");
+        unsigned all=0;
         for(unsigned i=0;i<=extra;++i){
             const unsigned mask=b.get(12);
-            if((mask||extra) && ((mask&0x101)!=0x101 || (i && (mask&~s.operating_mask))))
+            if(!i)all=mask;
+            if((mask||extra) && ((mask&0x101)!=0x101 || (i && (mask&~all))))
                 throw Av1SequenceUnsupported("AV1 operating point does not include base layer");
             unsigned level=b.get(5),tier=level>7?b.get(1):0;
-            if(!i){s.level=level;s.tier=tier;s.operating_mask=mask;}
+            if(i==point){s.level=level;s.tier=tier;s.operating_mask=mask;}
             if(delay_bits && b.get(1)){
-                s.model_present=1;
+                if(!mask||((mask&(1u<<temporal))&&(mask&(256u<<spatial))))++s.model_present;
                 b.get(delay_bits);b.get(delay_bits);b.get(1);
             }
             if(delay&&b.get(1)){
                 const auto initial=b.get(4);
-                if(!i){s.initial_delay_present=1;s.initial_delay_minus_one=initial;}
+                if(i==point){s.initial_delay_present=1;s.initial_delay_minus_one=initial;}
             }
         }
     }
