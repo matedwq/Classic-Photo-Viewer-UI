@@ -176,9 +176,13 @@ Frame prepare(Media& m,bool advancing=false){
         }
         if(m.sharedStill){
             if(has_transparency(im)){
-                Bytes pixels(im.pixels.size());
-                pixel_ops::convert(im.pixels.data(),pixels.data(),pixels.size()/4,pixel_ops::Op::premultiply);
-                f.image=picture(im.width,im.height,std::move(pixels));
+                // The immutable cache holds straight pixels. Write every
+                // output byte once and transfer the premultiplied allocation.
+                auto pixels=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
+                const auto* data=pixels.get();
+                pixel_ops::convert(im.pixels.data(),pixels.get(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+                auto owner=std::make_unique<decltype(pixels)>(std::move(pixels));
+                f.image=make_picture(im.width,im.height,std::move(owner),data,im.pixels.size());
             }
             else {
                 auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
@@ -660,7 +664,7 @@ BOOL drop(id,SEL,id sender){
     if(!url||!send<BOOL>(url,"isFileURL"))return false;
     open_file(utf8(send<id>(url,"path")));return true;
 }
-void build(){
+void build(fs::path initial={}){
     auto& s=ui();
     s.app=send<id>(type("NSApplication"),"sharedApplication");
     send<BOOL>(s.app,"setActivationPolicy:",0L);
@@ -699,10 +703,13 @@ void build(){
     auto types=send<id>(type("NSArray"),"arrayWithObject:",string("public.file-url"));
     send(s.view,"registerForDraggedTypes:",types);
     send(root,"addSubview:",s.view);
-    button(root,"Open…",Open,CGRectMake(8,8,82,31));
     s.status=label(root,CGRectMake(94,14,238,20));
     send(s.status,"setAutoresizingMask:",0ul);
-    status("Open or drop a photo");
+    // The display and event target now exist. Overlap the first decode
+    // with toolbar construction, menu setup and AppKit activation.
+    if(initial.empty())status("Open or drop a photo");
+    else open_file(std::move(initial));
+    button(root,"Open…",Open,CGRectMake(8,8,82,31));
     for(auto [x,title,action]:std::initializer_list<std::tuple<int,const char*,long>>{
         {336,"−",ZoomOut},{385,"Fit",Fit},{434,"+",ZoomIn},{490,"◀",Previous},{539,"▶",Next},
         {595,"↶",Left},{644,"↷",Right}})
@@ -718,7 +725,7 @@ void build(){
 int main(int argc,char** argv)try{
     using namespace cpv::mac;
     Pool pool;
-    build();
+    build(argc>1&&argv[1][0]!='-' ? fs::absolute(argv[1]) : fs::path{});
     if(argc>1&&std::string_view(argv[1])=="--self-test"){
         auto& s=ui();
         send(s.app,"finishLaunching");
@@ -768,7 +775,6 @@ int main(int argc,char** argv)try{
         std::cout<<"AppKit viewer "<<s.front.width<<"x"<<s.front.height<<", CPV-2, thumbnail "<<t.width<<"x"<<t.height<<"\n";
         return 0;
     }
-    if(argc>1&&argv[1][0]!='-')open_file(fs::absolute(argv[1]));
     send(ui().app,"run");
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

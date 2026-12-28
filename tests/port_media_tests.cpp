@@ -75,6 +75,30 @@ int main()try{
         cpv::mac::Media changed(path);
         if(changed.frame().width!=128||first.frame().width!=64||changed.sharedStill==first.sharedStill)return 12;
     }
+    {
+        auto path=folder/"saved.png";
+        auto bytes=thumbnail_fixture::png();
+        auto write=[&]{
+            std::ofstream f(path,std::ios::binary);
+            f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            if(!f)throw std::runtime_error("PNG fixture");
+        };
+        write();
+        auto stamp=fs::last_write_time(path);
+        auto a=cpv::mac::thumbnail(path,96);
+        auto before=a.pixels;
+        a.pixels[0]^=255;
+        if(cpv::mac::thumbnail(path,96).pixels!=before)return 13;
+        if(cpv::mac::thumbnail(path,1).width!=1)return 14;
+        if(cpv::mac::thumbnail(path,96).pixels!=before)return 15;
+        // Same name, byte length and timestamp, new corrupt signature.
+        bytes[0]=0;write();fs::last_write_time(path,stamp);
+        bool rejected=false;
+        try{(void)cpv::mac::thumbnail(path,96);}
+        catch(const std::exception&){rejected=true;}
+        if(!rejected)return 16;
+        fs::remove(path);
+    }
     unsigned checks=0;
     for(unsigned i=0;i<cases.size();++i){
         const auto& c=cases[i];

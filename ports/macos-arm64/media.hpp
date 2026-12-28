@@ -21,6 +21,7 @@
 #include <mutex>
 #include <fstream>
 #include <cerrno>
+#include <cstring>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -100,6 +101,50 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     Stream stream(file);
     ThumbnailLimits limits;
     limits.large_flat_stream=true;
+    // Quick Look may ask repeatedly for one thumbnail during a folder
+    // refresh. Match the entire snapshot, including metadata, before reuse.
+    // Never trust the filename, size or modification time as a cache key.
+    std::uint64_t length=0;
+    if(edge&&edge<=1024&&stream.length(length)&&length>=64&&length<=(8u<<20)){
+        std::uint8_t header[8];
+        if(stream.read(header).bytes==8&&has_png_signature(header)){
+            auto input=std::make_unique_for_overwrite<std::uint8_t[]>(length);
+            std::span bytes(input.get(),std::size_t(length));
+            std::copy_n(header,8,bytes.begin());
+            auto tail=bytes.subspan(8);
+            while(!tail.empty()){
+                auto n=stream.read(tail).bytes;
+                if(!n)throw std::runtime_error("Short PNG read");
+                tail=tail.subspan(n);
+            }
+            std::uint8_t extra;
+            if(stream.read({&extra,1}).bytes)throw std::runtime_error("PNG changed");
+            if(!has_apng_control(bytes)){
+                struct Entry{
+                    std::unique_ptr<std::uint8_t[]> source;
+                    std::size_t size;
+                    unsigned edge;
+                    ThumbnailBitmap result;
+                };
+                static std::mutex lock;
+                static std::shared_ptr<const Entry> recent;
+                std::shared_ptr<const Entry> candidate;
+                {std::lock_guard guard(lock);candidate=recent;}
+                if(candidate&&candidate->edge==edge&&candidate->size==length&&
+                   !std::memcmp(candidate->source.get(),bytes.data(),bytes.size()))
+                    return candidate->result;
+                candidate.reset();
+                auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
+                if(decoded.info.path=="png-default-image"&&decoded.bitmap.pixels.size()<=(4u<<20)){
+                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),edge,decoded.bitmap);
+                    std::lock_guard guard(lock);
+                    recent=std::move(item);
+                }
+                return std::move(decoded.bitmap);
+            }
+        }
+        stream.rewind();
+    }
     return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
 }
 inline bool supported(const fs::path& path){

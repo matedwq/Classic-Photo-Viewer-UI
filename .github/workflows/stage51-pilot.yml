@@ -1,0 +1,59 @@
+name: Stage 51 Apple startup and PNG pilot
+on:
+  push:
+    branches: ['stage51-1.4.6']
+    paths: ['.github/workflows/stage51-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  streams:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Build both native codecs for the same Apple CPU
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" e471eb428781a2a70f002b5d019533dd7067597e488e4b32c75eeb38d1de95e6
+          git -C baseline checkout --detach FETCH_HEAD
+          for dir in old new; do
+            tree=.
+            test "$dir" = old && tree=baseline
+            cmake -S "$tree" -B "$dir" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$dir" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs ClassicPhotoViewer port_media_tests
+            "$dir/port_media_tests"
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" -I"$tree/ports/macos-arm64" tools/stage25_mac_io.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$dir/test-pair"
+          done
+      - name: Compare the actual Quick Look file path at all five sizes
+        run: |
+          set -euo pipefail
+          new/test-pair prepare 4
+          for pass in 1 2 3 4; do
+            for run in old new new old new old old new; do
+              "$run/test-pair" "$run" 4 >> streams.txt
+              for size in 96 128 256 512 1024; do
+                f="pixels-$size-4"
+                if [ ! -f "$f.ref" ]; then cp "$f-$run" "$f.ref"; fi
+                cmp "$f.ref" "$f-$run"
+              done
+            done
+          done
+          test "$(grep -c '^edge-ms ' streams.txt)" -eq 160
+          test "$(awk '/^photo-ms/ {print $6}' streams.txt | sort -u | wc -l)" -eq 1
+          shasum -a 256 pixels-*.ref > pixels.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-${{ matrix.os }}
+          path: |
+            streams.txt
+            pixels.txt
+          if-no-files-found: error

@@ -474,11 +474,11 @@ struct RowFlight {
         auto& r=*static_cast<RowFlight*>(context);
         ScopedDecodePolicy scope(r.policy);
         try{
-            for(auto p=r.begin;p<r.end;p+=r.stride){
-                View line(r.slab.data()+p,r.stride);
-                update_adler(line,r.a,r.b);
-                r.emit(line);
-            }
+            // One checksum over the complete slab, including filter
+            // bytes. Preserve byte order and the 4 KiB overflow bound.
+            update_adler(View(r.slab).subspan(r.begin,r.end-r.begin),r.a,r.b);
+            for(auto p=r.begin;p<r.end;p+=r.stride)
+                r.emit(View(r.slab.data()+p,r.stride));
         }catch(...){r.error=std::current_exception();}
     }
     void handoff(Bytes& current,std::size_t first,std::size_t last){
