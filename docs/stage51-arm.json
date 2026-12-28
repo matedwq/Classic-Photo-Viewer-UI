@@ -1,0 +1,174 @@
+{
+  "qualification": [
+    {
+      "viewer": "1.4.5",
+      "scores": {
+        "photo": 23554.7360425559,
+        "thumbnail": 26231.3180041059,
+        "animation": 130715.481351277,
+        "overall": 28260.3351085582
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.6",
+      "scores": {
+        "photo": 23493.291947401,
+        "thumbnail": 16213.8317429595,
+        "animation": 80128.0539755257,
+        "overall": 25593.0547787776
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.6",
+      "scores": {
+        "photo": 23465.4503180002,
+        "thumbnail": 27541.2440261831,
+        "animation": 133106.881817455,
+        "overall": 28363.6110146696
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.5",
+      "scores": {
+        "photo": 23370.3462464015,
+        "thumbnail": 27790.0828622511,
+        "animation": 134004.381441279,
+        "overall": 28316.0715756404
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    }
+  ],
+  "follow_up": [
+    {
+      "viewer": "1.4.6",
+      "scores": {
+        "photo": 23767.8009653504,
+        "thumbnail": 28537.9352439944,
+        "animation": 136438.741731091,
+        "overall": 28828.8439251288
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.5",
+      "scores": {
+        "photo": 22142.8313891777,
+        "thumbnail": 26335.8245044136,
+        "animation": 129327.189316508,
+        "overall": 26878.8199592312
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.5",
+      "scores": {
+        "photo": 22738.4381958874,
+        "thumbnail": 27255.5511641589,
+        "animation": 136553.921779365,
+        "overall": 27700.2966386728
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.6",
+      "scores": {
+        "photo": 22558.3505319429,
+        "thumbnail": 28101.8140892013,
+        "animation": 136045.228739694,
+        "overall": 27598.6373498094
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.5",
+      "scores": {
+        "photo": 23891.4063834136,
+        "thumbnail": 28959.62159588,
+        "animation": 137721.412362487,
+        "overall": 29018.3562086954
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.6",
+      "scores": {
+        "photo": 23993.483990998,
+        "thumbnail": 28611.4299996866,
+        "animation": 137183.349282683,
+        "overall": 29070.9181454225
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.6",
+      "scores": {
+        "photo": 23931.450906985,
+        "thumbnail": 29572.6723432764,
+        "animation": 134572.288861124,
+        "overall": 29050.9169475837
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    },
+    {
+      "viewer": "1.4.5",
+      "scores": {
+        "photo": 23857.2719021497,
+        "thumbnail": 28170.3192859391,
+        "animation": 135664.878590413,
+        "overall": 28861.7422694229
+      },
+      "cpu": "Cobalt 100",
+      "profile": "8c7e8de2c50c32409700d2d9147925a6fd82c116dd5cebda044b7c25172319c4",
+      "instructions": "NEON",
+      "threads": "Auto (Viewer)",
+      "mode": "Standard"
+    }
+  ]
+}

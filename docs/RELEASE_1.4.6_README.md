@@ -18,7 +18,11 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 Use Page Up and Page Down for pages and the arrow buttons for neighbouring files. On supported pages the viewer keeps the current image visible during zoom while it renders detail from the page description. PDFs that allow reading with an empty user password support the Standard R3 and AES-256 R6 handlers. The reader can render indexed CalRGB and CalGray scans. PDF rendering supports selected embedded fonts, text opacities and stitched axial and nested radial gradients. Complex scripts, some masks and advanced print features may differ from the original.
 
-The viewer supports selected 8-bit non-interlaced FLIF animations with frame delays, loop counts, repeated frames and changed scanline ranges. Interlaced FLIF, colour buckets and the FrameLookback transform remain unsupported.
+The viewer plays supported scanline and interlaced FLIF files, including palettes, ColorBuckets, repeated frames and FrameLookback. It keeps source precision through reconstruction and rounds to 8-bit channels for display. The FLIF decoder limits an animation to 1,024 frames and 16,777,216 pixels across all frames.
+
+BPG playback supports single-reference prediction, separate alpha, wavefront decoding and per-frame timing. MNG playback handles bounded loops and signed layer positions. Some formats or object operations allow only a still preview.
+
+SVG and SVGZ run offline with scripts and remote resources disabled. The renderer supports local CSS variables, text spans, selected masks and filters, and SMIL timing with local begin and end references. Complex selectors, text shaping and filters have limits. Lottie and TGS support selected shape repeaters. dotLottie can select the active animation and follow its loop setting.
 
 ## Scientific images and textures
 
@@ -106,7 +110,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 50 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage51-1.4.6) retains the test suites, independent-oracle provenance,
+The [stage 51 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage51-1.4.6) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
