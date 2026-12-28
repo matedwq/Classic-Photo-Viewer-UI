@@ -48,6 +48,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
     if(has_gif_signature(b)){
         bool partial=false;
         GifPlayback p(decode_gif_for_display(b,partial));
+        if(incomplete)*incomplete=partial;
         return p.image();
     }
     if(has_webp_signature(b)){
@@ -58,7 +59,9 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
             if(incomplete)*incomplete=partial;
             return image;
         }
-        WebpPlayback p(prepare_webp_playback(b));return p.image();
+        auto animation=prepare_webp_playback(b);
+        if(incomplete)*incomplete=animation.partial;
+        WebpPlayback p(std::move(animation));return p.image();
     }
     if(b.size()>=4&&((b[0]=='I'&&b[1]=='I'&&(b[2]==42||b[2]==43)&&b[3]==0)||
         (b[0]=='M'&&b[1]=='M'&&b[2]==0&&(b[3]==42||b[3]==43)))&&

@@ -905,9 +905,13 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 }
                 catch(const std::runtime_error&){pending.reset();partialPng=false;next=cpv::decode_apng_default(data);apngPoster=true;}
             }else if(cpv::has_png_signature(data)){
-                auto png=cpv::decode_png_for_display(data);
+                auto png=cpv::open_png_view(data,nextDocument.photoSource);
+                if(nextDocument.photoSource){
+                    nextDocument.width=nextDocument.photoSource->width;
+                    nextDocument.height=nextDocument.photoSource->height;
+                }
                 next=std::move(png.image);partialPng=png.partial;embeddedPng=png.embedded;
-                nextHdr.enabled=!partialPng&&!embeddedPng&&cpv::hdr_signature(data);
+                nextHdr.enabled=!partialPng&&!embeddedPng&&!nextDocument.photoSource&&cpv::hdr_signature(data);
             }else if(cpv::has_gif_signature(data)){
                 try{
                     auto gif=cpv::prepare_gif_viewer(data,partialGif);

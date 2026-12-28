@@ -171,22 +171,28 @@ struct Directory {
             scalar(339,1)==3&&scalar(258,1)==32;
         const auto photo=scalar(262,1,!grayFloat),spp=scalar(277,photo==6&&scalar(259,1)==6?3:1),orientation=scalar(274,1);
         if(!spp||spp>16||orientation<1||orientation>8)bad();
-        if(photo>3&&photo!=5&&photo!=6&&photo!=8&&photo!=32844)bad();
-        const unsigned channels=photo==5?4:photo==2||photo==6||photo==8?3:1;
+        const bool lab=photo==8||photo==9||photo==10;
+        if(photo>3&&photo!=5&&photo!=6&&!lab&&photo!=32844)bad();
+        // ITU Lab may override its fax gamut with a six-value Decode tag.
+        if(photo==10&&entries.contains(433))bad();
+        const unsigned channels=photo==5?4:photo==2||photo==6||lab?3:1;
         if(photo==5&&(scalar(332,1)!=1||scalar(334,4)!=4||entries.contains(333)))bad();
         unsigned alpha=0;
         if(entries.contains(338)){
             if(spp<=channels||entries.at(338).type!=3)bad();
             auto extra=values(338,spp-channels);
-            if(photo==1&&(entries.contains(34735)||scalar(284,1)==2)&&
-               std::ranges::all_of(extra,[](auto v){return !v;})){
-                // Unspecified extra planes do not affect the grayscale channel.
-            }else{
-                alpha=extra.front();
-                if(extra.size()!=1||(alpha!=1&&alpha!=2)||(photo==0&&alpha==1)||
-                   ((photo==3||photo==5)&&alpha==1)||photo==6||photo==8)bad();
-            }
-        }else if(spp!=channels)bad();
+            // The first extra may be alpha. Trailing unspecified samples
+            // affect the source stride only. Never guess an alpha position.
+            alpha=extra.front();
+            if(!std::all_of(extra.begin()+1,extra.end(),[](auto v){return !v;}))bad();
+            if(!alpha){
+                if(photo!=3&&photo!=5&&!(photo==1&&(entries.contains(34735)||scalar(284,1)==2)))bad();
+            }else if(alpha>2||photo==6||(alpha==1&&(photo==0||photo==3||photo==5||lab)))bad();
+        }else if(spp!=channels){
+            // Legacy RGBX has no ExtraSamples declaration. Its fourth
+            // component is padding, not evidence of transparency.
+            if(photo!=2||spp!=4||scalar(284,1)!=1||scalar(259,1)!=1)bad();
+        }
         auto common=[&](unsigned tag){
             if(!entries.contains(tag))return 1u;
             auto v=values(tag,spp);
@@ -194,11 +200,12 @@ struct Directory {
             return v.front();
         };
         const unsigned depth=common(258),format=common(339);
+        const bool nibbleRgb=photo==2&&depth==4&&format==1;
         if(!depth||(depth>16&&depth!=24&&depth!=32&&depth!=64)||
-           (channels>1&&depth<6)||(photo==3&&depth>16)||(alpha&&depth<8))bad();
+           (channels>1&&depth<6&&!nibbleRgb)||(photo==3&&depth>16)||(alpha&&depth<8&&!nibbleRgb))bad();
         if(!format||format>3||(format==3&&depth!=16&&depth!=32&&depth!=64)||
            (photo>=3&&photo!=32844&&format!=1)||(photo==5&&depth!=8&&depth!=16)||
-           (photo==8&&depth!=8&&depth!=16)||(photo==6&&depth!=8))bad();
+           (lab&&depth!=8&&depth!=16)||(photo==10&&depth!=8)||(photo==6&&depth!=8))bad();
         return {w,h,photo,spp,channels,alpha,depth,format,orientation};
     }
     void inheritMap(const Directory& parent){
@@ -368,12 +375,19 @@ void restore(std::vector<std::uint8_t>& bytes,std::size_t row,unsigned depth,uns
 std::uint8_t unit(double v){
     return !(v>0)?0:v>=1?255:static_cast<std::uint8_t>(v*255+0.5);
 }
-void lab(std::uint8_t* dst,unsigned l,unsigned a,unsigned b,unsigned depth){
-    // TIFF CIELab stores signed a*, b*. D50 XYZ to adapted linear sRGB.
-    const auto chroma=[&](unsigned v){return (v<1u<<(depth-1)?int(v):int(v)-(1<<depth))/(depth==8?1.:256.);};
+void lab(std::uint8_t* dst,unsigned l,unsigned a,unsigned b,unsigned depth,unsigned photo){
+    // CIELab is signed. ICC v2 Lab offsets neutral chroma by 128 and
+    // represents L*=100 as 0xff00 in a 16-bit sample. T.42 has a
+    // different default a*, b* gamut for 8-bit fax images.
+    const auto chroma=[&](unsigned v,bool blue){
+        if(photo==9)return (int(v)-(1<<(depth-1)))/(depth==8?1.:256.);
+        if(photo==10)return blue?(int(v)-96)*(200./255):(int(v)-128)*(170./255);
+        return (v<1u<<(depth-1)?int(v):int(v)-(1<<depth))/(depth==8?1.:256.);
+    };
     const auto inv=[](double f){return f>6./29?f*f*f:(f-4./29)*(108./841);};
-    const double t=(100.*l/((1u<<depth)-1)+16)/116;
-    const double x=.96422*inv(t+chroma(a)/500),y=inv(t),z=.82521*inv(t-chroma(b)/200);
+    const auto maxL=photo==9&&depth==16?65280u:(1u<<depth)-1;
+    const double t=(100.*std::min(l,maxL)/maxL+16)/116;
+    const double x=.96422*inv(t+chroma(a,false)/500),y=inv(t),z=.82521*inv(t-chroma(b,true)/200);
     const auto encode=[](double v){return unit(v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055);};
     dst[2]=encode(3.1338561*x-1.6168667*y-.4906146*z);
     dst[1]=encode(-.9787684*x+1.9161415*y+.033454*z);
@@ -474,7 +488,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
         }
     }
 #endif
-    if(jpeg&&(photo==3||photo==8||format!=1||spp!=channels))bad();
+    if(jpeg&&(photo==3||(photo>=8&&photo<=10)||format!=1||spp!=channels))bad();
     const auto planar=scalar(284,1);
     if(planar!=1&&planar!=2)bad();
     const bool zlibCompression=compression==8||compression==32946;
@@ -488,7 +502,9 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
     const bool oldTiles=tiled&&!entries.contains(324)&&!entries.contains(325)&&
         entries.contains(32996)&&entries.contains(32997)&&entries.contains(32998)&&scalar(278,0)==scalar(323,0);
-    if(tiled&&!oldTiles&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
+    // RowsPerStrip alone is redundant when explicit tile offsets and
+    // counts describe the data. Conflicting strip arrays remain invalid.
+    if(tiled&&!oldTiles&&(entries.contains(273)||entries.contains(279)))bad();
     if(jpeg&&(depth!=8||alpha||predictor!=1||(planar==2&&photo==6)))bad();
     if(fax&&(depth!=1||photo>1||spp!=1||alpha||predictor!=1))bad();
     const auto faxOptions=compression==3?scalar(292,0):compression==4?scalar(293,0):0u;
@@ -1056,8 +1072,8 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
                     d[0]=scale(straight(sample(x,2)),maxSample);
                     d[1]=scale(straight(sample(x,1)),maxSample);
                     d[2]=scale(straight(sample(x,0)),maxSample);
-                }else if(photo==8){
-                    lab(d,static_cast<unsigned>(sample(x,0)),static_cast<unsigned>(sample(x,1)),static_cast<unsigned>(sample(x,2)),depth);
+                }else if(photo>=8&&photo<=10){
+                    lab(d,static_cast<unsigned>(sample(x,0)),static_cast<unsigned>(sample(x,1)),static_cast<unsigned>(sample(x,2)),depth,photo);
                 }else if(photo==3){
                     auto idx=static_cast<unsigned>(sample(x,0)),size=1u<<depth;
                     d[0]=scale(colors[2*size+idx],65535);

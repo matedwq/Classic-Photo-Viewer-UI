@@ -7,6 +7,22 @@
 
 namespace cpv::mac {
 inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback){
+    if(auto* rows=playback->direct_rows()){
+        const auto w=rows->width(),h=rows->height();
+        const auto n=std::size_t(w)*h*4;
+        auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(n);
+        auto* bytes=surface.get();
+        // Feed the owning provider directly. Expanding a second straight
+        // BGRA frame first would double the output traffic on every advance.
+        const unsigned bands=n>=(4u<<20)?std::min(3u,h):1u;
+        heif_parallel_for(0,bands,bands,[&](std::size_t i){
+            rows->render(unsigned(i*h/bands),unsigned((i+1)*h/bands),bytes,
+                [](const auto* src,auto* dst,unsigned count){
+                    pixel_ops::convert(src,dst,count,pixel_ops::Op::premultiply);
+                });
+        });
+        return make_picture(w,h,std::move(surface),bytes,n);
+    }
     const auto& im=playback->image();
     const auto* gif=playback->gif();
     if(gif&&gif->opaque_sequence()&&!gif->retained_opaque()){

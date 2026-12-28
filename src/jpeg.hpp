@@ -2,6 +2,8 @@
 #include "bmp.hpp"
 #include <algorithm>
 namespace cpv {
+// Resolve SOF height zero at a validated first-scan DNL boundary.
+unsigned jpeg_scan_lines(std::span<const std::uint8_t> afterSof) noexcept;
 // ITU T.81 example Huffman tables for abbreviated baseline streams.
 std::span<const std::uint8_t> jpeg_standard_tables() noexcept;
 // Native 8-bit Huffman JPEG: SOF0/SOF1 (8-bit samples) sequential single/multiple scans and SOF2 progressive scans.

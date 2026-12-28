@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.2/ClassicPhotoViewer-1.5.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.3/ClassicPhotoViewer-1.5.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -175,8 +175,12 @@ FITS support includes selected tiled Rice spectra, PLIO masks and quantized floa
 
 Kodak DC25 K25 files use the sensor samples for display. A valid camera preview can guide a global colour correction. Supported Sigma Quattro layouts use sensor margins to estimate black levels and local gradients to reconstruct masked sites. Camera colour remains approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reconstructs supported predicted stills and single-reference bursts, including mixed intra and inter blocks. It respects clean apertures, rotations and reflections when zooming in on supported tiled images. Supported edits include reverse segments, leading holds and truncated repeats. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. DXF includes simple annotations, dimension blocks, hatch boundaries, solid fills with holes and multiple inserts. CAD fonts, patterned fills, Civil 3D objects and 3D projection are limited. Check drawings in their original design software before relying on measurements.
 
+JPEG can define image height after its first scan. Supported TIFF variants include packed RGB and RGBA, CIELab and ICCLab with unassociated alpha, and default 8-bit ITULab. The viewer recognises short OS/2 DIB headers and can read complete WebP images with interrupted trailing metadata.
+
+Large non-interlaced PNG images can open with a 4,096-pixel overview. Zoom reads the original pixels for the visible area. Limits include 134,217,728 pixels and 65,536 per side. Images with complex detail can take longer to refine.
+
 Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the surviving pixels and a thumbnail. JPEG 2000 recovery may show a reduced image or approximate colours when a palette is missing. Partial recovery leaves the original file untouched. Missing colour palettes can limit recovered bitmap fragments to a greyscale view. When independent AVIF files are joined together, the viewer opens the first image.
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage57-1.5.2/docs/STAGE_57.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage58-1.5.3/docs/STAGE_58.md) · [License](LICENSE)

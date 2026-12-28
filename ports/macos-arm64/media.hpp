@@ -397,8 +397,8 @@ struct Media {
             try{play(prepare_apng_viewer(data,partial));}
             catch(const std::runtime_error&){still=decode_apng_default(data);preview=true;}
         }else if(has_png_signature(data)){
-            auto png=decode_png_for_display(data);
-            knownOpaque=png.knownOpaque;partial=png.partial;preview=png.embedded;still=std::move(png.image);
+            auto png=open_png_view(data,photoSource);
+            knownOpaque=png.knownOpaque;partial=png.partial;preview=png.embedded||bool(photoSource);still=std::move(png.image);
         }else if(has_gif_signature(data))play(prepare_gif_viewer(data,partial));
         else if(has_webp_signature(data)){
             auto webp=parse_webp_for_display(data,true);

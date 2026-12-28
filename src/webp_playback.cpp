@@ -28,7 +28,10 @@ std::uint32_t WebpPlayback::delay_ms() const noexcept{
 void WebpPlayback::show(std::size_t index){
     const auto& f=animation_.frames[index];
     if(!canvas_){
-        if(f.image.pixels.empty())f.rows.expand(expanded_);
+        if(f.image.pixels.empty()){
+            if(direct_)expanded_.width=0;
+            else f.rows.expand(expanded_);
+        }
         return;
     }
     if(animation_.ranges.empty()){

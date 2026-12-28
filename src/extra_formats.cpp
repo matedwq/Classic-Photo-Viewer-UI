@@ -868,7 +868,8 @@ void dib(B b, Output &o) {
     const U size=le(b,0);
     const bool core=size==12;
     U w=le(b,4,core?2:4), h=le(b,core?6:8,core?2:4);
-    U bits=le(b,core?10:14,2), mode=core?0:le(b,16), entries=core?0:le(b,32);
+    const bool shortHeader=core||size==16;
+    U bits=le(b,core?10:14,2), mode=shortHeader?0:le(b,16), entries=shortHeader?0:le(b,32);
     if (h >> 31)
         h = 0 - h;
     if (!o.init("DIB", w, h))
@@ -1281,6 +1282,9 @@ void read(B b, Output &o) {
         sgi(b, o);
     else if (b.size() >= 12 && le(b,0)==12 && le(b,8,2)==1 &&
              (le(b,10,2)==1 || le(b,10,2)==4 || le(b,10,2)==8 || le(b,10,2)==24))
+        dib(b,o);
+    else if (b.size() >= 16 && le(b,0)==16 && le(b,12,2)==1 &&
+             (le(b,14,2)==1 || le(b,14,2)==4 || le(b,14,2)==8 || le(b,14,2)==24))
         dib(b,o);
     else if (b.size() >= 40 &&
              (le(b, 0) == 64 || le(b, 0) == 40 || le(b, 0) == 52 || le(b, 0) == 56 || le(b, 0) == 108 || le(b, 0) == 124) &&

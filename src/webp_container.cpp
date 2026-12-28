@@ -17,13 +17,13 @@ void canvas(std::uint32_t w,std::uint32_t h){
 }
 struct Chunk{std::size_t header;WebpRange payload;};
 struct Parser {
-    Bytes b;unsigned chunks=0;
+    Bytes b;unsigned chunks=0;bool toleratePad=false;
     Chunk next(std::size_t& p,std::size_t end){
         if(++chunks>max_chunks||p>end||end-p<8)fail("WebP chunk header");
         const auto start=p;const auto n=std::size_t(le(b,p+4,4));p+=8;
         if(n>end-p)fail("WebP chunk bounds");
         const Chunk c{start,{p,n}};p+=n;
-        if(n&1){if(p>=end||b[p]!=0)fail("WebP padding");++p;}
+        if(n&1){if(p>=end||(!toleratePad&&b[p]!=0))fail("WebP padding");++p;}
         return c;
     }
     bool is(Chunk c,const char* name){return tag(b,c.header,name);}
@@ -85,6 +85,9 @@ struct Parser {
     }
     WebpContainer run(bool display=false,bool allowPartialAnimation=false){
         if(b.size()>limit||!has_webp_signature(b))fail("WebP RIFF size/signature");
+        // A nonzero RIFF alignment byte never contributes to a frame.
+        // Still require the byte and the declared boundary of every chunk.
+        toleratePad=display;
         const auto declared=le(b,4,4);
         // Some still-image encoders omit the final alignment byte. Only
         // accept an odd, physically complete single payload ending at EOF.
@@ -108,9 +111,13 @@ struct Parser {
             (le(b,vp8+4,4)>b.size()-vp8-8||
              (vp8==30&&le(b,vp8+4,4)==b.size()-vp8-8))&&
             vp8+std::uint64_t(le(b,vp8+4,4))+(le(b,vp8+4,4)&1)<=declared;
+        // A complete still can precede an interrupted metadata trailer.
+        // Walk only the actual chunks. Never fill a missing ICC or alpha plane.
+        const bool shortMetadata=display&&allowPartialAnimation&&shortFile&&declared<=limit-8&&
+            b.size()>=30&&tag(b,12,"VP8X")&&le(b,16,4)==10&&!(b[20]&2)&&(b[20]&12);
         const bool shortAnimation=display&&allowPartialAnimation&&shortFile&&declared<=limit-8&&
             b.size()>=30&&tag(b,12,"VP8X")&&le(b,16,4)==10&&(b[20]&2);
-        if(shortFile&&!unpadded&&!shortAnimation&&!shortStill&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
+        if(shortFile&&!shortMetadata&&!unpadded&&!shortAnimation&&!shortStill&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
             fail("WebP RIFF size/signature");
         const bool trailing=b.size()>8ull+declared;
         if(!shortFile)b=b.first(8+declared);
@@ -119,6 +126,10 @@ struct Parser {
         while(p<b.size()){
             // Do not resynchronize inside a damaged frame. Only retain the
             // consecutive prefix validated by next(), frame() and image().
+            if(shortMetadata&&seen_image){
+                if(b.size()-p<8)break;
+                if((tag(b,p,"EXIF")||tag(b,p,"XMP "))&&le(b,p+4,4)>b.size()-p-8)break;
+            }
             if(shortAnimation&&seen_image){
                 if(b.size()-p<8)break;
                 const std::uint64_t n=le(b,p+4,4);
@@ -187,6 +198,10 @@ struct Parser {
             // Unknown chunks are skipped only after checked size and padding.
         }
         if(!seen_image)fail("WebP missing image");
+        if(shortMetadata){
+            if(!out.exif)flags&=0xf7;
+            if(!out.xmp)flags&=0xfb;
+        }
         if(shortAnimation||shortStill){
             out.partial=true;out.loop_count=1;
             if(!out.exif)flags&=0xf7;

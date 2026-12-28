@@ -422,9 +422,16 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
                 if(pos!=rowEnd){rowEnd=total;continue;}
                 const auto length=at-rowStart;
                 if(independent&&length<=std::size_t(w)*16){
+                    // Equal, independent rows can be expanded as a single
+                    // run. Double the copied span without overlapping it.
+                    const auto first=pos;
                     while(pos<total&&equal_bits(data,rowStart,at,length)){
-                        std::memcpy(out.pixels.data()+4*pos,out.pixels.data()+4*(pos-w),4*w);
                         pos+=w;at+=length;
+                    }
+                    for(auto next=first;next<pos;){
+                        const auto n=std::min(pos-next,next-first+w);
+                        std::memcpy(out.pixels.data()+4*next,out.pixels.data()+4*(first-w),4*n);
+                        next+=n;
                     }
                 }
                 rowStart=at;rowEnd=pos+w;independent=true;

@@ -19,6 +19,33 @@
 #include <cstddef>
 
 namespace cpv {
+unsigned jpeg_scan_lines(std::span<const std::uint8_t> bytes) noexcept{
+    // T.81 B.2.5. Never search APP data, stuffed literals or a later scan.
+    std::size_t p=0;
+    bool scan=false;
+    for(unsigned headers=0;p<bytes.size();){
+        if(scan){
+            auto it=std::find(bytes.begin()+p,bytes.end(),255);
+            if(it==bytes.end())return 0;
+            p=std::size_t(it-bytes.begin());
+        }
+        if(bytes[p]!=255)return 0;
+        while(p<bytes.size()&&bytes[p]==255)++p;
+        if(p==bytes.size())return 0;
+        const auto marker=bytes[p++];
+        if(scan&&(!marker||(marker>=0xd0&&marker<=0xd7)))continue;
+        if(bytes.size()-p<2)return 0;
+        const unsigned n=256u*bytes[p]+bytes[p+1];
+        if(n<2||n>bytes.size()-p)return 0;
+        if(scan)return marker==0xdc&&n==4?256u*bytes[p+2]+bytes[p+3]:0;
+        if(++headers>4096)return 0;
+        if(marker==0xda)scan=true;
+        else if(marker!=0xc4&&marker!=0xdb&&marker!=0xdd&&marker!=0xfe&&
+                (marker<0xe0||marker>0xef))return 0;
+        p+=n;
+    }
+    return 0;
+}
 std::span<const std::uint8_t> jpeg_standard_tables() noexcept {
             static constexpr std::uint8_t defaults[]={
                 0x00,0x00,0x01,0x05,0x01,0x01,0x01,0x01,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,
@@ -337,6 +364,7 @@ struct Decoder {
         else engine.firstAC(block,p.ac,start,end,low,acCondition[p.ac]);
     }
     unsigned scans=0;
+    bool pendingLines=false;
     // ISO 18477-9. Collect one ordered APP11 box instance. A missing or
     // unsupported enhancement must leave the backwards-compatible base usable.
     bool xt=false;
@@ -463,6 +491,10 @@ struct Decoder {
         precision=s.byte();
         if(precision!=8 && (precision!=12||!(extended||progressive)))fail("JPEG sample precision");
         height=s.word();width=s.word();ncomp=s.byte();
+        if(!height&&!tiff&&!arithmetic&&sensor.empty()&&!expectedWidth){
+            height=jpeg_scan_lines(c.data.subspan(c.p));
+            pendingLines=true;
+        }
         if(expectedWidth&&(width!=expectedWidth||height!=expectedHeight))fail("BMP JPEG geometry");
         const auto area=std::uint64_t(width)*height;
         if(!width||!height||(area>budget/4&&(!display||arithmetic||extended||area>budget||(progressive&&(precision!=8||ncomp==4))))||(ncomp!=1&&ncomp!=3&&ncomp!=4))
@@ -1392,6 +1424,11 @@ struct Decoder {
                 case 0xc9:case 0xca:
                     if(tiff)fail("TIFF arithmetic JPEG");
                     arithmetic=true;extended=true;progressive=m==0xca;frame(p);break;
+                case 0xdc:
+                    if(!pendingLines||scans!=1||p.size()!=2||256u*p[0]+p[1]!=height)
+                        fail("JPEG unexpected DNL");
+                    pendingLines=false;
+                    break;
                 case 0xc0:frame(p);break;
                 case 0xc1:extended=true;frame(p);break;
                 case 0xc2:progressive=true;frame(p);break;

@@ -516,7 +516,7 @@ struct RowFlight {
 #endif
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
                        [[maybe_unused]] bool allowWorker){
-    if(!stride||stride>1024*1024||!rows||rows>257u*1024*1024/stride||!row)bad();
+    if(!stride||stride>1024*1024||!rows||rows>513u*1024*1024/stride||!row)bad();
     struct Sink{
         const std::function<void(View)>& emit;
         // The completed scanlines double as LZ history. Move the last
@@ -527,6 +527,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         unsigned a=1,b=0;
 #ifdef CPV_PNG_PIPELINE
         std::size_t first=0;
+        unsigned priorA=1,priorB=0;
         std::optional<RowFlight> flight;
 #endif
         Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker)
@@ -559,7 +560,23 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             }
 #endif
             View line(buffer.data()+pos-stride,stride);
+#ifdef CPV_PNG_PIPELINE
+            // An identical scanline adds the same byte sum to A. Its
+            // contribution to B changes only by stride times the change
+            // in the starting A. Compare every byte, including the filter.
+            // Compaction always preserves 32768 bytes of history.
+            const auto startA=a,startB=b;
+            if(stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
+               !std::memcmp(line.data(),line.data()-stride,stride)){
+                constexpr unsigned mod=65521;
+                const auto delta=(a+mod-priorA)%mod;
+                b=(b+b+mod-priorB+unsigned(stride)*delta)%mod;
+                a=(a+delta)%mod;
+            }else update_adler(line,a,b);
+            priorA=startA;priorB=startB;
+#else
             update_adler(line,a,b);
+#endif
             emit(line);
             if(pos+stride>buffer.size()&&pos>32768){
                 std::memmove(buffer.data(),buffer.data()+pos-32768,32768);

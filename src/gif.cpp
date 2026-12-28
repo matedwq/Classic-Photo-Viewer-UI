@@ -145,6 +145,16 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 std::array<std::uint8_t,32> word;
                 std::memcpy(word.data(),out.data()+phrase.offset,32);
                 std::memcpy(out.data()+written,word.data(),32);
+#ifdef __APPLE__
+            }else if(phrase.length>32&&phrase.length<=64){
+                // Cover a medium phrase with two fixed loads. Both ranges
+                // lie inside the completed phrase, even at the buffer end.
+                const auto tail=phrase.length-32;
+                auto* src=out.data()+phrase.offset;
+                auto* dst=out.data()+written;
+                std::memcpy(dst,src,32);
+                std::memcpy(dst+tail,src+tail,32);
+#endif
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
@@ -202,7 +212,13 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         i=count;
     }else if(flags&64){
         constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
-        for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
+        for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass]){
+            if(colors.size()<256){row(y);continue;}
+            auto offset=std::size_t(y)*w;
+            if(indexed)std::memcpy(f.indices.data()+offset,indices.data()+i,w);
+            else gif_detail::expand(indices.data()+i,f.image.pixels.data()+4*offset,w,colors);
+            i+=w;
+        }
     }else if(direct){
         // LZW already produced display-order indices. Verify any
         // unaddressable palette entries before transferring ownership.
