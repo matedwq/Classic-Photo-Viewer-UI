@@ -41,7 +41,7 @@ bool has_apng_control(View b) noexcept{
     }
     return false;
 }
-static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batch=true){
+static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batch=true,bool compact=false){
     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     Apng result;
     Bytes header,palette,transparency;
@@ -79,7 +79,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     // The original IDAT and fdAT CRCs were checked on input. Let PNG
     // borrow the compressed frame, avoiding a second copy and two more
     // CRC passes. The zlib checksum and scanline validation are unchanged.
-    auto expand=[&](std::uint32_t w,std::uint32_t h,Payload& compressed){
+    auto expand=[&](std::uint32_t w,std::uint32_t h,Payload& compressed,AnimationRows* rows=nullptr){
         if(!w||!h||compressed.empty())bad();
         const auto count=std::uint64_t(w)*h;
         if(count>pack::limit/4||count>retainedLimit/4)bad();
@@ -89,7 +89,9 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         if(havePalette)chunk(png,PLTE,palette);
         if(haveTransparency)chunk(png,TRNS,transparency);
         chunk(png,IDAT,{});chunk(png,IEND,{});
-        auto im=decode_png_frame(png,compressed.view());
+        auto im=rows&&header[12]==0&&count>=131072&&w>=64&&h>=32&&h<=65536
+            ?rows->collect(w,h,[&](const PngRow& sink){decode_png_frame(png,compressed.view(),&sink);})
+            :decode_png_frame(png,compressed.view());
         compressed={};
         return im;
     };
@@ -112,7 +114,8 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         heif_parallel_for<true>(0,jobs.size(),lanes,[&](std::size_t i){
             auto& job=jobs[i];
             auto& im=result.frames[job.index].image;
-            im=expand(im.width,im.height,job.data);
+            auto* rows=compact&&ended&&job.index?&result.frames[job.index].rows:nullptr;
+            im=expand(im.width,im.height,job.data,rows);
         });
         jobs.clear();buffered=0;
     };
@@ -133,7 +136,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
             result.frames.push_back(std::move(frame));active=false;
             // Leave a batch together for load balancing when all frame
             // payloads are borrowed. Keep a fixed ceiling on queued jobs.
-            if(jobs.size()==lanes*4)flush();
+            if(jobs.size()>=lanes*4&&(!compact||result.frames.size()!=declared))flush();
             return true;
         }
         return false;
@@ -296,6 +299,11 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         p+=n+12;
     }
     if(!ended)bad();
+    compact=compact&&retained>=(24u<<20)&&jobs.size()>=4&&
+        std::all_of(result.frames.begin(),result.frames.end(),[&](const auto& f){
+            return f.blend==ApngBlend::source&&!f.x&&!f.y&&
+                   f.image.width==result.width&&f.image.height==result.height;
+        });
     flush();
     }catch(const std::runtime_error&){
         // Only the display retry is serial. Every rectangle in its vector
@@ -312,14 +320,16 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     return result;
 }
 Apng decode_apng(View b){return parse_animation(b,nullptr);}
-Apng decode_apng_for_display(View b,bool& recovered){
+static Apng display_animation(View b,bool& recovered,bool compact){
     recovered=false;
-    try{return parse_animation(b,&recovered);}
+    try{return parse_animation(b,&recovered,false,true,compact);}
     catch(const std::runtime_error&){
         recovered=false;
         return parse_animation(b,&recovered,false,false);
     }
 }
+Apng decode_apng_for_display(View b,bool& recovered){return display_animation(b,recovered,false);}
+Apng prepare_apng_viewer(View b,bool& recovered){return display_animation(b,recovered,true);}
 Image apng_first_rectangle(View b){
     bool recovered=false;
     auto a=parse_animation(b,&recovered,true);

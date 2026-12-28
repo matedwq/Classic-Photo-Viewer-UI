@@ -394,7 +394,7 @@ struct Media {
             JxlPlayback p(data,false,true);
             if(p.finished())still=p.release_image();else play(std::move(p));
         }else if(has_apng_control(data)){
-            try{play(decode_apng_for_display(data,partial));}
+            try{play(prepare_apng_viewer(data,partial));}
             catch(const std::runtime_error&){still=decode_apng_default(data);preview=true;}
         }else if(has_png_signature(data)){
             auto png=decode_png_for_display(data);
@@ -403,7 +403,7 @@ struct Media {
         else if(has_webp_signature(data)){
             auto webp=parse_webp_for_display(data,true);
             if(webp.animated){
-                auto decoded=prepare_webp_playback(std::move(data));
+                auto decoded=prepare_webp_viewer(std::move(data));
                 partial=decoded.partial;play(std::move(decoded));
             }
             else still=decode_webp_still_for_display(data,webp.frames.front(),partial);

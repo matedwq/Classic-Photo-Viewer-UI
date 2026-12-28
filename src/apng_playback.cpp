@@ -15,9 +15,13 @@ ApngPlayback::ApngPlayback(Apng animation):animation_(std::move(animation)){
     if(w&&h&&std::uint64_t(w)*h<=pack::limit/4 &&
        std::all_of(animation_.frames.begin(),animation_.frames.end(),[=](const ApngFrame& f){
            return f.blend==ApngBlend::source && !f.x && !f.y &&
-               f.image.width==w && f.image.height==h && f.image.pixels.size()==std::size_t(w)*h*4 &&
+               f.image.width==w && f.image.height==h && (f.image.pixels.size()==std::size_t(w)*h*4||f.rows.matches(f.image)) &&
                unsigned(f.dispose)<=2;
-       }))return;
+       })){
+        const auto& first=animation_.frames.front();
+        if(first.image.pixels.empty())first.rows.expand(expanded_);
+        return;
+    }
     canvas_.emplace(w,h);
     canvas_->show(animation_.frames.front());
 }
@@ -32,11 +36,13 @@ bool ApngPlayback::advance(){
     if(finished_)return false;
     if(index_+1<animation_.frames.size()){
         if(canvas_)canvas_->show(animation_.frames[index_+1]);
+        else if(const auto& f=animation_.frames[index_+1];f.image.pixels.empty())f.rows.expand(expanded_);
         ++index_;return true;
     }
     if(completed_!=std::numeric_limits<std::uint64_t>::max())++completed_;
     if(animation_.plays&&completed_>=animation_.plays){finished_=true;return false;}
     if(canvas_){canvas_->reset();canvas_->show(animation_.frames.front());}
+    else if(const auto& f=animation_.frames.front();f.image.pixels.empty())f.rows.expand(expanded_);
     index_=0;return true;
 }
 }

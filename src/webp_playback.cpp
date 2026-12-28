@@ -14,9 +14,10 @@ WebpPlayback::WebpPlayback(WebpAnimation a):animation_(std::move(a)){
     const bool direct=animation_.ranges.empty()&&w&&h&&std::uint64_t(w)*h<=(64u<<20)&&
         std::all_of(animation_.frames.begin(),animation_.frames.end(),[&](const auto& f){
             return !f.x&&!f.y&&f.image.width==w&&f.image.height==h&&
-                   f.image.pixels.size()==std::size_t(w)*h*4&&(f.no_blend||!f.alpha_hint);
+                   (f.image.pixels.size()==std::size_t(w)*h*4||f.rows.matches(f.image))&&(f.no_blend||!f.alpha_hint);
         });
-    if(!direct){canvas_.emplace(w,h);show(0);}
+    if(!direct)canvas_.emplace(w,h);
+    show(0);
     // One displayed frame is static, even when the loop field is zero.
     finished_=animation_.frames.size()==1;
 }
@@ -25,8 +26,11 @@ std::uint32_t WebpPlayback::delay_ms() const noexcept{
     return std::max(10u,animation_.frames[index_].duration_ms);
 }
 void WebpPlayback::show(std::size_t index){
-    if(!canvas_)return;
     const auto& f=animation_.frames[index];
+    if(!canvas_){
+        if(f.image.pixels.empty())f.rows.expand(expanded_);
+        return;
+    }
     if(animation_.ranges.empty()){
         canvas_->show(f);
         return;

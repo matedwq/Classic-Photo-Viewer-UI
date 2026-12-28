@@ -1,9 +1,9 @@
 #include "pixel_ops.hpp"
 #if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
 #include <arm_acle.h>
+#endif
 #include <cstring>
 #include "decode_policy.hpp"
-#endif
 #include "png.hpp"
 #include "professional.hpp"
 #ifdef CPV_PIXEL_OPS
@@ -407,11 +407,31 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       std::vector<std::size_t> ends(sums.size());
       for(unsigned x=0;x<ends.size();++x)ends[x]=((x+1)*w+image.width/2)/image.width;
       std::size_t y=0,dy=0;
+      // A Sub scanline is independent of the preceding scanline. In an
+      // animation with repeated rows, retain at most one residual row.
+      const bool reuseSub=!frame.empty()&&!recover&&!edge&&!native&&!wide&&!interlace&&
+                          depth==8&&color==6&&row>=512&&row<=32768;
+      Bytes previousSub;
+      bool hadSub=false;
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
       bool previousInImage=false;
 #endif
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
+        if(reuseSub&&!decode_policy.scalar){
+            if(f==1){
+                if(hadSub&&!std::memcmp(previousSub.data(),bytes.data()+1,row)){
+                    if(sink)(*sink)(line);
+                    else{
+                        auto dst=image.pixels.data()+row*y;
+                        std::memcpy(dst,dst-row,row);
+                    }
+                    ++y;return;
+                }
+                previousSub.assign(bytes.begin()+1,bytes.end());
+            }
+            hadSub=f==1;
+        }
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
         // Consecutive Sub rows only need the left pixel. Recover RGBA from
         // the stored BGRA row just once when a vertical filter follows.
@@ -574,9 +594,9 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
     return parse_png(b,false,true,0,false,&view);
 }
 #endif
-Image decode_png_frame(View envelope,View stream){
+Image decode_png_frame(View envelope,View stream,const PngRow* rows){
     if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
-    return parse_png(envelope,false,false,0,false,nullptr,nullptr,stream);
+    return parse_png(envelope,false,false,0,false,nullptr,rows,stream);
 }
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
 Image decode_png(View b){return parse_png(b,false);}

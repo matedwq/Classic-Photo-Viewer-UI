@@ -84,6 +84,23 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
     for(std::size_t i=0;i<n;++i)std::memcpy(dst+i*4,&p[src[i]],4);
 }
 
+// Repeated index rows have the same expansion under this frame's
+// palette. Compare the complete row before sharing its colour lookups.
+inline void expand_rows(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
+                        std::size_t width,std::span<const Colour> palette) noexcept{
+    if(width<128||width>32768||n<width*4||decode_policy.scalar){
+        expand(src,dst,n,palette);return;
+    }
+    expand(src,dst,width,palette);
+    std::size_t i=width;
+    for(;i+width<=n;i+=width){
+        auto* row=dst+4*i;
+        if(!std::memcmp(src+i,src+i-width,width))std::memcpy(row,row-4*width,4*width);
+        else expand(src+i,row,width,palette);
+    }
+    if(i<n)expand(src+i,dst+4*i,n-i,palette);
+}
+
 inline bool opaque(std::span<const std::uint8_t> pixels) noexcept{
     // Four pixels per test. Pixels are straight BGRA and all targets are
     // little-endian. A non-opaque result still needs full alpha validation.

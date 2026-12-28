@@ -16,6 +16,22 @@ namespace {
 using Bytes=std::span<const std::uint8_t>;
 constexpr std::size_t limit=256u*1024u*1024u;
 [[noreturn]] void bad(const char* s){throw std::runtime_error(s);}
+// A VP8L row can start at any bit boundary. Compare only the consumed
+// symbols in little-endian order. Leave the short tail for the reader.
+bool equal_bits(Bytes data,std::size_t a,std::size_t b,std::size_t n){
+    if(n>data.size()*8-b||data.size()*8-b-n<64)return false;
+    auto read=[&](std::size_t bit){
+        std::uint64_t word;
+        std::memcpy(&word,data.data()+bit/8,8);
+        if constexpr(std::endian::native==std::endian::big)word=std::byteswap(word);
+        return word>>(bit&7);
+    };
+    while(n>56){
+        if((read(a)^read(b))&0x00ffffffffffffffull)return false;
+        n-=56;a+=56;b+=56;
+    }
+    return !((read(a)^read(b))&((1ull<<n)-1));
+}
 class Bits {
     Bytes data_;
     std::size_t pos_{};
@@ -324,6 +340,12 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
                      std::uint16_t((1u<<extra)-1),std::uint8_t(n),std::uint8_t(n+extra)};
         }
 #endif
+        // A single prefix group, no colour cache and distance one mean
+        // that each row starting with a literal has no external state.
+        // Reuse the previous output only at a complete symbol boundary.
+        auto rowStart=at;
+        std::size_t rowEnd=horizontal&&w>=128&&h>=4?w:total;
+        bool independent=true;
         while(pos<total&&at/8+8<=data.size()){
             std::uint64_t word;
             std::memcpy(&word,data.data()+at/8,8);
@@ -358,6 +380,7 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
 #endif
             }else{
                 if(!horizontal||!pos||g>=280)break;
+                if(at==rowStart)independent=false;
                 std::memcpy(&pixel,dst-4,4);
             }
             if(g>=256){
@@ -385,6 +408,17 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             for(unsigned j=0;j<count;++j)std::memcpy(dst+4*j,&pixel,4);
             pos+=count;
             at+=used;
+            if(pos>=rowEnd&&pos<total){
+                if(pos!=rowEnd){rowEnd=total;continue;}
+                const auto length=at-rowStart;
+                if(independent&&length<=std::size_t(w)*16){
+                    while(pos<total&&equal_bits(data,rowStart,at,length)){
+                        std::memcpy(out.pixels.data()+4*pos,out.pixels.data()+4*(pos-w),4*w);
+                        pos+=w;at+=length;
+                    }
+                }
+                rowStart=at;rowEnd=pos+w;independent=true;
+            }
         }
         bits.resume(at);
     }

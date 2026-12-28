@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
 endif()
-project(ClassicPhotoViewer VERSION 1.4.9 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 1.5.0 LANGUAGES CXX)
 if(PROJECT_VERSION_TWEAK STREQUAL "")
   set(PROJECT_VERSION_TWEAK 0)
 endif()
@@ -87,6 +87,16 @@ else()
 endif()
 set(CPV_JXL src/jxl.cpp src/jxl_effects.cpp src/jxl_icc.cpp src/jxl_coding.cpp src/jxl_modular.cpp src/jxl_vardct.cpp src/jxl_transform.cpp src/jxl_display.cpp)
 target_compile_definitions(cpv_codec PRIVATE CPV_PIXEL_OPS)
+# Limit instruction growth in the large parsers and container dispatch.
+# Retain full speed optimisation for pixel, entropy and presentation loops.
+set(compact_sources src/documents.cpp src/extra_formats.cpp src/scene.cpp
+  src/layers_archive.cpp src/layers_paint.cpp src/scientific.cpp src/metafile.cpp
+  src/image_properties.cpp src/diagnostic.cpp src/benchmark_report.cpp)
+if(MSVC)
+  set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/O1>")
+elseif(APPLE)
+  set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
+endif()
 target_sources(cpv_codec PRIVATE src/svg.cpp src/scene.cpp src/documents.cpp src/scientific.cpp src/layers.cpp src/layers_psd.cpp src/layers_archive.cpp src/layers_sprite.cpp src/layers_xcf.cpp src/layers_paint.cpp src/layers_pdn.cpp src/metafile.cpp src/lottie.cpp src/jxr.cpp src/extra_formats.cpp src/arch/${CPV_CPU}/pixel_ops.cpp src/professional.cpp src/professional_film.cpp src/professional_psd.cpp src/professional_exr.cpp)
 target_sources(cpv_codec PRIVATE src/controls.cpp src/heif_icc.cpp src/dng.cpp src/cr2.cpp src/camera_raw.cpp src/camera_foveon.cpp src/canon_crw.cpp src/camera_codec.cpp src/camera_crx.cpp src/camera_he.cpp src/camera_arw6.cpp src/camera_raf.cpp src/raw.cpp src/raw_jpeg.cpp ${CPV_JXL})
 target_include_directories(cpv_codec PUBLIC src)
@@ -228,8 +238,8 @@ if(WIN32)
     target_compile_options(ClassicPhotoViewer PRIVATE /W4 /utf-8)
     # Size tuning is confined to UI, reporting, properties and servicing.
     # Keep the decoder, pixel kernels and timed benchmark paths at /O2.
-    set_property(SOURCE src/main.cpp src/benchmark_dialog.cpp src/benchmark_report.cpp
-      src/image_properties.cpp src/update_core.cpp src/update_transfer.cpp
+    set_property(SOURCE src/main.cpp src/benchmark_dialog.cpp
+      src/update_core.cpp src/update_transfer.cpp
       APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/O1>")
     target_link_options(ClassicPhotoViewer PRIVATE /SUBSYSTEM:WINDOWS,6.01)
   endif()
@@ -331,6 +341,9 @@ add_test(NAME native_stage50_pdf_colors_hdr_and_recovery COMMAND stage50_tests)
 add_executable(stage53_tests tests/stage53_tests.cpp)
 target_link_libraries(stage53_tests PRIVATE cpv_thumbnail_core)
 add_test(NAME native_stage53_documents COMMAND stage53_tests)
+add_executable(stage55_tests tests/stage55_tests.cpp)
+target_link_libraries(stage55_tests PRIVATE cpv_benchmark_inputs)
+add_test(NAME native_stage55_animation COMMAND stage55_tests)
 add_executable(stage54_tests tests/stage54_tests.cpp)
 target_link_libraries(stage54_tests PRIVATE cpv_thumbnail_core)
 add_test(NAME native_stage54_science COMMAND stage54_tests)

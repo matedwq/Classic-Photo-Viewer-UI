@@ -1,4 +1,5 @@
 #pragma once
+#include "animation_rows.hpp"
 #include "bmp.hpp"
 #include <cstdint>
 #include <vector>
@@ -11,6 +12,7 @@ struct ApngFrame {
     std::uint16_t delay_num{},delay_den{}; // Zero denominator normalized to 100.
     ApngDispose dispose{};
     ApngBlend blend{};
+    AnimationRows rows{}; // Only prepare_*_viewer may compact full replacements.
 };
 struct Apng {
     std::uint32_t width{},height{},plays{}; // plays=0 means infinite.
@@ -27,4 +29,5 @@ Apng decode_apng(std::span<const std::uint8_t> bytes);
 // compressed rectangles agree. Validation remains strict in decode_apng.
 Apng decode_apng_for_display(std::span<const std::uint8_t> bytes,bool& recovered);
 Image apng_first_rectangle(std::span<const std::uint8_t> bytes);
+Apng prepare_apng_viewer(std::span<const std::uint8_t> bytes,bool& recovered);
 }
