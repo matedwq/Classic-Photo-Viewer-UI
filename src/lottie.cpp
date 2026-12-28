@@ -159,7 +159,7 @@ Str image_uri(B data) {
     }
     return out;
 }
-Value unpack(B b) {
+Value unpack(B b, unsigned& plays) {
     require(b.size() >= 22);
     auto pos = text(b).rfind("PK\5\6");
     require(pos != S::npos && pos + 22 + le(b, pos + 20, 2) == b.size());
@@ -194,9 +194,14 @@ Value unpack(B b) {
     auto m = read("manifest.json", 262144);
     auto manifest = Parser{text(m)}.parse();
     auto id = manifest["initial"]["animation"].str;
+    if(id.empty())id=manifest["activeAnimationId"].str;
     if (id.empty())
         id = manifest["animations"].at(0)["id"].str;
     require(!id.empty() && id.size() < 512 && id.find_first_of("/\\") == Str::npos);
+    for(const auto& entry:manifest["animations"].list){
+        if(entry["id"].str==id && entry["loop"].exists)
+            plays=entry["loop"].n?0u:1u;
+    }
     auto name = id + ".json";
     auto bytes = read(index.contains("a/" + name) ? "a/" + name : "animations/" + name, 8 << 20);
     auto root = Parser{text(bytes)}.parse();
@@ -392,11 +397,14 @@ struct Renderer {
         return hex(c.get(), c.get(1), c.get(2));
     }
     void group(const Value &items, double t, unsigned depth, Str fill = "none", Str stroke = "none",
-               double width = 1, double fa = 1, double sa = 1) {
+               double width = 1, double fa = 1, double sa = 1, size_t limit = SIZE_MAX) {
         require(depth <= 32);
-        charge(items.list.size());
+        // A repeater owns the shapes preceding it in this group. Traverse a
+        // bounded prefix so nested repeaters share immutable keyframe data.
+        auto shapes=std::span(items.list).first(std::min(limit,items.list.size()));
+        charge(shapes.size()+1);
         Str trim;
-        for (auto &v : items.list)
+        for (auto &v : shapes)
             if (v["ty"].str == "tm" && !v["hd"].n) {
                 double a = sample(v["s"], t).get(), b = sample(v["e"], t).get(0, 100);
                 double count = std::min(100., std::abs(a - b));
@@ -408,7 +416,7 @@ struct Renderer {
                            "' stroke-dashoffset='" + num(-shift) + "'";
             }
         bool transformed = false;
-        for (auto &v : items.list)
+        for (auto &v : shapes)
             if (v["ty"].str == "tr") {
                 emit(transform(v, t));
                 transformed = true;
@@ -423,11 +431,42 @@ struct Renderer {
                  (even ? " fill-rule='evenodd'" : "") + "/>");
             paths.clear();
         };
-        for (auto it = items.list.rbegin(); it != items.list.rend(); ++it) {
+        for (auto it = shapes.rbegin(); it != shapes.rend(); ++it) {
             auto &v = *it;
             auto &ty = v["ty"].str;
             if (v["hd"].n)
                 continue;
+            if(ty=="rp"){
+                flush();
+                auto &tr=v["tr"];
+                double copies=sample(v["c"],t).get(),offset=sample(v["o"],t).get();
+                require(copies<=512 && std::abs(offset)<=4096);
+                unsigned total=unsigned(std::ceil(std::max(0.,copies)));
+                auto shift=sample(tr["p"],t),anchor=sample(tr["a"],t),scale=sample(tr["s"],t);
+                double rotation=sample(tr["r"],t).get();
+                double from=sample(tr["so"],t).get(0,100),to=sample(tr["eo"],t).get(0,100);
+                charge(total);
+                for(unsigned j=0;j<total;++j){
+                    unsigned k=v["m"].n==2?j:total-1-j;
+                    double step=offset+k;
+                    auto axis=[&](unsigned a){
+                        if(!step)return 1.;
+                        double s=scale.get(a,100)*.01;
+                        if(!s)return 0.;
+                        return std::pow(s,step);
+                    };
+                    double opacity=std::lerp(from,to,total==1?0.:double(k)/(total-1));
+                    opacity=std::clamp(opacity*.01,0.,1.)*std::min(1.,copies-k);
+                    if(!opacity)continue;
+                    emit("<g data-isolate='1' opacity='"+num(opacity)+"' transform='translate("+
+                         pair(anchor.get()+shift.get()*step,anchor.get(1)+shift.get(1)*step)+
+                         ") rotate("+num(rotation*step)+") scale("+pair(axis(0),axis(1))+
+                         ") translate("+pair(-anchor.get(),-anchor.get(1))+")'>");
+                    group(items,t,depth+1,fill,stroke,width,fa,sa,size_t(&v-shapes.data()));
+                    emit("</g>");
+                }
+                break;
+            }
             if (ty == "fl" || ty == "gf") {
                 flush();
                 fill = paint(v, t);
@@ -676,7 +715,8 @@ static bool constant_properties(const Value& v){
 }
 Scene lottie(B b, S kind) {
     require(kind == "dotLottie" || b.size() <= (8u << 20));
-    auto doc = std::make_shared<Value>(kind == "dotLottie" ? unpack(b) : Parser{text(b)}.parse());
+    unsigned plays=0;
+    auto doc = std::make_shared<Value>(kind == "dotLottie" ? unpack(b,plays) : Parser{text(b)}.parse());
     auto &v = *doc;
     double w = v["w"].n, h = v["h"].n, start = v["ip"].n, n = v["op"].n - start, fps = v["fr"].n;
     bool visual = false;
@@ -690,6 +730,7 @@ Scene lottie(B b, S kind) {
     require(w >= 1 && h >= 1 && w <= 16384 && h <= 16384 && w * h <= 16777216 && n > 0 && n <= 200000 && fps >= 1 &&
             fps <= 240 && !v["layers"].list.empty());
     Scene s{{kind, unsigned(std::ceil(w)), unsigned(std::ceil(h))}, unsigned(std::ceil(n))};
+    s.plays=plays;
     s.framesPerSecond=fps;
     s.delay = [fps](unsigned i) {
         return unsigned(std::round((i + 1) * 1000. / fps) - std::round(i * 1000. / fps));

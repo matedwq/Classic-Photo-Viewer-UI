@@ -54,7 +54,14 @@ struct Tree{
     // Bits 0..3 hold the prefix length, 4..12 the symbol. For a
     // length/distance pair, keep the extra bit count and base in the
     // same cache line. The next table index then needs no dependent load.
-    std::array<std::uint32_t,512> short_codes{};
+#ifdef CPV_PNG_PIPELINE
+    // Keep the 9-bit index. For matches, also cache the total advance and
+    // suffix mask so the distance lookup and next refill can start early.
+    using Entry=std::uint64_t;
+#else
+    using Entry=std::uint32_t;
+#endif
+    std::array<Entry,512> short_codes{};
     unsigned max=0;
     explicit Tree(const std::vector<unsigned>& lengths,bool allowEmpty=false,bool allowSingle=true){
         for(auto n:lengths){if(n>15)bad();if(n){++count[n];max=std::max(max,n);}}
@@ -73,7 +80,14 @@ struct Tree{
                 entry|=(le[sym-257]<<13)|(lb[sym-257]<<17);
             else if(lengths.size()<=32&&sym<30)
                 entry|=(de[sym]<<13)|(db[sym]<<17);
-            for(unsigned k=wire;k<512;k+=1u<<n)short_codes[k]=entry;
+            Entry token=entry;
+#ifdef CPV_PNG_PIPELINE
+            if(entry>>17){
+                auto extra=(entry>>13)&15;
+                token|=(Entry(n+extra)<<32)|(Entry((1u<<extra)-1)<<40);
+            }
+#endif
+            for(unsigned k=wire;k<512;k+=1u<<n)short_codes[k]=token;
         }
     }
     unsigned read(Reader& r)const{
@@ -143,7 +157,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             if constexpr(std::endian::native==std::endian::big)bits=std::byteswap(bits);
             bits>>=r.p%8;
         }
-        auto entry=byte+8<=r.b.size()?unsigned(lit.short_codes[bits&511]):0u;
+        auto entry=byte+8<=r.b.size()?lit.short_codes[bits&511]:0u;
         if(entry){
             const unsigned symbol=(entry>>4)&511;
             unsigned used=entry&15;
@@ -153,7 +167,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
                 // Reuse the same checked window on literal-heavy streams.
                 // A match, end marker or long prefix remains unconsumed.
                 for(unsigned j=1;j<5&&out.size()<expected;++j){
-                    const unsigned next=lit.short_codes[(bits>>used)&511];
+                    const unsigned next=unsigned(lit.short_codes[(bits>>used)&511]);
                     if(!next||next>=4096)break;
                     out.push_back(static_cast<std::uint8_t>(next>>4));
                     used+=next&15;
@@ -163,17 +177,27 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             }
             if(symbol==256){r.p+=used;return;}
             if(symbol>285)bad();
+#ifdef CPV_PNG_PIPELINE
+            n=(unsigned(entry)>>17)+(unsigned(bits>>used)&unsigned(entry>>40));
+            used=unsigned(entry>>32)&255;
+#else
             const unsigned extra=(entry>>13)&15;
             n=(entry>>17)+(unsigned(bits>>used)&((1u<<extra)-1));
             used+=extra;
+#endif
             auto code=dist.short_codes[(bits>>used)&511];
             r.p+=used;
             if(code){
                 if(!(code>>17))bad(); // reserved distance 30 or 31
                 used+=code&15;
+#ifdef CPV_PNG_PIPELINE
+                d=(unsigned(code)>>17)+(unsigned(bits>>used)&unsigned(code>>40));
+                r.p+=unsigned(code>>32)&255;
+#else
                 const unsigned more=(code>>13)&15;
                 d=(code>>17)+(unsigned(bits>>used)&((1u<<more)-1));
                 r.p+=(code&15)+more;
+#endif
             }else{
                 d=dist.read(r);if(d>=30)bad();
                 d=db[d]+r.get(de[d]);
@@ -474,11 +498,11 @@ struct RowFlight {
         auto& r=*static_cast<RowFlight*>(context);
         ScopedDecodePolicy scope(r.policy);
         try{
-            for(auto p=r.begin;p<r.end;p+=r.stride){
-                View line(r.slab.data()+p,r.stride);
-                update_adler(line,r.a,r.b);
-                r.emit(line);
-            }
+            // One checksum over the complete slab, including filter
+            // bytes. Preserve byte order and the 4 KiB overflow bound.
+            update_adler(View(r.slab).subspan(r.begin,r.end-r.begin),r.a,r.b);
+            for(auto p=r.begin;p<r.end;p+=r.stride)
+                r.emit(View(r.slab.data()+p,r.stride));
         }catch(...){r.error=std::current_exception();}
     }
     void handoff(Bytes& current,std::size_t first,std::size_t last){

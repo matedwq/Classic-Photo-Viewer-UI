@@ -1,6 +1,7 @@
 #include "read_number.hpp"
 #include "tiff_fax.hpp"
 #include "hevc_color.hpp"
+#include "hevc_previous.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "heif_parallel.hpp"

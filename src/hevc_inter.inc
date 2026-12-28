@@ -1,6 +1,15 @@
 // Predictive HEIF pictures with one active L0 source. A 4x4 field records
 // the actual prediction boundaries, independently of transform boundaries.
-class PredictivePicture {
+struct PredictiveModels {
+    HevcIntraContexts ctx;
+    HevcTransformContexts transform;
+    HevcLastContexts last{};
+    HevcSignificanceContexts sig{};
+    HevcLevelContexts levels{};
+    HevcCabacContext skip[3],part[3],merge,ts[2];
+    explicit PredictiveModels(int qp):ctx(init_hevc_intra_contexts(qp)),transform(init_hevc_transform_contexts(qp)){}
+};
+class PredictivePicture : private PredictiveModels {
     const HevcPicture& pic;
     const HevcVisiblePicture& reference;
     const HevcSpsPrefix& s;
@@ -8,12 +17,7 @@ class PredictivePicture {
     const HevcIdrSlice& h;
     HevcCabac bits;
     InterSyntax inter;
-    HevcIntraContexts ctx;
-    HevcTransformContexts transform;
-    HevcLastContexts last{};
-    HevcSignificanceContexts sig{};
-    HevcLevelContexts levels{};
-    HevcCabacContext skip[3],part[3],merge,ts[2];
+    HevcPrevious* history;
     unsigned ctb;
     struct Cell {
         Motion mv{};
@@ -93,16 +97,26 @@ class PredictivePicture {
         const auto a1=secondX&&merged?nullptr:at(x-1,y+height-1);
         const auto b1=secondY&&merged?nullptr:at(x+w-1,y-1);
         const auto b0=at(x+w,y-1),a0=at(x-1,y+height),b2=at(x-1,y-1);
+        auto temporal=[&]()->Motion{
+            if(!history || !h.temporal_mvp || history->field.empty())return {};
+            auto candidate=[&](unsigned i,unsigned j){
+                return history->field.at(std::size_t(j/16)*((s.width+15)/16)+i/16);
+            };
+            HevcPrevious::Vector v;
+            if(x+w<s.width && y+height<s.height && (y+height)/ctb==y/ctb)
+                v=candidate(x+w,y+height);
+            if(!v.valid)v=candidate(x+w/2,y+height/2);
+            return v.valid?Motion{v.x,v.y}:Motion{};
+        };
         if(!merged){
             auto l=a0?a0:a1,t=b0?b0:b1?b1:b2;
-            return inter.vector(l?*l:t?*t:Motion{},l&&t&&*l!=*t?*t:Motion{});
+            return inter.vector(l?*l:t?*t:temporal(),l&&t&&*l!=*t?*t:l||t?temporal():Motion{});
         }
         unsigned id=0;
         if(h.merge_candidates>1&&bits.regular(merge)){
             id=1;
             while(id+1<h.merge_candidates&&bits.bypass())++id;
         }
-        // The collocated intra picture has no motion candidates.
         Motion list[5]{};
         unsigned count=0;
         auto different=[](auto a,auto b){return a&&(!b||*a!=*b);};
@@ -111,7 +125,7 @@ class PredictivePicture {
         if(different(b0,b1))list[count++]=*b0;
         if(different(a0,a1))list[count++]=*a0;
         if(count<4&&different(b2,a1)&&different(b2,b1))list[count++]=*b2;
-        return list[id];
+        return id==count?temporal():list[id];
     }
     void compensate(Rect r,Motion mv){
         auto [x,y,w,height]=r;
@@ -277,13 +291,14 @@ class PredictivePicture {
         hevc_deblock_planes(result,filter,{false,h.beta_div2,h.tc_div2,p.cb_offset,p.cr_offset});
     }
 public:
-    static bool supported(const HevcPicture& picture){
+    static bool supported(const HevcPicture& picture,bool previous=false){
         if(picture.slices.size()!=1)return false;
         const auto& head=picture.slices[0].header;
         const auto& ps=picture.pps;
         const auto& sp=picture.sps.core.prefix;
         return head.type==1&&head.first&&head.output&&head.active0==1&&head.merge_candidates&&head.merge_candidates<=5&&
-            !ps.cu_qp_delta&&!ps.tiles&&!ps.wpp&&!ps.extension_present&&!ps.transquant_bypass&&
+            !ps.cu_qp_delta&&!ps.tiles&&(!ps.wpp||(previous&&picture.ctb_width>1&&
+            head.entry_sizes_ebsp.size()+1==picture.ctb_height))&&!ps.extension_present&&!ps.transquant_bypass&&
             !picture.sps.extension_present&&!picture.sps.core.scaling_enabled&&!picture.sps.core.pcm&&
             sp.min_cb_log2>=3&&sp.ctb_log2>=sp.min_cb_log2&&sp.ctb_log2<=6&&ps.parallel_merge_log2<=sp.min_cb_log2&&
             sp.chroma<=1&&(!sp.chroma||sp.chroma_depth==sp.luma_depth)&&
@@ -292,12 +307,12 @@ public:
             !(sp.width%8||sp.height%8)&&std::uint64_t(sp.width)*sp.height<=(32u<<20)&&
             std::ranges::all_of(head.weights,[](auto w){return w.identity();});
     }
-    PredictivePicture(const HevcPicture& picture,const HevcVisiblePicture& source)
-        :pic(picture),reference(source),s(pic.sps.core.prefix),p(pic.pps),h(pic.slices.front().header),
+    PredictivePicture(const HevcPicture& picture,const HevcVisiblePicture& source,HevcPrevious* previous=nullptr)
+        :PredictiveModels(picture.slices.front().header.qp),pic(picture),reference(source),s(pic.sps.core.prefix),p(pic.pps),h(pic.slices.front().header),
          bits(B(pic.slices.front().nal.rbsp).subspan(h.data_rbsp_offset)),inter(bits,h),
-         ctx(init_hevc_intra_contexts(h.qp)),transform(init_hevc_transform_contexts(h.qp)),
+         history(previous),
          ctb(1u<<s.ctb_log2),cells(std::size_t(s.width/4)*(s.height/4)),filter(s.width,s.height,s.luma_depth){
-        if(!supported(pic)||s.chroma!=source.chroma||s.luma_depth!=source.bit_depth)
+        if(!supported(pic,previous!=nullptr)||s.chroma!=source.chroma||s.luma_depth!=source.bit_depth)
             throw HeifUnsupported("HEIF prediction source");
         initialise();
     }
@@ -312,7 +327,18 @@ public:
             dst.samples.assign(src.samples.size(),65535);
         }
         prefixes.reserve(std::size_t(pic.ctb_width)*pic.ctb_height);
+        auto& nal=pic.slices.front().nal;
+        std::vector<HevcSubstream> rows;
+        if(p.wpp)rows=map_hevc_substreams(nal,h);
+        PredictiveModels sync=*this;
+        InterModels motionSync=inter;
         for(unsigned y=0;y<s.height;y+=ctb)for(unsigned x=0;x<s.width;x+=ctb){
+            if(p.wpp && !x){
+                const auto& row=rows.at(y/ctb);
+                bits=HevcCabac(B(nal.rbsp).subspan(row.rbsp_offset,row.rbsp_size));
+                static_cast<PredictiveModels&>(*this)=sync;
+                static_cast<InterModels&>(inter)=motionSync;
+            }
             HevcFirstCtuConfig cfg{s.width-x,s.height-y,s.min_cb_log2,s.ctb_log2,s.chroma,s.luma_depth,
                 s.chroma_depth,h.sao_luma,h.sao_chroma};
             auto prefix=read_hevc_ctu_prefix(bits,ctx,cfg,x?&prefixes.back():nullptr,
@@ -320,6 +346,20 @@ public:
             prefixes.push_back(prefix);
             unit(x,y,s.ctb_log2,0,prefix.root_split);
             if(bits.terminate()!=(x+ctb>=s.width&&y+ctb>=s.height))throw HeifUnsupported("HEIF predictive termination");
+            // Wavefront rows restart the arithmetic reader and inherit
+            // probabilities from the second CTU in the preceding row.
+            if(p.wpp && x==ctb){sync=*this;motionSync=inter;}
+            if(p.wpp && x+ctb>=s.width && y+ctb<s.height &&
+               (!bits.terminate() || (bits.bits_read()+7)/8!=rows[y/ctb].rbsp_size))
+                throw HeifUnsupported("HEVC prediction row boundary");
+        }
+        if(history){
+            history->field.clear();
+            history->field.reserve(std::size_t((s.width+15)/16)*((s.height+15)/16));
+            for(unsigned y=0;y<s.height;y+=16)for(unsigned x=0;x<s.width;x+=16){
+                const auto& v=cell(x,y);
+                history->field.push_back({v.mv.x,v.mv.y,v.available&&!v.intra});
+            }
         }
         deblock();
         if(h.sao_luma||h.sao_chroma)hevc_sao_picture(result,s.ctb_log2,h.sao_luma,h.sao_chroma,prefixes);

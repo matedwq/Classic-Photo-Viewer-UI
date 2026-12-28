@@ -46,7 +46,7 @@ HevcPicture bpgHeader(Cursor &r, U w, U h, U depth, U chroma) {
     pic.ctb_height = (s.height + ctb - 1) / ctb;
     return pic;
 }
-void bpg(B b, Output &o) {
+void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr) {
     Cursor r{b, 4};
     U flags = r.word(1), options = r.word(1), format = flags >> 5, depth = 8 + (flags & 15), color = options >> 4;
     bool alpha = (flags & 16) || (options & 4);
@@ -89,8 +89,8 @@ void bpg(B b, Output &o) {
         } else if (n.type <= 31) {
             if (!pic.slices.empty() && (options & 1) && !n.rbsp.empty() && (n.rbsp[0] & 128))
                 break;
-            check(pps[k] && (n.type == 19 || n.type == 20) && !pic.pps.tiles);
-            auto sliceHeader = parse_hevc_idr_slice(n, pic.sps.core, pic.pps);
+            check(pps[k] && (n.type == 19 || n.type == 20 || (history && n.type==1)) && !pic.pps.tiles);
+            auto sliceHeader = parse_hevc_idr_slice(n, pic.sps.core, pic.pps,history!=nullptr);
             U start = sliceHeader.address;
             check(start < pic.ctb_width * pic.ctb_height &&
                   (pic.slices.empty() ? start == 0 : start > pic.slices.back().first_ctb_ts));
@@ -106,7 +106,10 @@ void bpg(B b, Output &o) {
     cfg.matrix = matrices[color];
     cfg.full_range = !(options & 2);
     cfg.location = format == 1 || format == 2 ? 1 : 0;
-    o.im = hevc_to_bgra(reconstruct_hevc_visible(layers[0]), cfg, o.edge ? 2 : 4);
+    std::array<HevcPrevious,2> first;
+    auto& references=history?*history:first;
+    references[0].decode(layers[0]);
+    o.im=hevc_to_bgra(references[0].image,cfg,o.edge?2:4);
     if (w != o.im.width || h != o.im.height) {
         for (U y = 1; y < h; ++y)
             std::memmove(o.im.pixels.data() + size_t(y) * w * 4, o.im.pixels.data() + size_t(y) * o.im.width * 4,
@@ -116,8 +119,8 @@ void bpg(B b, Output &o) {
         o.im.height = h;
     }
     if (alpha) {
-        auto opacity = reconstruct_hevc_visible(layers[1]);
-        auto &a = opacity.planes[0];
+        references[1].decode(layers[1]);
+        auto &a=references[1].image.planes[0];
         for (U y = 0; y < h; ++y)
             for (U x = 0; x < w; ++x) {
                 auto dst = o.im.pixels.data() + 4 * (size_t(y) * w + x);
@@ -134,9 +137,9 @@ void bpg(B b, Output &o) {
     }
 }
 
-// BPG extension 5 defines the time base. Keep only spans for independent
+// BPG extension 5 defines the time base. Keep only spans for coded
 // pictures, including the active PPS for each colour/opacity plane. Do not
-// decode any following slices for shell requests or for predictive streams.
+// decode any following slices for shell requests. Playback retains one reference per layer.
 Scene bpgSequence(B b) {
     Output header{{}, {}, false, 0};
     bpg(b, header);
@@ -172,11 +175,12 @@ Scene bpgSequence(B b) {
     struct Picture {
         std::array<B, 2> pps{};
         std::vector<B> slices;
-        unsigned started{};
+        unsigned started{},periods=1;
+        bool predicted=false;
     };
     auto frames = std::make_shared<std::vector<Picture>>();
     std::array<B, 2> pps{};
-    unsigned complete = alpha ? 3 : 1;
+    unsigned complete = alpha ? 3 : 1, pending=0;
     for (unsigned n = 0; stream.left(); ++n) {
         if (n >= 65536 || stream.left() < 3)
             return poster;
@@ -191,11 +195,36 @@ Scene bpgSequence(B b) {
         U type = (nal[0] >> 1) & 63, layer = ((nal[0] & 1) << 5) | (nal[1] >> 3);
         if (layer > U(alpha))
             return poster;
+        if(type==39 && !layer){
+            // BPG prefix SEI 257 applies to the next colour frame only.
+            // Read the unescaped RBSP, including extended type and length.
+            if(nal.size()>(1u<<20))return poster;
+            while(nal.size()>2&&!nal.back())nal=nal.first(nal.size()-1);
+            auto unit=decode_hevc_nal(nal);
+            Cursor sei{unit.rbsp};
+            auto field=[&]{
+                U value=0;
+                for(;;){
+                    U n=sei.word(1);
+                    value+=n;
+                    if(n<255)return value;
+                }
+            };
+            while(sei.left()>1){
+                auto tag=field();
+                auto payload=sei.take(field());
+                if(tag==257){
+                    if(payload.size()!=2 || pending)return poster;
+                    pending=U(payload[0])*256+payload[1];
+                    if(!pending)return poster;
+                }
+            }
+        }
         if (type == 34)
             pps[layer] = nal;
         if (type > 31)
             continue;
-        if ((type != 19 && type != 20) || nal.size() < 3 || pps[layer].empty())
+        if ((type != 19 && type != 20 && type!=1) || nal.size() < 3 || pps[layer].empty())
             return poster;
         U bit = 1u << layer;
         if (nal[2] & 128) {
@@ -206,24 +235,43 @@ Scene bpgSequence(B b) {
             }
             if (frames->back().started & bit)
                 return poster;
+            if(!layer && pending){
+                frames->back().periods=pending;
+                pending=0;
+            }
             frames->back().started |= bit;
             frames->back().pps[layer] = pps[layer];
         }
         if (frames->empty() || !(frames->back().started & bit))
             return poster;
+        if(type==1){
+            if(frames->size()==1 || uint64_t(header.info.width)*header.info.height>(16u<<20))return poster;
+            frames->back().predicted=true;
+        }
         frames->back().slices.push_back(nal);
     }
     if (frames->size() < 2 || frames->back().started != complete)
         return poster;
     Scene scene{header.info, unsigned(frames->size()), loops};
-    scene.delay = [num, den](unsigned i) {
-        auto ms = [=](uint64_t j) { return (j * num * 1000 + den / 2) / den; };
-        return unsigned(std::clamp<uint64_t>(ms(i + 1) - ms(i), 1, 3600000));
+    std::vector<unsigned> delays;
+    uint64_t carry=den/2;
+    for(const auto& pic:*frames){
+        const uint64_t ticks=uint64_t(num)*pic.periods;
+        const auto ms=ticks*1000+carry;
+        carry=ms%den;
+        delays.push_back(unsigned(std::clamp<uint64_t>(ms/den,1,3600000)));
+        scene.durationNS.push_back(std::clamp<uint64_t>((ticks*1000000000+den/2)/den,1000000,3600000000000ULL));
+    }
+    scene.delay=[delays=std::move(delays)](unsigned i){return delays.at(i);};
+    // References contain filtered samples before colour conversion,
+    // display cropping or alpha compositing. Seeking restarts at an IDR.
+    struct Chain {
+        std::array<HevcPrevious,2> layers;
+        unsigned next{};
     };
-    scene.draw = [frames, b, dims, sps](unsigned i, unsigned edge) {
-        if (!i)
-            return decode_extra(b, edge);
-        auto &pic = frames->at(i);
+    auto ref=std::make_shared<Chain>();
+    auto decode=[b,dims,sps](const Picture& pic,Chain& state) {
+
         size_t capacity=dims+1+sps.size()+pic.pps[0].size()+pic.pps[1].size()+6;
         for(auto nal:pic.slices)capacity+=nal.size()+3;
         std::vector<byte> file;
@@ -244,7 +292,28 @@ Scene bpgSequence(B b) {
         push(pic.pps[0]);
         for (auto nal : pic.slices)
             push(nal);
-        return decode_extra(file, edge);
+        Output out{{},{},true,0};
+        bpg(file,out,&state.layers);
+        return std::move(out.im);
+    };
+    scene.draw=[frames,b,decode,ref](unsigned i,unsigned edge){
+        if(!i && edge)return decode_extra(b,edge);
+        check(i<frames->size());
+        auto& state=*ref;
+        if(i!=state.next){
+            state.next=i;
+            while(state.next && frames->at(state.next).predicted)--state.next;
+        }
+        Image im;
+        try{
+            do{
+                im=decode(frames->at(state.next),state);
+            }while(++state.next<=i);
+        }catch(...){
+            state={};
+            throw;
+        }
+        return im;
     };
     return scene;
 }

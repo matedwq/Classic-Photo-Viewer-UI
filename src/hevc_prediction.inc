@@ -53,10 +53,12 @@ void predict(HevcVisiblePicture& image,const std::vector<InterBlock>& blocks){
         }
     }
 }
-struct InterSyntax {
+struct InterModels {
+    HevcCabacContext pred,part,mergeFlag,dir[5],gt0,gt1,mvp,root,split[3],chroma,one,two,lastX[3],lastY[3];
+};
+struct InterSyntax : InterModels {
     HevcCabac& bits;
     const HevcIdrSlice& h;
-    HevcCabacContext pred,part,mergeFlag,dir[5],gt0,gt1,mvp,root,split[3],chroma,one,two,lastX[3],lastY[3];
     InterSyntax(HevcCabac& a,const HevcIdrSlice& header):bits(a),h(header){
         auto init=[&](unsigned p,unsigned b){return init_hevc_cabac(h.b_context?b:p,h.qp);};
         pred=init(149,134);part=init(154,154);mergeFlag=init(110,154);

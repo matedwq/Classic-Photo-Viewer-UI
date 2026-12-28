@@ -84,6 +84,7 @@ struct Attributes {
         return def;
     }
     std::vector<std::pair<S,double>> numeric;
+    std::optional<std::array<double,2>> animatedDash;
     double value(S key,double def=0)const{
         for(auto [field,v]:numeric)if(field==key)return v;
         return length(get(key),def);
@@ -402,7 +403,38 @@ struct Clip {
         return Byte((255*w*h+8)/16);
     }
 };
+using Variables=std::shared_ptr<const std::map<S,S>>;
+Variables resolve(Attributes& a,Variables inherited){
+    std::shared_ptr<std::map<S,S>> local;
+    for(auto [k,v]:a.entries)if(k.starts_with("--")){
+        if(!local){
+            local=std::make_shared<std::map<S,S>>();
+            if(inherited)*local=*inherited;
+        }
+        (*local)[k]=v;
+        need(local->size()<=128);
+    }
+    if(local)inherited=std::move(local);
+    // Only complete property values. All views refer to the original
+    // document and no expansion allocates or constructs a resource URL.
+    for(auto& [key,value]:a.entries){
+        if(key.starts_with("--") || !value.starts_with("var("))continue;
+        S v=value;
+        for(unsigned depth=0;take(v,"var(");++depth){
+            need(depth<16 && v.ends_with(")"));
+            v.remove_suffix(1);
+            auto split=v.find(',');
+            auto k=clean(v.substr(0,split));
+            need(k.starts_with("--"));
+            auto fallback=split==S::npos?S{}:clean(v.substr(split+1));
+            v=inherited && inherited->contains(k)?inherited->at(k):fallback;
+        }
+        value=v;
+    }
+    return inherited;
+}
 struct Style {
+    Variables variables;
     S fill_id,stroke_id;
     std::shared_ptr<const Clip> clip;
     Matrix matrix;
@@ -411,7 +443,7 @@ struct Style {
     double dash{},gap{},offset{},pathLength{};
     S fontWeight,fontStyle,fontFamily,anchor,markerStart,markerEnd,markerMid;
     double fontSize=16,tracking=0,wordGap=0,baselineShift=0;
-    S baselineMode,textCase;
+    S baselineMode,textCase,decoration;
     S nodeId,classes;
     bool even = false, hidden = false, normalized = false, undisplayed = false;
     std::optional<Color> contextStroke,contextFill;
@@ -419,6 +451,7 @@ struct Style {
         matrix.transform(a.get("transform"));
         fontWeight=a.get("font-weight",fontWeight);fontStyle=a.get("font-style",fontStyle);
         fontFamily=a.get("font-family",fontFamily);anchor=a.get("text-anchor",anchor);
+        decoration=a.get("text-decoration-line",a.get("text-decoration",decoration));
         auto fs=a.get("font-size");
         if(!fs.empty()) {
             if(fs=="small")fontSize=13;
@@ -475,7 +508,10 @@ struct Style {
         auto visibility=a.get("visibility");
         if(visibility=="visible")hidden=false;
         hidden |= undisplayed || visibility=="hidden" || visibility=="collapse";
-        if(auto pattern=a.get("stroke-dasharray","none");pattern!="none"){
+        if(a.animatedDash){
+            dash=(*a.animatedDash)[0];gap=(*a.animatedDash)[1];
+            offset=a.value("stroke-dashoffset");
+        }else if(auto pattern=a.get("stroke-dasharray","none");pattern!="none"){
             dash=number(pattern);gap=pattern.empty()?dash:number(pattern);need(dash>=0&&gap>=0&&dash+gap>=.01&&pattern.empty());
             offset=a.value("stroke-dashoffset");
         }
@@ -1013,13 +1049,21 @@ Attributes attributes(S& input,bool& leaf){
 }
 // Index borrowed XML ranges once. Instances re-enter the normal renderer
 // with inherited style, shared geometry/work budgets and a bounded stack.
+bool motion_tag(S tag){
+    return tag=="animate"||tag=="animateTransform"||tag=="animateMotion"||tag=="animateColor"||tag=="set";
+}
+bool container_tag(S tag){return tag=="g"||tag=="svg"||tag=="a";}
 struct Definitions {
     std::map<S, S> nodes;
+    struct Cue{S begin,dur,repeat;};
+    std::map<S,Cue> cues;
+    std::map<const char*,std::vector<S>> groupMotion;
     explicit Definitions(S input) {
         if (input.find("<use") == S::npos && input.find("<clipPath") == S::npos &&
             input.find("<mask") == S::npos && input.find("<filter") == S::npos &&
             input.find("<defs")==S::npos && input.find("<pattern")==S::npos &&
-            input.find("<marker")==S::npos && input.find("href=")==S::npos)
+            input.find("<marker")==S::npos && input.find("href=")==S::npos &&
+            input.find("<animate")==S::npos && input.find("<set ")==S::npos)
             return;
         struct Open {
             S tag, id, start;
@@ -1056,12 +1100,21 @@ struct Definitions {
                 bool leaf = false;
                 auto a = attributes(input, leaf);
                 need(stack.size() < 64 && tag != "script" && tag != "foreignObject");
+                if(motion_tag(tag)&&!a.get("id").empty())
+                    cues.try_emplace(a.get("id"),Cue{a.get("begin","0"),a.get("dur"),a.get("repeatCount","1")});
                 stack.push_back({tag, a.get("id"), start});
                 if (!leaf)
                     continue;
             }
             auto [tag, id, xml] = stack.back();
             stack.pop_back();
+            // Group animations affect earlier siblings even when the author
+            // places them after the last shape in the group.
+            if(motion_tag(tag)&&!stack.empty()&&container_tag(stack.back().tag)){
+                auto& list=groupMotion[stack.back().start.data()];
+                need(list.size()<16);
+                list.push_back(xml.substr(0,xml.size()-input.size()));
+            }
             if (!id.empty()) {
                 need(id.size() <= 256 && nodes.size() < 8192);
                 nodes.try_emplace(id,xml.substr(0,xml.size()-input.size())); // first in document order
@@ -1488,6 +1541,50 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Su
                     out[3]=spec?std::max({out[0],out[1],out[2]}):255;
                 }
             }
+        }else if(tag=="feConvolveMatrix"){
+            auto order=a.get("order","3");
+            double nx=number(order),ny=order.empty()?nx:number(order);
+            need(order.empty() && nx>=1 && nx<=15 && ny>=1 && ny<=15 && nx==int(nx) && ny==int(ny));
+            int cols=int(nx),rows=int(ny);
+            double tx=a.value("targetX",cols/2),ty=a.value("targetY",rows/2);
+            need(tx>=0 && tx<cols && tx==int(tx) && ty>=0 && ty<rows && ty==int(ty));
+            auto mode=a.get("edgeMode","duplicate");
+            need(mode=="duplicate" || mode=="none" || mode=="wrap");
+            bool preserve=a.get("preserveAlpha","false")=="true";
+            auto coefficients=a.get("kernelMatrix");
+            std::array<double,225> kernel{};
+            double sum=0;
+            for(int k=cols*rows-1;k>=0;--k){
+                kernel[k]=number(coefficients);
+                sum+=kernel[k];
+            }
+            double divisor=a.value("divisor",sum==0?1:sum),bias=a.value("bias")*255;
+            need(coefficients.empty() && std::abs(divisor)>1.e-12 && a.get("kernelUnitLength").empty());
+            canvas.charge(pixels*cols*rows);
+            Surface dest(size);
+            auto coord=[&](int v,int n){
+                if(mode=="wrap")return (v%n+n)%n;
+                return std::clamp(v,0,n-1);
+            };
+            auto roundByte=[](double v){return Byte(std::clamp(v+.5,0.,255.));};
+            for(int y=0;y<int(h);++y)for(int x=0;x<int(w);++x){
+                double sums[4]{};
+                for(int j=0;j<rows;++j)for(int k=0;k<cols;++k){
+                    int u=x+k-int(tx),v=y+j-int(ty);
+                    if(mode=="none" && (unsigned(u)>=w || unsigned(v)>=h))continue;
+                    auto src=result.data()+4*(size_t(coord(v,int(h)))*w+coord(u,int(w)));
+                    double weight=kernel[j*cols+k];
+                    sums[3]+=weight*src[3];
+                    if(!preserve)weight*=src[3]/255.;
+                    for(unsigned c=0;c<3;++c)sums[c]+=weight*src[c];
+                }
+                size_t off=4*(size_t(y)*w+x);
+                double alpha=preserve?result[off+3]:std::clamp(sums[3]/divisor+bias,0.,255.);
+                dest[off+3]=roundByte(alpha);
+                if(dest[off+3])for(unsigned c=0;c<3;++c)
+                    dest[off+c]=roundByte(sums[c]/divisor*(preserve?1.:255./alpha)+bias);
+            }
+            result.swap(dest);
         }else if(tag=="feColorMatrix"){
             std::array<double,20> mat{};
             auto values=a.get("values");
@@ -2015,6 +2112,7 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
         span=requested;
     }
     x-=(anchor=="middle"?.5:anchor=="end"?1.:0.)*span;
+    const double lineStart=x;
     y-=style.baselineShift;
     if(style.baselineMode=="middle"||style.baselineMode=="central")y+=3.5*dy;
     else if(style.baselineMode=="hanging"||style.baselineMode=="text-before-edge")y+=7*dy;
@@ -2037,6 +2135,15 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
             }
         }
         x+=advance+(ch==' '?style.wordGap:0.);
+    }
+    if(!style.decoration.empty() && x>lineStart){
+        auto rule=[&](double v){
+            double thick=std::max(.01,size/16);
+            g.move({lineStart,v});g.line({x,v});g.line({x,v+thick});g.line({lineStart,v+thick});g.close();
+        };
+        if(style.decoration.find("underline")!=S::npos)rule(y+dy*.5);
+        if(style.decoration.find("line-through")!=S::npos)rule(y-dy*3.5);
+        if(style.decoration.find("overline")!=S::npos)rule(y-dy*8);
     }
     return x;
 }
@@ -2098,10 +2205,23 @@ void text_on_path(Canvas &canvas,const Definitions& defs,S text,const Attributes
     }
     canvas.draw(glyphs,run);
 }
-double clock_ms(S s){
+double clock_ms(S s,bool offset=false){
     auto v=number(s);
-    need((s=="ms"||s=="s")&&v>0);
-    return std::max(1.,v*(s=="s"?1000:1));
+    if(take(s,":")){
+        need(v>=0 && v==std::floor(v));
+        auto seconds=number(s);
+        if(take(s,":")){
+            need(seconds>=0 && seconds<60 && seconds==std::floor(seconds));
+            v=v*60+seconds;
+            seconds=number(s);
+        }
+        need(seconds>=0 && seconds<60 && s.empty());
+        v=v*60+seconds;
+    }
+    need(s.empty() || s=="ms" || s=="s" || s=="min" || s=="h");
+    v*=s=="ms"?1:s=="min"?60000:s=="h"?3600000:1000;
+    need(offset || v>0);
+    return offset?v:std::max(1.,v);
 }
 // Simple author rules, ordered by ID, class, tag and source order.
 // External stylesheets, scripting and complex selectors are not evaluated.
@@ -2113,8 +2233,7 @@ void cascade(Attributes &a,S tag,S css,S parent={},const Style* inherited=nullpt
     std::vector<Rule> matches;
     auto classes = a.get("class");
     need(classes.size() <= 2048);
-    auto hasClass = [&](S key) {
-        auto names = classes;
+    auto hasClass = [](S names,S key) {
         while (!names.empty()) {
             trim(names);
             auto token = names.substr(0, names.find_first_of(space));
@@ -2153,20 +2272,31 @@ void cascade(Attributes &a,S tag,S css,S parent={},const Style* inherited=nullpt
             auto next = selectors.find(',');
             auto sel = clean(selectors.substr(0, next));
             selectors = next == S::npos ? S{} : selectors.substr(next + 1);
+            if(sel==":root" && !inherited && tag=="svg"){
+                best=std::max(65u,best);
+                continue;
+            }
             unsigned ancestor=0;
             auto cut=sel.find_last_of(" >");
             if(cut!=S::npos&&inherited){
                 auto prefix=clean(sel.substr(0,cut));
                 if(prefix.ends_with(">"))prefix=clean(prefix.substr(0,prefix.size()-1));
                 sel=clean(sel.substr(cut+1));
-                if(take(prefix,".")){
-                    if(prefix!=inherited->classes)continue;
-                    ancestor=64;
-                }else if(take(prefix,"#")){
-                    if(prefix!=inherited->nodeId)continue;
-                    ancestor=65536;
-                }else if(prefix==parent)ancestor=1;
-                else continue;
+                auto name=prefix.substr(0,prefix.find_first_of(".#"));
+                if(!name.empty() && name!="*" && name!=parent)continue;
+                prefix.remove_prefix(name.size());
+                ancestor=name.empty()||name=="*"?0:1;
+                bool match=true;
+                while(!prefix.empty()){
+                    bool id=prefix.front()=='#';
+                    prefix.remove_prefix(1);
+                    auto key=prefix.substr(0,prefix.find_first_of(".#"));
+                    need(++checked<=512);
+                    if(key.empty() || !(id?key==inherited->nodeId:hasClass(inherited->classes,key))){match=false;break;}
+                    ancestor+=id?65536:64;
+                    prefix.remove_prefix(key.size());
+                }
+                if(!match)continue;
             }
             if (sel.empty() || sel.find_first_of(" >+~:[\t\r\n") != S::npos)
                 continue;
@@ -2180,7 +2310,7 @@ void cascade(Attributes &a,S tag,S css,S parent={},const Style* inherited=nullpt
                 sel.remove_prefix(1);
                 auto token = sel.substr(0, sel.find_first_of(".#"));
                 need(++checked <= 512);
-                if (token.empty() || !(id ? a.get("id") == token : hasClass(token))) {
+                if (token.empty() || !(id ? a.get("id") == token : hasClass(classes,token))) {
                     score = 0;
                     break;
                 }
@@ -2225,7 +2355,63 @@ struct Timeline {
     std::string animatedFill,animatedStroke;
     double unchangedUntil=1.e18;
     Point viewOffset{},viewExtent{};
-    void apply(Attributes& a,S tag,S& input,bool leaf,Matrix& transform,unsigned& vertices){
+    unsigned links{};
+    // Resolve local SMIL syncbases without simulating every earlier frame.
+    // A clock followed by a link back to its chain gives one repeat period.
+    // Unanchored cycles, missing targets and unknown events cannot fire.
+    std::optional<double> startTime(S spec,const Definitions& defs){
+        struct Event{double time,anchor;S restart;};
+        auto resolve=[&](S value)->std::optional<Event>{
+            double delta=0;
+            for(unsigned depth=0;depth<64;++depth){
+                auto sep=value.find(';');
+                S first=clean(value.substr(0,sep));
+                if(first=="indefinite")return {};
+                auto dot=first.rfind(".begin");
+                bool end=dot==S::npos;
+                if(end)dot=first.rfind(".end");
+                if(dot==S::npos){
+                    if(first.empty()||S("+-.0123456789").find(first[0])==S::npos)return {};
+                    double anchor=clock_ms(first,true);
+                    return Event{delta+anchor,anchor,sep==S::npos?S{}:clean(value.substr(sep+1))};
+                }
+                need(++links<=65536&&dot<=256);
+                auto it=defs.cues.find(first.substr(0,dot));
+                if(it==defs.cues.end())return {};
+                auto cue=it->second;
+                auto offset=clean(first.substr(dot+(end?4:6)));
+                if(!offset.empty())delta+=clock_ms(offset,true);
+                if(end){
+                    if(cue.repeat=="indefinite"||cue.dur.empty()||cue.dur=="indefinite")return {};
+                    delta+=clock_ms(cue.dur)*length(cue.repeat);
+                }
+                value=cue.begin;
+            }
+            return {};
+        };
+        auto event=resolve(spec);
+        if(!event)return {};
+        double start=event->time;
+        if(!event->restart.empty()){
+            auto next=resolve(event->restart);
+            if(next){
+                // Offsets on dependent events shift their first start but
+                // do not change the interval between successive events.
+                double period=next->time-event->anchor;
+                if(next->restart.empty()&&period>0){
+                    if(ms>=start+period)start+=period;
+                    else{unchangedUntil=std::min(unchangedUntil,start+period);active=true;}
+                }else if(period>=1){
+                    if(ms>=start)start+=std::floor((ms-start)/period)*period;
+                    unchangedUntil=std::min(unchangedUntil,start+period);
+                    active=true;
+                }
+            }
+        }
+        return start;
+    }
+    void apply(Attributes& a,S tag,S& children,bool leaf,Matrix& transform,unsigned& vertices,
+               const Definitions& defs,const char* parent){
         if(!css.empty()){
             auto action=a.get("animation");
             if(!action.empty()){
@@ -2253,37 +2439,53 @@ struct Timeline {
             }
         }
         if(leaf)return;
+        auto motion=defs.groupMotion.find(parent);
+        const auto parentMatrix=transform;
+        std::vector<std::pair<S,double>> starts;
         for(unsigned i=0;;++i){
+            S range;
+            if(motion!=defs.groupMotion.end()){
+                if(i>=motion->second.size())return;
+                range=motion->second[i];
+            }
+            S& input=range.empty()?children:range;
             trim(input);
-            if(!input.starts_with("<animate"))return;
+            if(!input.starts_with("<animate") && !input.starts_with("<set "))return;
             need(i<16);
             input.remove_prefix(1);
             auto kind=name(input);
             bool empty=false;
             auto anim=attributes(input,empty);
-            need(empty);
-            double period=clock_ms(anim.get("dur"));
+            if(!empty){trim(input);need(take(input,"</") && name(input)==kind && take(input,">"));}
             auto begin=anim.get("begin","0s");
-            double start=number(begin);
-            need(begin.empty()||begin=="s"||begin=="ms");
-            if(begin!="ms")start*=1000;
+            auto when=startTime(begin,defs);
+            if(!when)continue;
+            double start=*when;
+            double period=kind=="set" && anim.get("dur","indefinite")=="indefinite" ? 1.e18:clock_ms(anim.get("dur"));
             if(ms<start){
                 unchangedUntil=std::min(unchangedUntil,start);
                 active=true;continue;
             }
             double phase=(ms-start)/period;
-            auto repeat=anim.get("repeatCount","1");
-            const auto repeats=repeat=="indefinite"?0.:length(repeat);
-            const bool running=repeat=="indefinite"||phase<repeats;
+            auto repeatDur=anim.get("repeatDur");
+            auto repeat=anim.get("repeatCount",repeatDur.empty()?"1":"indefinite");
+            double repeats=repeat=="indefinite"?1.e18:length(repeat);
+            if(!repeatDur.empty() && repeatDur!="indefinite")
+                repeats=std::min(repeats,clock_ms(repeatDur)/period);
+            auto end=anim.get("end");
+            if(!end.empty() && end!="indefinite")
+                repeats=std::min(repeats,(clock_ms(end,true)-start)/period);
+            if(repeats<=0)continue;
+            const bool running=phase<repeats;
             // Keep a conservative margin at all interval boundaries. Nested
             // animations constrain the same deadline, including delayed ones.
             double untilChange=0;
             if(running){
                 if(std::abs(start)<1e10 && period<1e10 && ms<1e10)
-                    untilChange=start+std::min(std::floor(phase)+1,
-                        repeat=="indefinite"?phase+1:repeats)*period-1;
+                    untilChange=start+std::min(std::floor(phase)+1,repeats)*period-1;
                 phase-=std::floor(phase);
-                active=true;
+                // A permanent set has no more deadlines after its begin.
+                if(kind!="set" || period*repeats<1.e18)active=true;
             }else if(anim.get("fill")=="freeze"){
                 phase=repeats-std::floor(repeats);
                 if(!phase)phase=1;
@@ -2361,6 +2563,9 @@ struct Timeline {
             };
             if(kind=="animateTransform"){
                 need(anim.get("attributeName")=="transform");
+                if(anim.get("additive")!="sum")transform=parentMatrix;
+                else transform.transform(a.get("transform"));
+                if(!a.get("transform").empty())a.add("transform",{});
                 auto type=anim.get("type");
                 auto vector=[&](S v){
                     std::array<double,3> args{};
@@ -2413,8 +2618,16 @@ struct Timeline {
                     transform.append({std::cos(r),std::sin(r),-std::sin(r),std::cos(r)});
                 }
             }else{
-                need(kind=="animate");
+                need(kind=="animate" || kind=="animateColor" || kind=="set");
                 auto key=anim.get("attributeName");
+                if(kind=="set"){
+                    need(key=="fill"||key=="stroke"||key=="visibility"||key=="display"||key=="opacity"||
+                         key=="x"||key=="y"||key=="width"||key=="height"||key=="cx"||key=="cy"||key=="r");
+                    need(!anim.get("to").empty());
+                    a.add(key,anim.get("to"));
+                    hold(true);
+                    continue;
+                }
                 if(key=="fill"||key=="stroke"){
                     auto [lhs,rhs]=endpoints(a.get(key,"black"));
                     auto l=color(lhs),r=color(rhs);
@@ -2427,12 +2640,29 @@ struct Timeline {
                     }
                     continue;
                 }
+                if(key=="stroke-dasharray"){
+                    auto [lhs,rhs]=endpoints(a.get(key));
+                    auto dash=[](S v){
+                        double on=number(v),off=v.empty()?on:number(v);
+                        need(v.empty()&&on>=0&&off>=0&&on+off>=.01);
+                        return std::array{on,off};
+                    };
+                    auto l=dash(lhs),r=dash(rhs);
+                    hold(discrete||l==r);
+                    a.animatedDash=std::array{std::lerp(l[0],r[0],phase),std::lerp(l[1],r[1],phase)};
+                    continue;
+                }
                 need(key=="stroke-opacity"||key=="stroke-width"||key=="rx"||key=="ry"||
                      key=="x1"||key=="x2"||key=="y1"||key=="y2"||key=="r"||key=="x"||key=="y"||key=="cx"||key=="cy"||key=="opacity"||
                      key=="stroke-dashoffset"||key=="width"||key=="height"||key=="fill-opacity");
                 std::vector<double> values;
                 auto list=anim.get("values");
-                if(list.empty())values={anim.value("from",a.value(key)),anim.value("to")};
+                if(list.empty()){
+                    double initial=anim.value("from",a.value(key,key.ends_with("opacity")||key=="stroke-width"?1:0));
+                    double last=anim.get("to").empty() && !anim.get("by").empty()?
+                        initial+anim.value("by"):anim.value("to");
+                    values={initial,last};
+                }
                 else while(!list.empty()){
                     need(values.size()<1024);
                     values.push_back(number(list));
@@ -2441,7 +2671,15 @@ struct Timeline {
                 need(values.size()>=2);
                 auto [index,f]=interval(values.size());
                 hold(discrete || values[index]==values[index+1]);
-                a.numeric.emplace_back(key,std::lerp(values[index],values[index+1],f));
+                const double sample=std::lerp(values[index],values[index+1],f);
+                auto last=std::find_if(starts.begin(),starts.end(),[&](auto v){return v.first==key;});
+                if(last==starts.end()){
+                    starts.emplace_back(key,start);
+                    a.numeric.emplace_back(key,sample);
+                }else if(last->second<=start){
+                    last->second=start;
+                    for(auto& v:a.numeric)if(v.first==key)v.second=sample;
+                }
             }
         }
     }
@@ -2526,6 +2764,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 cascade(attr,"mask",timeline.css,{},nullptr);
                 attr.style();
             }
+            auto vars=resolve(attr,stack.empty()?Variables{}:stack.back().style.variables);
             auto mode=fx->maskMode;
             if(mode.empty()||mode=="match-source")mode=attr.get("mask-type","luminance");
             need(mode=="alpha"||mode=="luminance");
@@ -2534,6 +2773,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             fx->bounds=Region::bounds(im);
             fx->maskRegion=attr;
             Style mask;
+            mask.variables=std::move(vars);
             mask.matrix=fx->matrix;
             auto units=attr.get("maskContentUnits","userSpaceOnUse");
             if(units=="objectBoundingBox"){
@@ -2610,6 +2850,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         auto tag = name(input);
         bool leaf=false;
         Attributes a=attributes(input,leaf);
+        if(motion_tag(tag)&&!stack.empty()&&container_tag(stack.back().tag)){
+            // Already evaluated from the container's indexed child list.
+            if(!leaf){trim(input);need(take(input,"</")&&name(input)==tag&&take(input,">"));}
+            continue;
+        }
         if(tag=="inkscape:grid"||tag=="sodipodi:guide"||tag=="inkscape:perspective"){
             need(!stack.empty()&&leaf);continue;
         }
@@ -2654,9 +2899,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 timeline.css.remove_suffix(3);
             }
             need(timeline.css.size() <= 32768);
-            if(timeline.css.find("background-color")!=S::npos){
+            if(timeline.css.find("background-color")!=S::npos || timeline.css.find("--")!=S::npos){
                 auto rule=rootSelector;
                 cascade(rule,"svg",timeline.css);
+                rule.style();
+                stack.front().style.variables=resolve(rule,stack.front().style.variables);
                 backgroundColor=rule.get("background-color",backgroundColor);
             }
             for (auto refs = timeline.css; refs.find("url(") != S::npos;) {
@@ -2670,6 +2917,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             cascade(a,tag,timeline.css,stack.empty()?S{}:stack.back().tag,stack.empty()?nullptr:&stack.back().style);
         }
         a.style();
+        auto variables=resolve(a,stack.empty()?Variables{}:stack.back().style.variables);
         if(!stack.empty()){
             auto parent=stack.back().tag;
             if((parent=="linearGradient"||parent=="radialGradient")&&(tag=="midPointStop"||tag=="a:midPointStop")){
@@ -2796,7 +3044,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             style = stack.back().style;
         }
         timeline.animatedFill.clear();timeline.animatedStroke.clear();
-        timeline.apply(a,tag,input,leaf,style.matrix,vertices);
+        timeline.apply(a,tag,input,leaf,style.matrix,vertices,defs,start.data());
         if(!timeline.animatedFill.empty())a.add("fill",timeline.animatedFill);
         if(!timeline.animatedStroke.empty())a.add("stroke",timeline.animatedStroke);
         if(tag!="svg"){
@@ -2816,11 +3064,22 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             style.set(a);
             style.matrix.append({1,0,0,1,-x,-y});
         }else style.set(a);
+        style.variables=std::move(variables);
         style.nodeId=a.get("id");style.classes=a.get("class");
         if (auto ref = a.get("clip-path", "none"); ref != "none" && !style.hidden)
             clip(canvas, style, ref, defs, vertices, assets && assets->document);
         std::unique_ptr<Effect> effect;
-        auto filter=a.get("filter","none"), mask=a.get("mask","none");
+        auto filter=a.get("filter","none"), mask=a.get("mask-image",a.get("mask","none"));
+        if(mask.starts_with("url(#")){
+            auto close=mask.find(')');
+            if(close!=S::npos){
+                auto mode=clean(mask.substr(close+1));
+                if(mode=="alpha"||mode=="luminance"){
+                    a.add("mask-mode",mode);
+                    mask=mask.substr(0,close+1);
+                }
+            }
+        }
         if (!style.hidden && (filter != "none" || mask != "none" ||
                               ((!assets || !assets->lottie || a.get("data-isolate")=="1") && (tag=="g"||tag=="a") && style.opacity > 0 && style.opacity < 1))) {
             auto &pixels=canvas.im.pixels;
@@ -2896,8 +3155,11 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                         bool path=take(text,"<textPath");
                         if(path||take(text,"<tspan")){
                             bool simple=false;auto span=attributes(text,simple);
-                            if(!timeline.css.empty()){canvas.charge(timeline.css.size());cascade(span,"tspan",timeline.css,"text",&style);}
-                            span.style();Style run=spans.back().style;run.set(span);
+                            if(!timeline.css.empty()){canvas.charge(timeline.css.size());cascade(span,path?"textPath":"tspan",timeline.css,spans.size()>1?"tspan":"text",&spans.back().style);}
+                            span.style();Style run=spans.back().style;
+                            run.variables=resolve(span,run.variables);
+                            run.set(span);
+                            run.nodeId=span.get("id");run.classes=span.get("class");
                             if(!simple){
                                 if(path){
                                     auto part=clean(until(text,"</textPath>"));

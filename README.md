@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.5/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.5/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.5/ClassicPhotoViewer-1.4.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.6/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.6/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.6/ClassicPhotoViewer-1.4.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -18,7 +18,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 - **Browse photos.** Move through supported files in either direction, wrap around at the ends of a folder, zoom, pan, rotate the view and switch to full screen. On Windows, start a slideshow with **F5**.
 - **Zoom into large photos.** For supported baseline and progressive JPEGs and large HEIC grids, the viewer reads source detail for the visible area while keeping the overview on screen.
-- **Play animations.** Open GIF, APNG, animated WebP, animated JPEG XL and supported AVIF and HEIF sequences. AVIF can animate transparency independently of the colour frames. The viewer also handles selected scanline FLIF, SVG, SVGZ, Lottie, dotLottie, TGS, MNG, cursor and sprite animations. SVG rendering works offline with scripts and external resource loading disabled.
+- **Play animations.** Open GIF, APNG, animated WebP, animated JPEG XL and supported AVIF and HEIF sequences. AVIF can animate transparency independently of the colour frames. The viewer also handles supported BPG, scanline and interlaced FLIF, SVG, SVGZ, Lottie, dotLottie, TGS, MNG, cursor and sprite animations. SVG supports selected CSS variables, text spans, filters, masks and timed changes. SVG rendering works offline with scripts and external resource loading disabled.
 - **Inspect camera images.** View supported sensor data, HEIC photos with depth or portrait masks, embedded previews, exposure settings and other available metadata. The viewer applies orientation and supported colour profiles and maps selected HDR images to SDR.
 - **Read documents.** Turn pages independently of folder navigation. For supported PDF and XPS content, zooming redraws visible detail from the page description. A scan retains the resolution of its source pixels. Supported PDF features include CalGray and CalRGB colours, indexed palettes and AES-256 revision 6 files that permit opening with an empty user password.
 - **Check a file.** Open Properties or Checksums from the context menu. Calculate CRC32, MD5, SHA-1, SHA-256 and SHA-512 on demand. Viewing, rotating the view and inspecting a file leave the original unchanged.
@@ -167,4 +167,4 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 Some incomplete PNG, BMP and AVIF files can display the surviving pixels and a thumbnail. Missing colour palettes can limit recovered bitmap fragments to a greyscale view. When independent AVIF files are joined together, the viewer opens the first image.\n\n## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.5_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage50-1.4.5/docs/STAGE_50.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.6_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage51-1.4.6/docs/STAGE_51.md) · [License](LICENSE)
