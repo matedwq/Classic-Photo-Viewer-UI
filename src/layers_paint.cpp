@@ -91,6 +91,7 @@ struct Catalog {
     }
     unsigned root{};
     Bytes image;
+    std::function<void(Reader,Reader)> visit;
     void walk(unsigned id, bool schema, unsigned depth = 0) {
         require(depth < 12);
         auto p = page(id);
@@ -110,6 +111,7 @@ struct Catalog {
                 require(len <= bytes.size() && len >= bytes.size() - header.data.size());
                 header.data = header.data.first(len - (bytes.size() - header.data.size()));
                 Reader values{B(bytes).subspan(len)};
+                if(visit){visit(header,values);continue;}
                 // Column positions vary across CLIP versions. Match the
                 // consecutive width/height/blob tuple, including older short
                 // rows. A catalog can retain more than one preview size.
@@ -144,22 +146,44 @@ struct Catalog {
             walk(dword(p, start + 8), schema, depth + 1);
     }
 };
-Scene clip(B b) {
+#include "clip_canvas.inc"
+Scene clip(B b,bool poster=false) {
     require(b.size() >= 64 && match(b.subspan(24), "CHNKHead"));
     Reader r{b.subspan(48)};
     auto pos = r.u64();
     require(pos <= b.size() && match(b.subspan(pos), "CHNKSQLi"));
     Reader db{b.subspan(pos + 8)};
-    Catalog catalog(db.take(db.u64()));
-    catalog.walk(1, true);
-    try{catalog.walk(catalog.root, false);}
-    catch(const std::runtime_error&){if(catalog.image.empty())throw;}
-    auto &raw = catalog.image;
-    unsigned w = dword(raw, 16), h = dword(raw, 20);
-    geometry(w, h);
-    Scene s{{"CLIP", w, h}};
-    s.preview = true;
-    s.draw = [data = std::move(raw)](unsigned, unsigned edge) { return picture(data, edge); };
+    const auto data=db.take(db.u64());
+    Catalog catalog(data);
+    try{
+        catalog.walk(1,true);
+        if(catalog.root)catalog.walk(catalog.root,false);
+    }catch(const std::runtime_error&){}
+    ClipStack stack;
+    if(!poster||catalog.image.empty()){
+        try{stack.load(data);}catch(const std::runtime_error&){stack={};}
+    }
+    auto& raw=catalog.image;
+    if(!stack.root){
+        unsigned w=dword(raw,16),h=dword(raw,20);
+        geometry(w,h);
+        Scene s{{"CLIP",w,h}};
+        s.preview=true;
+        s.draw=[bytes=std::move(raw)](unsigned,unsigned edge){return picture(bytes,edge);};
+        return s;
+    }
+    Scene s{{"CLIP",stack.w,stack.h}};
+    s.projection=std::make_shared<Scene::Projection>(Scene::Projection::layers);
+    s.draw=[b,stack=std::move(stack),data=std::move(raw),how=s.projection](unsigned,unsigned edge){
+        if(edge&&!data.empty()){
+            try{return picture(data,edge);}catch(const std::runtime_error&){}
+        }
+        try{return stack.draw(b,edge,*how);}catch(const std::runtime_error&){
+            auto im=picture(data,edge);
+            *how=Scene::Projection::thumbnail;
+            return im;
+        }
+    };
     return s;
 }
 // SAI2 JSSF stores one independent baseline scan per eight rows. Restore
@@ -446,6 +470,7 @@ Scene psp(B b) {
     return s;
 }
 } // namespace
+Scene clip_poster(B b){return clip(b,true);}
 Scene pdn(B);
 Scene paint(B b) {
     if(match(b,"SAI-CANVAS-TYPE0"))return sai2(b);

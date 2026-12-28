@@ -53,6 +53,10 @@ template<class F>void post(dispatch_queue_t queue,F f){
 }
 template<class F>void main_thread(F f){post(dispatch_get_main_queue(),std::move(f));}
 using Picture=std::shared_ptr<std::remove_pointer_t<CGImageRef>>;
+inline CGColorSpaceRef display_srgb(){
+    static const auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    return space;
+}
 template<class T,class Data>Picture make_picture(unsigned w,unsigned h,std::unique_ptr<Data> owner,const T* bytes,std::size_t count,bool opaque=false){
     constexpr bool hdr=std::is_same_v<T,float>;
     if(!w||!h||count!=4ull*w*h)throw std::runtime_error("Invalid surface");
@@ -60,12 +64,13 @@ template<class T,class Data>Picture make_picture(unsigned w,unsigned h,std::uniq
         [](void* info,const void*,size_t){std::unique_ptr<Data> release(static_cast<typename std::unique_ptr<Data>::pointer>(info));});
     if(!provider)throw std::bad_alloc();
     owner.release();
-    auto color=CGColorSpaceCreateWithName(hdr?kCGColorSpaceExtendedLinearSRGB:kCGColorSpaceSRGB);
+    auto color=hdr?CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB):display_srgb();
+    if(!color){CGDataProviderRelease(provider);throw std::bad_alloc();}
     const unsigned flags=hdr?(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGBitmapFloatComponents)|unsigned(kCGImageAlphaLast)):
         (unsigned(kCGBitmapByteOrder32Little)|unsigned(opaque?kCGImageAlphaNoneSkipFirst:kCGImageAlphaPremultipliedFirst));
     auto image=CGImageCreate(w,h,sizeof(T)*8,sizeof(T)*32,w*4ull*sizeof(T),color,
         CGBitmapInfo(flags),provider,nullptr,true,kCGRenderingIntentDefault);
-    CGDataProviderRelease(provider);CGColorSpaceRelease(color);
+    CGDataProviderRelease(provider);if constexpr(hdr)CGColorSpaceRelease(color);
     if(!image)throw std::runtime_error("Cannot create native surface");
     return Picture(image,CGImageRelease);
 }

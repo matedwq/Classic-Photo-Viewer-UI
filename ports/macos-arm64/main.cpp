@@ -42,7 +42,8 @@ struct State{
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
-    fs::path path;
+    fs::path path,launchFile;
+    std::string windowTitle;
     Frame front;
     unsigned turns{};
     double zoom{};
@@ -133,9 +134,19 @@ void draw(id,SEL,CGRect){
         CGContextDrawImage(ctx,patch.clip,patch.pixels.get());
     }
 }
-Picture raster(Image im){
-    const bool alpha=has_transparency(im);
-    if(alpha)pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+// The source is immutable for cached images. For uncached frames the
+// same conversion runs in-place, with a disjoint range per worker.
+void premultiply_photo(const Image& im,std::uint8_t* out){
+    const auto count=im.pixels.size()/4;
+    constexpr std::size_t band=512*1024;
+    heif_parallel_for(0,(count+band-1)/band,count>=4*band?3:1,[&](std::size_t i){
+        const auto start=i*band;
+        pixel_ops::convert(im.pixels.data()+4*start,out+4*start,std::min(band,count-start),pixel_ops::Op::premultiply);
+    });
+}
+Picture raster(Image im,bool opaque=false){
+    const bool alpha=!opaque&&has_transparency(im);
+    if(alpha)premultiply_photo(im,im.pixels.data());
     return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
 Frame prepare(Media& m,bool advancing=false){
@@ -176,12 +187,12 @@ Frame prepare(Media& m,bool advancing=false){
             catch(const std::exception&){m.linear.clear();}
         }
         if(m.sharedStill){
-            if(has_transparency(im)){
+            if(!m.knownOpaque&&has_transparency(im)){
                 // The immutable cache holds straight pixels. Write every
                 // output byte once and transfer the premultiplied allocation.
                 auto pixels=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
                 const auto* data=pixels.get();
-                pixel_ops::convert(im.pixels.data(),pixels.get(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+                premultiply_photo(im,pixels.get());
                 auto owner=std::make_unique<decltype(pixels)>(std::move(pixels));
                 f.image=make_picture(im.width,im.height,std::move(owner),data,im.pixels.size());
             }
@@ -189,10 +200,21 @@ Frame prepare(Media& m,bool advancing=false){
                 auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
                 f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size(),true);
             }
-        }else if(!f.image)f.image=raster(std::move(m.still));
+        }else if(!f.image)f.image=raster(std::move(m.still),m.knownOpaque);
         m.still={};
     }
     return f;
+}
+void title(const std::string& file){
+    auto& s=ui();
+    if(s.windowTitle==file)return;
+    s.windowTitle=file;
+    send(s.window,"setTitle:",string(file.empty()?"Classic Photo Viewer UI":file+" — Classic Photo Viewer UI"));
+}
+void did_launch(id,SEL,id){
+    // AppKit may finish delivering launch events after this notification.
+    // Retire the one-use command-line identity on the next main queue turn.
+    main_thread([]{ui().launchFile.clear();});
 }
 void show(Frame next,bool reset){
     auto& s=ui();
@@ -203,7 +225,7 @@ void show(Frame next,bool reset){
     auto now=Clock::now();
     auto duration=std::chrono::nanoseconds(s.front.delayNS);
     s.deadline=reset?now+duration:frame_deadline(s.deadline,now,duration);
-    if(reset)send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
+    if(reset)title(s.front.title);
     if(reset||geometryChanged)status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
     invalidate();
 }
@@ -240,8 +262,9 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const auto ticket=++s.request;
     const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
     const bool launching=!s.window;
+    const auto firstName=!s.media&&!step&&!pageStep?path.filename().string():std::string{};
     const float edr=headroom(launching?send<id>(type("NSScreen"),"mainScreen"):send<id>(s.window,"screen"));
-    s.busy=true;s.advancing=false;if(s.status)status("Opening…");++s.revision;s.refinement.request_stop();
+    s.busy=true;s.advancing=false;++s.revision;s.refinement.request_stop();
     s.opening.request_stop();s.opening=std::stop_source{};
     post(s.worker,[path=std::move(path),step,pageStep,page,edr,launching,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
         try{
@@ -268,11 +291,16 @@ void open_file(fs::path path,int step=0,int pageStep=0){
         }catch(const std::exception& e){
             main_thread([ticket,path,why=std::string(e.what())]{
                 if(ticket!=ui().request)return;
-                ui().busy=false;schedule();status("Could not open "+path.filename().string());
+                ui().busy=false;if(!ui().media)title({});
+                schedule();status("Could not open "+path.filename().string());
                 message("Could not open "+path.filename().string(),why);
             });
         }
     });
+    // Prepare the title while the worker decodes. Keep the current file
+    // named during navigation, and update any page/preview suffix on success.
+    if(s.window&&!firstName.empty())title(firstName);
+    if(s.status)status("Opening…");
 }
 void refine(){
     auto& s=ui();
@@ -645,7 +673,21 @@ void menus(){
 
 
 BOOL receive_file(id,SEL,id,id path){
-    open_file(utf8(path));return true;
+    // AppKit can deliver argv[1] again during finishLaunching. Replacing
+    // that same in-flight request queues a second decode behind the first.
+    // Only suppress this launch echo. A later open must re-read the file.
+    auto& s=ui();
+    fs::path file(utf8(path));
+    if(!s.launchFile.empty()){
+        // Open-document events can use a relative or resolved file URL
+        // even when the command line contained an absolute symlink.
+        std::error_code error;
+        const bool duplicate=s.request.load()==1&&(s.busy||s.front.image)&&
+            (file==s.launchFile||fs::equivalent(file,s.launchFile,error));
+        s.launchFile.clear();
+        if(duplicate)return true;
+    }
+    open_file(std::move(file));return true;
 }
 void visibility(id,SEL,id){
     auto& s=ui();
@@ -681,9 +723,19 @@ void build(fs::path initial={}){
     auto& s=ui();
     s.app=send<id>(type("NSApplication"),"sharedApplication");
     // Start decoding while AppKit creates the window, controls and menus.
-    if(!initial.empty())open_file(std::move(initial));
+    if(!initial.empty()){
+        s.launchFile=initial;
+        open_file(std::move(initial));
+    }
+    else post(s.auxiliary,[]{
+        // Pay the one-off colour space and CPU capability setup while
+        // AppKit lays out its controls. No file I/O or benchmark work.
+        (void)display_srgb();
+        (void)arm_decode_capacity();
+    });
     send<BOOL>(s.app,"setActivationPolicy:",0L);
     auto cls=objc_allocateClassPair(objc_getClass("NSObject"),"CPVApplicationDelegate",0);
+    method(cls,"applicationDidFinishLaunching:",did_launch,"v@:@");
     method(cls,"application:openFile:",receive_file,"B@:@@");
     method(cls,"applicationShouldTerminateAfterLastWindowClosed:",close_last,"B@:@");
     method(cls,"perform:",perform,"v@:@");
@@ -729,9 +781,9 @@ void build(fs::path initial={}){
     button(root,"Details",Properties,CGRectMake(905,8,85,31),1ul);
     menus();
     send<BOOL>(s.window,"makeFirstResponder:",s.view);
+    if(!s.launchFile.empty()&&!s.front.image)title(s.launchFile.filename().string());
     send(s.window,"makeKeyAndOrderFront:",id{});
     send(s.app,"activateIgnoringOtherApps:",BOOL(true));
-
 }
 }
 int main(int argc,char** argv)try{

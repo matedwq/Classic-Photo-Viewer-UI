@@ -512,6 +512,11 @@ Scene parse_scene(SceneBytes b) {
         return mng(b, b[0] == 139);
     if (sig.starts_with("\37\213\10")) {
         auto xml = std::make_shared<V>(deflate::inflate_gzip(b, pack::limit));
+        if(text(*xml).starts_with("gimp xcf ")){
+            auto result=layers::xcf(*xml);
+            result.draw=[xml,draw=std::move(result.draw)](unsigned page,unsigned edge){return draw(page,edge);};
+            return result;
+        }
         if(science::signature(*xml)){
             auto scene=science::parse(TiffInput(*xml));
             scene.draw=[xml,draw=std::move(scene.draw)](unsigned page,unsigned edge){return draw(page,edge);};

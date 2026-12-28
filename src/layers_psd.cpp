@@ -35,6 +35,8 @@ struct Layer {
     std::array<Byte,4> shadow{};
     Blend shadowMode{};
     int dx{},dy{};
+    double feather{},vectorFeather{},blur{};
+    std::unique_ptr<std::array<std::array<Byte,256>,3>> channels;
     bool pass=false;
     Str adjustment;
     unsigned amount{};
@@ -46,7 +48,7 @@ struct Layer {
         if(adjustment=="thrs"){
             unsigned luma=(299*dst[2]+587*dst[1]+114*dst[0]+500)/1000;
             result[0]=result[1]=result[2]=luma>=amount?255:0;
-        }else for(unsigned k=0;k<3;++k)result[k]=curve[dst[k]];
+        }else for(unsigned k=0;k<3;++k)result[k]=curve[channels?(*channels)[k][dst[k]]:dst[k]];
         // An adjustment modifies existing colour without painting into holes.
         auto alpha=dst[3];
         dst[3]=255;
@@ -65,6 +67,7 @@ struct Layer {
     }
     std::optional<std::array<Byte, 4>> solid;
 };
+#include "psd_effects.inc"
 Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false) {
     Reader input{b};
     auto method = input.u16();
@@ -131,8 +134,14 @@ Layer record(Reader &r, bool large) {
         if((l.flags&16) && !mask.data.empty()){
             auto parameters=mask.byte();
             if(parameters&1)l.density=mask.byte();
-            if(parameters&2)mask.take(8);
+            auto radius=[&]{
+                auto v=std::bit_cast<double>(mask.u64());
+                require(v>=0&&v<=4096);
+                return v;
+            };
+            if(parameters&2)l.feather=radius();
             if(parameters&4)l.vectorDensity=mask.byte();
+            if(parameters&8)l.vectorFeather=radius();
         }
         if (l.flags & 1) {
             l.mask.x += l.box.x;
@@ -173,6 +182,11 @@ Layer record(Reader &r, bool large) {
         }
         if((key=="vmsk" || key=="vsms") && block.size()>=8 && dword(block,0)==3 && !(dword(block,4)&4))
             l.path=block;
+        if(key=="curv")curves(l,block);
+        if(key=="lfx2"){
+            try{PhotoshopStyle(block).apply(l);}
+            catch(const std::runtime_error&){/* retain compatible legacy effects */}
+        }
         if(key=="nvrt" || key=="thrs" || key=="post" || key=="levl"){
             l.adjustment=key;
             if(key=="post"||key=="thrs"){
@@ -187,6 +201,19 @@ Layer record(Reader &r, bool large) {
                 for(unsigned i=0;i<256;++i){
                     double u=std::clamp((double(i)-low)/(high-low),0.,1.);
                     l.curve[i]=Byte(black+(double(white)-black)*std::pow(u,100./gamma)+.5);
+                }
+                if(block.size()>=42){
+                    l.channels=std::make_unique<std::array<Table,3>>();
+                    for(unsigned c=0;c<3;++c){
+                        auto at=12+10*(2-c);
+                        auto lo=word(block,at),hi=word(block,at+2),a=word(block,at+4),b=word(block,at+6),g=word(block,at+8);
+                        for(unsigned i=0;i<256;++i){
+                            auto& v=(*l.channels)[c][i];
+                            v=Byte(i);
+                            if(lo<hi&&hi<=255&&a<=255&&b<=255&&g>=10&&g<=999)
+                                v=Byte(a+(double(b)-a)*std::pow(std::clamp((double(i)-lo)/(hi-lo),0.,1.),100./g)+.5);
+                        }
+                    }
                 }
             }else if(key!="thrs"){
                 for(unsigned i=0;i<256;++i)
@@ -203,13 +230,14 @@ Layer record(Reader &r, bool large) {
                 if(text(effects.take(4))!="8BIM")break;
                 auto name=text(effects.take(4));
                 auto item=effects.take(effects.u32());
-                // Legacy hard-edged RGB drop shadow with a local light angle.
-                if(name=="dsdw" && item.size()>=41 && !dword(item,4) && !dword(item,8) &&
+                // Legacy RGB drop shadow with a local light angle.
+                if(name=="dsdw" && item.size()>=41 && dword(item,4)<=4096 && !dword(item,8) &&
                    !word(item,20) && match(item.subspan(30),"8BIM") && item[38] && !item[39]){
                     const auto angle=coord(dword(item,12))*3.141592653589793/180.;
                     const auto distance=coord(dword(item,16));
                     l.dx=-int(std::round(distance*std::cos(angle)));
                     l.dy=int(std::round(distance*std::sin(angle)));
+                    l.blur=dword(item,4);
                     l.shadow={item[26],item[24],item[22],item[40]};
                     l.shadowMode=blend(text(item.subspan(34,4)));
                 }
@@ -283,6 +311,7 @@ Bytes vector_mask(const Layer& layer,const Canvas& canvas,Budget& budget){
         unsigned a=mask.pixels[i*4+3];
         coverage[i]=Byte(255-mul(layer.vectorDensity,inverse?a:255-a));
     }
+    soften(coverage,w,h,layer.vectorFeather*w/canvas.width,inverse?255:0,budget);
     return coverage;
 }
 } // namespace
@@ -362,6 +391,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                     for (auto &p : l.planes) if (p.id == -2) {
                         budget.use(l.mask.w, l.mask.h);
                         mask = plane(p.bytes, l.mask, depth, large);
+                        soften(mask,l.mask.w,l.mask.h,l.feather,l.background,budget);
                     }
                 auto &parent = stack.back().canvas;
                 auto shape=mask.empty()?vector_mask(l,parent,budget):Bytes{};
@@ -402,6 +432,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             if (p.id == -2 && !(l.flags & 2) && l.mask.w && l.mask.h) {
                 budget.use(l.mask.w, l.mask.h);
                 mask = plane(p.bytes, l.mask, depth, large);
+                soften(mask,l.mask.w,l.mask.h,l.feather,l.background,budget);
             } else if (!fill && !adjustment && (p.id == -1 || (p.id >= 0 && p.id < (mode == 3 ? 3 : 1)))) {
                 auto &c = channels[p.id == -1 ? 3 : p.id];
                 require(c.empty());
@@ -424,13 +455,33 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             if(!shape.empty())alpha=mul(alpha,shape[(dst-g.canvas.image.pixels.data())/4]);
             return alpha;
         };
-        if(l.shadow[3] && !adjustment && !l.clip && shape.empty()){
-            budget.use(box.w,box.h);
-            g.canvas.visit(box.x+l.dx,box.y+l.dy,box.w,box.h,[&](Byte* dst,unsigned x,unsigned y){
+        if(l.shadow[3] && !adjustment && !l.clip){
+            auto& dst=g.canvas;
+            auto width=dst.image.width,height=dst.image.height;
+            auto alpha=[&](Byte* pixel,unsigned x,unsigned y){
                 const auto pos=Size(y)*box.w+x;
                 auto a=channels[3].empty()?255u:depth==16?(word(channels[3],pos*2)+128)/257:channels[3][pos];
-                g.canvas.paint(dst,l.shadow.data(),mul(l.opacity,coverage(dst,x,y,a)),l.shadowMode);
-            });
+                return Byte(coverage(pixel,x,y,a));
+            };
+            if(!l.blur&&shape.empty()){
+                budget.use(box.w,box.h);
+                dst.visit(box.x+l.dx,box.y+l.dy,box.w,box.h,[&](Byte* d,unsigned x,unsigned y){
+                    dst.paint(d,l.shadow.data(),mul(l.opacity,alpha(d,x,y)),l.shadowMode);
+                });
+            }else{
+                budget.use(width,height);
+                Bytes matte(Size(width)*height);
+                dst.visit(box.x,box.y,box.w,box.h,[&](Byte* d,unsigned x,unsigned y){
+                    matte[(d-dst.image.pixels.data())/4]=alpha(d,x,y);
+                });
+                soften(matte,width,height,l.blur*.5*width/w,0,budget);
+                auto dx=int(std::round(double(l.dx)*width/w)),dy=int(std::round(double(l.dy)*height/h));
+                for(unsigned y=0;y<height;++y)if(y+dy<height)
+                    for(unsigned x=0;x<width;++x)if(x+dx<width){
+                        auto a=matte[Size(y)*width+x];
+                        if(a)dst.paint(dst.at(x+dx,y+dy),l.shadow.data(),mul(l.opacity,a),l.shadowMode);
+                    }
+            }
         }
         g.canvas.visit(box.x, box.y, box.w, box.h, [&](Byte *dst, unsigned x, unsigned y) {
             if(adjustment){

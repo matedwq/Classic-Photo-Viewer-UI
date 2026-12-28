@@ -14,6 +14,7 @@
 #include "professional.hpp"
 #include "scientific_pair.hpp"
 #include "flat_raster.hpp"
+#include "heif_parallel.hpp"
 #include "format_registry.hpp"
 #include "thumbnail_admission.hpp"
 #include "thumbnail_decode.hpp"
@@ -61,6 +62,15 @@ public:
         (void)::fcntl(fd,F_RDADVISE,&hint);
     }
 #endif
+    void read_at(std::uint64_t offset,std::span<std::uint8_t> dest)const{
+        if(offset>size||dest.size()>size-offset)throw std::runtime_error("Invalid read range");
+        while(!dest.empty()){
+            auto n=::pread(fd,dest.data(),dest.size(),off_t(offset));
+            if(n<0&&errno==EINTR)continue;
+            if(n<=0)throw std::runtime_error("Short raster read");
+            offset+=n;dest=dest.subspan(n);
+        }
+    }
     ThumbnailReadResult read(std::span<std::uint8_t> dst)override{
         ssize_t n;
         do{n=::pread(fd,dst.data(),dst.size(),off_t(pos));}while(n<0&&errno==EINTR);
@@ -157,7 +167,15 @@ inline bool supported(const fs::path& path){
         if(c>=128||c=='/')return false;
         ext[i-dot]=wchar_t(c);
     }
-    return registered_extension(std::wstring_view(ext,name.size()-dot));
+    auto suffix=std::wstring_view(ext,name.size()-dot);
+    if(registered_extension(suffix))return true;
+    if(dot<=4||name[dot-5]=='/')return false;
+    auto ends=[&](std::string_view tail){
+        auto value=name.substr(dot-4);
+        return std::equal(value.begin(),value.end(),tail.begin(),tail.end(),
+            [](char x,char y){return (x>='A'&&x<='Z'?x+32:x)==y;});
+    };
+    return ends(".xcf.gz")||ends(".xcf.bz2");
 }
 inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=nullptr,std::stop_token stop={}){
     // Order relative to the current path, with one wrap. Retain two entries
@@ -210,6 +228,31 @@ struct FileRaster {
     TiffInput input(){return {size,this,read};}
 };
 
+// Full, uncompressed 24-bit BMPs. Keep each disk read sequential within a
+// strip and give the workers disjoint destination rows. The descriptor and
+// cancellation token live until the last strip has joined.
+inline Image bgr_file(const fs::path& path,const FlatRaster& f,std::stop_token stop){
+    Stream input(path);
+    std::uint64_t bytes=0;
+    input.length(bytes);
+    if(!f.valid(bytes)||f.first+f.height*f.stride!=bytes||f.step!=3||f.rgb||f.needs_overview())
+        throw std::runtime_error("Invalid BGR file");
+    const auto rows=std::max(1u,unsigned((1u<<20)/f.stride));
+    Image result{f.width,f.height,Bytes(4ull*f.width*f.height)};
+    heif_parallel_for(0,(f.height+rows-1)/rows,3,[&](std::size_t strip){
+        if(stop.stop_requested())throw std::runtime_error("Cancelled");
+        const auto first=strip*rows;
+        const auto n=std::min<std::size_t>(rows,f.height-first);
+        auto block=std::make_unique_for_overwrite<std::uint8_t[]>(n*f.stride);
+        input.read_at(f.first+first*f.stride,{block.get(),n*f.stride});
+        for(std::size_t i=0;i<n;++i){
+            auto y=f.bottom?f.height-1-first-i:first+i;
+            pixel_ops::expand24(block.get()+i*f.stride,result.pixels.data()+4*y*f.width,f.width,false);
+        }
+    });
+    return result;
+}
+
 // Owned by the serial decode queue. The UI receives immutable display buffers.
 struct Media {
     fs::path path;
@@ -227,13 +270,14 @@ struct Media {
     std::unique_ptr<FileRaster> source;
     TiffInput raster_input(){return source?source->input():TiffInput{std::span<const std::uint8_t>(tiff)};}
     unsigned page=0,pages=1;
-    bool partial=false,preview=false,savedComposite=false;
+    bool partial=false,preview=false,savedComposite=false,knownOpaque=false;
     // File opens run on a serial queue which can migrate between threads.
     // Keep two small immutable surfaces for back/forward. Compressed bytes
     // are compared outside the lock, including for in-place replacements.
     struct Recent {
         fs::path name;
         float headroom;
+        bool opaque;
         Bytes input;
         std::shared_ptr<const Image> surface;
         size_t size()const{return input.size()+surface->pixels.size();}
@@ -296,6 +340,7 @@ struct Media {
         else if(data.size()>1&&data[0]==255&&data[1]==216&&camera_signature(data).empty()){
             auto j=open_jpeg_view(data,photoSource);
             partial=j.partial;preview=j.reduction!=1;still=std::move(j.image);
+            knownOpaque=!partial; // The standalone JPEG path writes alpha 255.
         }else if(jxr_signature(data))
             read_jxr(data,&still,&preview);
         else if(scene_signature(data)){
@@ -386,7 +431,8 @@ struct Media {
                 const bool bgr=f&&f->step==3&&!f->rgb&&f->first==54&&
                     f->first+f->stride*f->height==in.length&&!f->needs_overview();
                 if(f&&(bgr||(!suffix.empty()&&(f->large()||in.length>(256ull<<20))))){
-                    still=flat_region(in,*f,f->initial(),stop);
+                    still=bgr?bgr_file(path,*f,stop):flat_region(in,*f,f->initial(),stop);
+                    knownOpaque=bgr;
                     source->verify();
                     if(f->needs_overview()){flat=f;preview=true;}
                     else source.reset();
@@ -427,7 +473,7 @@ struct Media {
                     break;
                 }
             }
-            if(match&&match->input==bytes){sharedStill=match->surface;return;}
+            if(match&&match->input==bytes){sharedStill=match->surface;knownOpaque=match->opaque;return;}
         }
         decode(std::move(bytes),edr);
         if(!bytes.empty()&&!partial&&!preview&&!animation&&!book&&!vector&&!flat&&!photoSource&&
@@ -440,6 +486,7 @@ struct Media {
             auto item=std::make_shared<Recent>();
             item->name=path;
             item->headroom=edr;
+            item->opaque=knownOpaque;
             item->input=std::move(bytes);
             item->surface=sharedStill=std::make_shared<const Image>(std::move(still));
             std::lock_guard lock(guard);

@@ -14,6 +14,8 @@ inline bool supportedExtension(std::wstring_view name){
     const auto dot=name.rfind(L'.');
     if(!dot||dot==std::wstring_view::npos)return false;
     return registered_extension(name.substr(dot))||
+        (dot>4&&((name.size()==dot+3&&!_wcsnicmp(name.data()+dot-4,L".xcf.gz",7))||
+                 (name.size()==dot+4&&!_wcsnicmp(name.data()+dot-4,L".xcf.bz2",8))))||
         (dot>4&&name.size()==dot+3&&!_wcsnicmp(name.data()+dot-4,L".nii.gz",7));
 }
 using Names=std::vector<std::wstring>;

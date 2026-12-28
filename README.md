@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.6/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.6/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.6/ClassicPhotoViewer-1.4.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.7/ClassicPhotoViewer-1.4.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,7 +39,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **241 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json` and compressed NIfTI volumes in `.nii.gz`.
+The [format registry](src/format_registry.hpp) lists **247 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
 
 ### What to expect
 
@@ -102,12 +102,16 @@ The viewer can combine supported layers and masks at document resolution, includ
 | MNG, JNG, Autodesk Animator and Amiga ANIM | `.mng` `.jng` `.fli` `.flc` `.anim` |
 | Icons and cursors | `.ico` `.icns` `.cur` `.ani` |
 | Adobe Photoshop | `.psd` `.psb` |
-| GIMP, Krita and OpenRaster | `.xcf` `.kra` `.ora` |
+| GIMP, Krita and OpenRaster | `.xcf` `.xcfgz` `.xcfbz2` `.kra` `.ora` |
+| X11 window dumps | `.xwd` |
+| Sketch and Pixelmator previews | `.sketch` `.pxm` `.pxd` |
 | Procreate, Clip Studio Paint and PaintTool SAI | `.procreate` `.clip` `.sai2` |
 | Affinity Photo, Designer and Publisher | `.afphoto` `.afdesign` `.afpub` |
 | CorelDRAW, PHOTO-PAINT and PaintShop Pro | `.cdr` `.cpt` `.psp` `.pspimage` |
 | MediBang Paint, Paint.NET and Aseprite | `.mdp` `.pdn` `.ase` `.aseprite` |
 | GIMP brushes and patterns, Photoshop brushes | `.gbr` `.gih` `.pat` `.abr` |
+
+The viewer reads a saved Sketch preview or a named Quick Look image in a Pixelmator file. Pixelmator Pro support covers single-file projects with a supported embedded preview. A project without a usable preview may not open. Some Affinity and CorelDRAW drawings also require a saved page image.
 
 ### Colour and HDR
 
@@ -167,4 +171,4 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 Some incomplete PNG, BMP and AVIF files can display the surviving pixels and a thumbnail. Missing colour palettes can limit recovered bitmap fragments to a greyscale view. When independent AVIF files are joined together, the viewer opens the first image.\n\n## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.6_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage51-1.4.6/docs/STAGE_51.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage52-1.4.7/docs/STAGE_52.md) · [License](LICENSE)
