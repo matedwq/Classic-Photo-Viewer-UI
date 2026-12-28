@@ -181,15 +181,18 @@ struct Directory {
         if(entries.contains(338)){
             if(spp<=channels||entries.at(338).type!=3)bad();
             auto extra=values(338,spp-channels);
-            if(photo==1&&(entries.contains(34735)||scalar(284,1)==2)&&
-               std::ranges::all_of(extra,[](auto v){return !v;})){
-                // Unspecified extra planes do not affect the grayscale channel.
-            }else{
-                alpha=extra.front();
-                if(extra.size()!=1||(alpha!=1&&alpha!=2)||(photo==0&&alpha==1)||
-                   ((photo==3||photo==5)&&alpha==1)||photo==6||lab)bad();
-            }
-        }else if(spp!=channels)bad();
+            // The first extra may be alpha. Trailing unspecified samples
+            // affect the source stride only. Never guess an alpha position.
+            alpha=extra.front();
+            if(!std::all_of(extra.begin()+1,extra.end(),[](auto v){return !v;}))bad();
+            if(!alpha){
+                if(photo!=3&&photo!=5&&!(photo==1&&(entries.contains(34735)||scalar(284,1)==2)))bad();
+            }else if(alpha>2||photo==6||(alpha==1&&(photo==0||photo==3||photo==5||lab)))bad();
+        }else if(spp!=channels){
+            // Legacy RGBX has no ExtraSamples declaration. Its fourth
+            // component is padding, not evidence of transparency.
+            if(photo!=2||spp!=4||scalar(284,1)!=1||scalar(259,1)!=1)bad();
+        }
         auto common=[&](unsigned tag){
             if(!entries.contains(tag))return 1u;
             auto v=values(tag,spp);
@@ -197,8 +200,9 @@ struct Directory {
             return v.front();
         };
         const unsigned depth=common(258),format=common(339);
+        const bool nibbleRgb=photo==2&&depth==4&&format==1;
         if(!depth||(depth>16&&depth!=24&&depth!=32&&depth!=64)||
-           (channels>1&&depth<6)||(photo==3&&depth>16)||(alpha&&depth<8))bad();
+           (channels>1&&depth<6&&!nibbleRgb)||(photo==3&&depth>16)||(alpha&&depth<8&&!nibbleRgb))bad();
         if(!format||format>3||(format==3&&depth!=16&&depth!=32&&depth!=64)||
            (photo>=3&&photo!=32844&&format!=1)||(photo==5&&depth!=8&&depth!=16)||
            (lab&&depth!=8&&depth!=16)||(photo==10&&depth!=8)||(photo==6&&depth!=8))bad();
@@ -498,7 +502,9 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
     const bool oldTiles=tiled&&!entries.contains(324)&&!entries.contains(325)&&
         entries.contains(32996)&&entries.contains(32997)&&entries.contains(32998)&&scalar(278,0)==scalar(323,0);
-    if(tiled&&!oldTiles&&(entries.contains(273)||entries.contains(279)||entries.contains(278)))bad();
+    // RowsPerStrip alone is redundant when explicit tile offsets and
+    // counts describe the data. Conflicting strip arrays remain invalid.
+    if(tiled&&!oldTiles&&(entries.contains(273)||entries.contains(279)))bad();
     if(jpeg&&(depth!=8||alpha||predictor!=1||(planar==2&&photo==6)))bad();
     if(fax&&(depth!=1||photo>1||spp!=1||alpha||predictor!=1))bad();
     const auto faxOptions=compression==3?scalar(292,0):compression==4?scalar(293,0):0u;

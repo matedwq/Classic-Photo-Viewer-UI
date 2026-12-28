@@ -118,19 +118,26 @@ void jpeg(){
         reject([&]{decode_jpeg(b);});
     }
 }
-Bytes lab(unsigned photo,unsigned depth,bool little){
+Bytes lab(unsigned photo,unsigned depth,bool little,bool alpha=false){
     const auto stop=photo==8?0u:128u,mid=photo==10?96u:stop;
     Bytes b(2,std::uint8_t(little?'I':'M'));
     auto put=[&](unsigned x,unsigned n){
         for(unsigned i=0;i<n;++i)b.push_back(std::uint8_t(x>>(8*(little?i:n-1-i))));
     };
-    put(42,2);put(8,4);put(9,2);
+    const unsigned samples=alpha?4:3,offset=alpha?134:122;
+    put(42,2);put(8,4);put(alpha?10:9,2);
     auto tag=[&](unsigned t,unsigned v){put(t,2);put(3,2);put(1,4);put(v,2);put(0,2);};
     tag(256,2);tag(257,1);
-    put(258,2);put(3,2);put(3,4);put(122,4);
-    tag(259,1);tag(262,photo);tag(273,128);tag(277,3);tag(278,1);tag(279,6*depth/8);put(0,4);
-    for(int i=0;i<3;++i)put(depth,2);
-    for(unsigned l:{0u,255u})for(auto v:{l,stop,mid})put(v<<(depth-8),depth/8);
+    put(258,2);put(3,2);put(samples,4);put(offset,4);
+    tag(259,1);tag(262,photo);tag(273,offset+2*samples);tag(277,samples);tag(278,1);tag(279,2*samples*depth/8);
+    if(alpha)tag(338,2);
+    put(0,4);
+    for(unsigned i=0;i<samples;++i)put(depth,2);
+    if(depth==4)b.insert(b.end(),{0x12,0x37,0x45,0x60});
+    else for(unsigned l:{0u,255u}){
+        for(auto v:{l,stop,mid})put(v<<(depth-8),depth/8);
+        if(alpha)put(l?0:119*(depth==16?257:1),depth/8);
+    }
     return b;
 }
 void colour(){
@@ -141,6 +148,14 @@ void colour(){
         require(im.pixels[0]==0&&im.pixels[1]==0&&im.pixels[2]==0&&im.pixels[3]==255&&
                 im.pixels[4]>=253&&im.pixels[5]>=253&&im.pixels[6]>=253&&im.pixels[7]==255,"Lab black and white");
         require(decode_thumbnail(b,64).bitmap.width==2,"Lab thumbnail");
+        auto straight=lab(type,bits,le,true);
+        im.pixels[3]=119;im.pixels[7]=0;
+        require(decode_tiff(straight).pixels==im.pixels,"Lab unassociated transparency");
+        require(decode_thumbnail(straight,64).bitmap.has_alpha,"Lab thumbnail alpha");
+    }
+    for(bool le:{true,false}){
+        auto im=decode_tiff(lab(2,4,le,true));
+        require(im.pixels==Bytes{51,34,17,119,102,85,68,0},"packed RGBA4444");
     }
 }
 void bitmap(){

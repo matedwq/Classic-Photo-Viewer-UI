@@ -52,7 +52,7 @@ AVIF playback supports reference pictures and hidden frames, including separate 
 
 For PDF scans that store text and the background as separate images, the viewer applies explicit JBIG2 image masks. It retains the coverage of fine strokes when reducing masks for thumbnails.
 
-The viewer supports JPEG streams that define height immediately after the first scan, short OS/2 DIB headers, 8- and 16-bit ICCLab TIFF and default 8-bit ITULab TIFF. A complete WebP still can survive an interrupted trailing XMP or EXIF block. Diagnostics can report a mismatch between an extension and a recognised signature without printing the file name.
+The viewer supports JPEG streams that define height immediately after the first scan, short OS/2 DIB headers, packed 4-bit RGB and RGBA TIFF, 8- and 16-bit ICCLab TIFF with optional unassociated alpha and default 8-bit ITULab TIFF. A complete WebP still can survive an interrupted trailing XMP or EXIF block. Diagnostics can report a mismatch between an extension and a recognised signature without printing the file name.
 
 Large non-interlaced PNGs can open as a 4,096-pixel overview with source-resolution detail on zoom. Limits include 134,217,728 pixels, 65,536 per side, 64 MiB encoded and 513 MiB of filtered data. On detailed images, zoom may have to read the compressed rows again.
 
