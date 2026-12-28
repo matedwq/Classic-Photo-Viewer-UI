@@ -4,6 +4,8 @@
 #include "deflate.hpp"
 #include "layers.hpp"
 #include "camera_package.hpp"
+#include "heif_alpha.hpp"
+#include "webp_alpha.hpp"
 #include "png.hpp"
 #include <charconv>
 #include <map>
@@ -415,6 +417,7 @@ Image stack(Archive &a, const Doc &doc, unsigned edge) {
     }
     return std::move(canvas.image);
 }
+#include "cdr_layers.inc"
 // CorelDRAW X4 and later provide passive page renders. Never interpret
 // macros or embedded documents. Select just the requested archive member.
 Scene drawing(std::shared_ptr<Archive> a){
@@ -437,15 +440,26 @@ Scene drawing(std::shared_ptr<Archive> a){
     Scene s{{"CDR",w,h}};
     s.preview=true;
     s.pages=unsigned(pages.size());
-    s.draw=[a,pages=std::move(pages),first=std::move(first),pngPages](unsigned i,unsigned edge){
+    s.projection=std::make_shared<Scene::Projection>(Scene::Projection::thumbnail);
+    s.draw=[a,pages=std::move(pages),first=std::move(first),pngPages,source=s.projection](unsigned i,unsigned edge){
         auto read=[&](B b){return pngPages?png(b,edge):decode_bmp(b);};
-        if(!i)return read(first);
+        if(!i&&edge)return read(first);
         auto local=*a;
-        return read(local.get(pages.at(i),32<<20));
+        auto stored=i?read(local.get(pages.at(i),32<<20)):read(first);
+        if(!edge&&local.entries.contains("content/root.dat")){
+            try{
+                auto image=CorelPage(local,i+1).checked(stored);
+                *source=Scene::Projection::layers;
+                return image;
+            }catch(const std::runtime_error&){}
+            *source=Scene::Projection::thumbnail;
+        }
+        return stored;
     };
     return s;
 }
 
+#include "design_preview.inc"
 #include "procreate.inc"
 Scene procreate(Archive& a){
     auto bytes=a.get("QuickLook/Thumbnail.png",16u<<20);
@@ -479,6 +493,10 @@ std::optional<Image> preview(Archive &a, Str format, unsigned w, unsigned h, uns
 std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
     Archive a(input);
     auto format = a.format();
+    if(format=="Sketch"||format=="PXM"||format=="PXD"){
+        auto s=design_preview(a,format,edge);
+        return Quick{s.poster(edge),format,s.info.width,s.info.height};
+    }
     if(format=="Procreate"){
         try{
             auto s=procreate(a);
@@ -502,9 +520,23 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
         return Quick{std::move(*im), format, d.w, d.h};
     return {};
 }
-Scene archive(B b) {
+Scene archive(B b,unsigned requested) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     auto format = a->format();
+    if(format=="Sketch")return design_preview(*a,format,0);
+    if(format=="PXM"||format=="PXD"){
+        if(requested)return design_preview(*a,format,requested);
+        auto scene=design_preview(*a,format,0);
+        scene.draw=[a,format,draw=std::move(scene.draw)](unsigned page,unsigned edge){
+            if(edge&&edge<=256){
+                auto local=*a;
+                try{return design_preview(local,format,edge).draw(0,edge);}
+                catch(const std::runtime_error&){}
+            }
+            return draw(page,edge);
+        };
+        return scene;
+    }
     if(format.empty()){
         auto package=std::make_shared<CameraPackage>(*a);
         if(!package->member.empty()){

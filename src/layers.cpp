@@ -1,5 +1,6 @@
 #include "layers.hpp"
 #include <cstring>
+#include <bit>
 namespace cpv::layers {
 Blend blend(Str s) {
     constexpr Str names[]{"norm", "mul ", "scrn", "over", "dark", "lite", "div ", "idiv", "hLit", "sLit",
@@ -220,16 +221,38 @@ void Canvas::place(const Image &src, int left, int top, unsigned opacity, Blend 
         paint(d, &src.pixels[4 * (Size(j) * src.width + i)], opacity, mode);
     });
 }
+#include "xwd.inc"
+#include "xcf_bzip.inc"
 bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
-    return match(b,Str("mdipack\0",8)) || match(b,"SAI-CANVAS-TYPE0") || match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
+    return window_dump(b)||(match(b,"BZh") && b[3]>='1' && b[3]<='9' && match(b.subspan(4),"1AY&"))||match(b,"PXM2")||match(b,"PXMDMETA")||match(b,Str("mdipack\0",8)) || match(b,"SAI-CANVAS-TYPE0") || match(b,"CPT9FILE") || (b.size()>=12 && match(b,"RIFF") && match(b.subspan(8),"CDR")) ||
            (match(b, Str("\0\xffKA", 4)) && b.size() >= 16 && match(b.subspan(8), "nsrP#Inf")) ||
            match(b, "gimp xcf ") || match(b, "PDN3") || match(b, "CSFCHUNK") ||
            match(b, "Paint Shop Pro Image File") ||
            (b.size() >= 128 && b[4] == 224 && b[5] == 165 && le(b, 0) == b.size());
 }
 Scene parse(B b) {
+    if(window_dump(b))return xwd(b);
+    if(match(b,"BZh")){
+        auto data=std::make_shared<Bytes>(bzip_xcf(b));
+        auto result=xcf(*data);
+        result.draw=[data,render=std::move(result.draw)](unsigned i,unsigned edge){return render(i,edge);};
+        return result;
+    }
+    if(match(b,"PXM2")){
+        require(word(b,4)==200 && dword(b,6)==4096 && dword(b,10)>0);
+        auto tiff=b.subspan(14);
+        auto pages=tiff_pages(TiffInput(tiff),true);
+        require(!pages.empty());
+        auto level=pages.front().full;
+        if(level.orientation>=5)std::swap(level.width,level.height);
+        Scene s{{"PXM",level.width,level.height}};
+        s.preview=true;
+        s.draw=[tiff](unsigned,unsigned){return decode_tiff(tiff);};
+        return s;
+    }
+    if(match(b,"PXMDMETA"))return archive(b);
     if(match(b,Str("mdipack\0",8)))return medibang(b);
     if (match(b, "gimp xcf "))
         return xcf(b);

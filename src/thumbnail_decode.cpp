@@ -1041,7 +1041,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
     }else if(scene_signature(bytes) && std::memcmp(bytes.data(),"FLIF",4)!=0){
         cancellation.check();
-        auto scene=docs::thumbnail_scene(bytes);
+        auto scene=pro::match(bytes,"CSFCHUNK")?layers::clip_poster(bytes):
+            (pro::match(bytes,"PK\3\4")||pro::match(bytes,"PXMDMETA"))?
+                layers::archive(bytes,edge):docs::thumbnail_scene(bytes);
         info.format=scene.info.format;info.path="native-raster";
         info.source_width=scene.info.width;info.source_height=scene.info.height;
         // Page dimensions and sparse tile directories describe the original
@@ -1450,7 +1452,7 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             const bool sai=std::equal(b.begin(),b.end(),"SAI-CANVAS-TYPE0");
             const bool mdi=starts(b,{'m','d','i','p','a','c','k',0});
             const bool pdn=starts(b,{'P','D','N','3'});
-            if(pdn||mdi||sai||rar||starts(b,{'P','K',3,4})){
+            if(pdn||mdi||sai||rar||starts(b,{'P','X','M','D','M','E','T','A'})||starts(b,{'P','K',3,4})){
                 auto requested=std::min(edge,limits.output_edge);
                 if(starts(b,{'P','K',3,4})){
                     layers::Archive zip{TiffInput{length,&src,Source::read}};

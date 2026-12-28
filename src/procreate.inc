@@ -1,4 +1,4 @@
-// Read just the fields required for the flattened canvas. Keyed-archive
+// Read only the fields needed for canvas and layer rendering. Keyed-archive
 // identities are indices, never classes to instantiate or paths to open.
 struct ArtPlist {
     B b;
@@ -60,7 +60,10 @@ struct ArtPlist {
         return read(ids,slot*ref,ref);
     }
     unsigned field(Str name,unsigned fallback)const{
-        auto id=key(root,name,true);
+        return integer(root,name,fallback);
+    }
+    unsigned integer(Size objectId,Str name,unsigned fallback=0)const{
+        auto id=key(objectId,name,true);
         if(id==count)return fallback;
         auto v=object(id);
         if(v[0]==8||v[0]==9)return v[0]-8;
@@ -193,12 +196,18 @@ struct ArtComposite {
         flipX=doc.field("flippedHorizontally",0)!=0;
         flipY=doc.field("flippedVertically",0)!=0;
         require(tile>=64&&tile<=1024&&rotation>=1&&rotation<=4&&doc.field("colorSpace",1)==1);
-        auto layer=doc.resolve(doc.key(doc.root,"composite"));
+        auto composite=doc.key(doc.root,"composite",true);
+        if(composite!=doc.count){
+            try{select(doc,doc.resolve(composite));}catch(const std::runtime_error&){prefix.clear();}
+        }
+    }
+    void select(const ArtPlist& doc,Size layer){
         prefix=doc.string(doc.resolve(doc.key(layer,"UUID")));
         require(prefix.size()==36&&prefix.find_first_not_of("abcdefABCDEF0123456789-")==Str::npos);
         prefix+='/';
     }
     Image draw(Archive& a,unsigned edge)const{
+        require(!prefix.empty());
         bool turn=rotation>2;
         Grid grid(turn?h:w,turn?w:h,edge);
         auto xs=Grid::inverse(w,turn?grid.image.height:grid.image.width);
@@ -236,6 +245,55 @@ struct ArtComposite {
         return std::move(grid.image);
     }
 };
+// Archived layers are stored front to back. Missing tiles are transparent,
+// but a completely absent layer cannot be distinguished from a lost stream.
+Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
+    auto bytes=a.get("Document.archive",8<<20);
+    ArtPlist doc(bytes);
+    auto list=doc.resolve(doc.key(doc.root,"layers"));
+    auto ids=doc.sequence(doc.key(list,"NS.objects"),10);
+    require(!ids.empty()&&ids.size()/doc.ref<=512);
+    bool turn=plane.rotation>2;
+    Canvas canvas(turn?plane.h:plane.w,turn?plane.w:plane.h,edge);
+    if(!doc.field("backgroundHidden",0)){
+        auto rgba=doc.sequence(doc.resolve(doc.key(doc.root,"backgroundColor")),4);
+        require(rgba.size()==16);
+        Byte color[4]{};
+        for(unsigned i=0;i<4;++i){
+            float x=std::bit_cast<float>(le(rgba,i*4));
+            require(x>=0&&x<=1);
+            color[i==3?3:2-i]=unit(x);
+        }
+        for(Size i=0;i<canvas.image.pixels.size();i+=4)
+            std::copy_n(color,4,canvas.image.pixels.data()+i);
+    }
+    Budget work;
+    unsigned visible=0;
+    for(Size pos=ids.size();pos;){
+        pos-=doc.ref;
+        auto layer=doc.resolve(ArtPlist::read(ids,pos,doc.ref));
+        if(doc.integer(layer,"hidden"))continue;
+        require(!doc.integer(layer,"type")&&!doc.integer(layer,"blend")&&
+                !doc.integer(layer,"extendedBlend")&&!doc.integer(layer,"clipped"));
+        auto mask=doc.key(layer,"mask",true);
+        require(mask==doc.count||doc.string(doc.resolve(mask))=="$null");
+        auto field=doc.object(doc.key(layer,"opacity"));
+        require(field[0]==0x22||field[0]==0x23);
+        double opacity=field[0]==0x22?double(std::bit_cast<float>(dword(field,1))):
+            std::bit_cast<double>(std::uint64_t(ArtPlist::read(field,1,8)));
+        require(opacity>=0&&opacity<=1);
+        if(!opacity)continue;
+        work.use(plane.w,plane.h);
+        plane.select(doc,layer);
+        auto image=plane.draw(a,edge);
+        auto alpha=unit(opacity);
+        for(Size i=0;i<image.pixels.size();i+=4)if(image.pixels[i+3])
+            canvas.paint(canvas.image.pixels.data()+i,image.pixels.data()+i,alpha,Blend::normal);
+        ++visible;
+    }
+    require(visible);
+    return std::move(canvas.image);
+}
 Scene procreate(Archive&);
 Scene procreate_canvas(std::shared_ptr<Archive> a){
     auto archive=a->get("Document.archive",8<<20);
@@ -254,6 +312,12 @@ Scene procreate_canvas(std::shared_ptr<Archive> a){
             if(!edge)*source=Scene::Projection::merged;
             return im;
         }catch(const std::runtime_error&){
+            try{
+                auto layers=*a;
+                auto im=art_layers(layers,plane,edge);
+                if(!edge)*source=Scene::Projection::layers;
+                return im;
+            }catch(const std::runtime_error&){}
             auto fallback=*a;
             auto preview=procreate(fallback).poster(0);
             *source=Scene::Projection::thumbnail;

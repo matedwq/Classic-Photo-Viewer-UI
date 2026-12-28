@@ -85,7 +85,8 @@ struct Budget {
 };
 bool signature(B) noexcept;
 Scene parse(B);
-Scene archive(B);
+Scene archive(B,unsigned edge=0);
+Scene clip_poster(B);
 Scene medibang(B);
 Scene xcf(B);
 Scene sprite(B);

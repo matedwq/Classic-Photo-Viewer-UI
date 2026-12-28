@@ -134,6 +134,8 @@ void photoshop(){
         add(file,{1,2,3});
         im=decode_for_viewer(file,camera,nullptr,nullptr,&merged);
         expect(merged&&im.pixels==Bytes{3,2,1,255},"saved projection");
+        expect(decode_image(psd(large,"curv",{0,0,1,0,0,0,2,0,2,0,255,0,0,0,0,0,255})).pixels==
+               Bytes{121,23,55,255},"channel curve");
         expect(decode_image(psd(large,"thrs",{0,128})).pixels==Bytes{0,0,0,255},"threshold");
         expect(decode_image(psd(large,"post",{0,2})).pixels==Bytes{0,0,255,255},"posterize");
         expect(decode_image(psd(large,"levl",{0,2,0,0,0,255,0,255,0,0,0,100})).pixels==

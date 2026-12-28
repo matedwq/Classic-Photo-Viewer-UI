@@ -6,9 +6,11 @@ struct AffinityShapes {
     explicit AffinityShapes(B file){
         auto offset=le(file,16);
         require(!le(file,20));
-        B table=part(file,offset,102);
-        require((match(table,"#FAT")||match(table,"#FT4")) && le(table,44)==1 &&
-                match(table.subspan(95),"doc.dat") && !le(table,68) && !le(table,76) && !le(table,84));
+        B table=file.subspan(std::min<Size>(offset,file.size()));
+        require((match(table,"#FAT")||match(table,"#FT4")) && table.size()>=102 &&
+                le(table,44)>=1 && le(table,44)<=256 &&
+                (match(table.subspan(95),"doc.dat")||
+                 (table.size()>=110&&word(table,101,true)==7&&match(table.subspan(103),"doc.dat"))) && !le(table,68) && !le(table,76) && !le(table,84));
         Size start=le(table,64),size=le(table,72),packed=le(table,80);
         require(start>=72 && size && size<=(8<<20) && packed>4 && packed<=(8<<20) && start+packed+4<=offset);
         auto entry=part(file,start,packed+4);
@@ -35,7 +37,7 @@ struct AffinityShapes {
             require(v>=0&&v<=1);
             return v;
         };
-        // One spread, one group, solid RGB rectangle shapes. A missing
+        // One spread, solid rectangle and ellipse layers. A missing
         // reference, extra child type or active effect requires a preview.
         auto bounds=find(tree,"&BrpS");
         require(tree.find("&BrpS",bounds)==Str::npos);
@@ -52,27 +54,45 @@ struct AffinityShapes {
             node.remove_prefix(p+4);
             return count;
         };
-        require(children(branch)==1 && find(branch,"drpS")<=12 && children(branch)==1 &&
-                find(branch,"purG")<=12);
+        require(children(branch)==1 && find(branch,"drpS")<=12);
+        unsigned count=children(branch);
+        require(count && count<=2048);
         auto opacity=[&](Str s){
             require(le(bytes(s),find(s,"\xb1""fEiF"))==0 && !le(bytes(s),find(s,"*TiLC")));
             auto visible=part(bytes(s),find(s,")isiV"),1)[0];
             return visible?unitValue(s,find(s,"\tcapO"))*unitValue(s,find(s,"\tcpOF")):0.f;
         };
-        auto group=opacity(branch);
-        unsigned count=children(branch);
-        require(count && count<=2048);
         svg="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+
-            "'><rect width='"+std::to_string(w)+"' height='"+std::to_string(h)+"' fill='white'/><g opacity='"+std::to_string(group)+"'>";
+            "'><rect width='"+std::to_string(w)+"' height='"+std::to_string(h)+"' fill='white'/>";
         std::map<unsigned,std::string> fills;
-        std::vector<std::string> shapes;
-        auto startShape=find(branch,"NphS");
-        for(unsigned i=0;i<count;++i){
-            auto next=branch.find("NphS",startShape);
-            auto node=branch.substr(startShape,next-startShape);
-            require((i+1==count)==(next==Str::npos));
-            startShape=next+4;
-            require(node.find("RNhS")!=Str::npos && node.find("!RChS")!=Str::npos);
+        unsigned budget=2048;
+        auto layer=[&](auto&& self,unsigned depth)->std::string{
+            require(depth<16&&budget--);
+            auto shapePos=branch.find("NphS"),groupPos=branch.find("purG");
+            auto pos=std::min(shapePos,groupPos);
+            require(pos!=Str::npos&&pos<=(256u<<10));
+            auto before=branch.substr(0,pos);
+            require(before.find("vrCP")==Str::npos&&before.find("txeT")==Str::npos);
+            branch.remove_prefix(pos+4);
+            auto next=std::min(branch.find("NphS"),branch.find("purG"));
+            auto node=branch.substr(0,next);
+            if(groupPos<shapePos){
+                auto alpha=opacity(node);
+                require(node.find("(mrfX")==Str::npos);
+                auto n=children(branch);
+                require(n&&n<=budget);
+                std::vector<std::string> items;
+                for(unsigned j=0;j<n;++j)items.push_back(self(self,depth+1));
+                std::string out="<g opacity='"+std::to_string(alpha)+"'>";
+                for(auto it=items.rbegin();it!=items.rend();++it)out+=*it;
+                return out+"</g>";
+            }
+            branch.remove_prefix(node.size());
+            bool ellipse=node.find("EphS")!=Str::npos;
+            require(ellipse||(node.find("RNhS")!=Str::npos && node.find("!RChS")!=Str::npos));
+            require(node.find("vrCP")==Str::npos&&node.find("txeT")==Str::npos);
+            auto child=node.find("\xb1""dlhC");
+            if(child!=Str::npos)require(le(bytes(node),child+5)==0);
             auto rect=find(node,"&BphS");
             double x=real(node,rect),y=real(node,rect+8);
             double dx=real(node,rect+16)-x,dy=real(node,rect+24)-y;
@@ -87,27 +107,47 @@ struct AffinityShapes {
                     matrix+=std::to_string(real(node,tr+offset))+" ";
                 matrix+=")'";
             }
-            auto p=find(node,"1liFB");
+            auto p=node.find("1liFB");
+            if(p==Str::npos){
+                p=find(node,"\xb1""lFFB");
+                require(le(bytes(node),p)==1);
+                p+=4;
+            }else p+=5;
             unsigned id=le(bytes(node),p+1);
             auto kind=part(bytes(node),p,1)[0];
             if(kind==1){
                 auto colour=node.substr(p+5);
-                auto rgba=find(colour,"ABGR");
-                rgba+=find(colour.substr(rgba),"Dloc_");
+                auto rgba=find(colour,"Dloc_");
+                auto desc=colour.substr(0,rgba);
+                require(desc.find("GliF")==Str::npos);
+                std::array<double,4> channels{};
+                for(unsigned k=0;k<4;++k)channels[k]=unitValue(colour,rgba+4*k);
+                if(desc.find("ALSH")!=Str::npos){
+                    const double hue=channels[0],sat=channels[1],light=channels[2];
+                    for(unsigned k=0;k<3;++k){
+                        double t=std::fmod(hue*12+double((12-4*k)%12),12.);
+                        channels[k]=light-sat*std::min(light,1-light)*std::clamp(std::min(t-3,9-t),-1.,1.);
+                    }
+                }else require(desc.find("ABGR")!=Str::npos);
                 std::string hex="#";
                 for(unsigned k=0;k<4;++k){
-                    Byte c=unit(unitValue(colour,rgba+4*k));
+                    Byte c=unit(channels[k]);
                     hex+="0123456789abcdef"[c>>4];
                     hex+="0123456789abcdef"[c&15];
                 }
                 require(fills.emplace(id,hex).second);
             }else require(kind==2 && fills.contains(id));
-            shapes.push_back("<rect x='"+std::to_string(x)+"' y='"+std::to_string(y)+
-                "' width='"+std::to_string(dx)+"' height='"+std::to_string(dy)+
-                "'"+matrix+" fill='"+fills.at(id)+"' opacity='"+std::to_string(opacity(node))+"'/>");
-        }
+            auto tag=ellipse?("<ellipse cx='"+std::to_string(x+dx/2)+"' cy='"+std::to_string(y+dy/2)+
+                "' rx='"+std::to_string(dx/2)+"' ry='"+std::to_string(dy/2)):
+                ("<rect x='"+std::to_string(x)+"' y='"+std::to_string(y)+
+                "' width='"+std::to_string(dx)+"' height='"+std::to_string(dy));
+            return tag+"'"+matrix+" fill='"+fills.at(id)+"' opacity='"+std::to_string(opacity(node))+"'/>";
+        };
+        std::vector<std::string> shapes;
+        for(unsigned i=0;i<count;++i)shapes.push_back(layer(layer,0));
+        require(branch.find("NphS")==Str::npos&&branch.find("purG")==Str::npos);
         for(auto it=shapes.rbegin();it!=shapes.rend();++it)svg+=*it;
-        svg+="</g></svg>";
+        svg+="</svg>";
     }
     Image draw(unsigned edge)const{
         Image image;

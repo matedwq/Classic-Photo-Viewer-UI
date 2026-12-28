@@ -39,7 +39,7 @@ struct State{
     bool suspended{},presented{};
     id app{},window{},view{},delegate{},timer{},status{},context{};
     dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",
-        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INTERACTIVE,0));
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
     fs::path path;
@@ -133,9 +133,19 @@ void draw(id,SEL,CGRect){
         CGContextDrawImage(ctx,patch.clip,patch.pixels.get());
     }
 }
+// The source is immutable for cached images. For uncached frames the
+// same conversion runs in-place, with a disjoint range per worker.
+void premultiply_photo(const Image& im,std::uint8_t* out){
+    const auto count=im.pixels.size()/4;
+    constexpr std::size_t band=512*1024;
+    heif_parallel_for(0,(count+band-1)/band,count>=4*band?3:1,[&](std::size_t i){
+        const auto start=i*band;
+        pixel_ops::convert(im.pixels.data()+4*start,out+4*start,std::min(band,count-start),pixel_ops::Op::premultiply);
+    });
+}
 Picture raster(Image im,bool opaque=false){
     const bool alpha=!opaque&&has_transparency(im);
-    if(alpha)pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+    if(alpha)premultiply_photo(im,im.pixels.data());
     return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
 Frame prepare(Media& m,bool advancing=false){
@@ -181,7 +191,7 @@ Frame prepare(Media& m,bool advancing=false){
                 // output byte once and transfer the premultiplied allocation.
                 auto pixels=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
                 const auto* data=pixels.get();
-                pixel_ops::convert(im.pixels.data(),pixels.get(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+                premultiply_photo(im,pixels.get());
                 auto owner=std::make_unique<decltype(pixels)>(std::move(pixels));
                 f.image=make_picture(im.width,im.height,std::move(owner),data,im.pixels.size());
             }
@@ -202,10 +212,10 @@ void present_window(){
     send(s.app,"activateIgnoringOtherApps:",BOOL(true));
 }
 void did_launch(id,SEL,id){
-    // Allow Finder to deliver its first open event before AppKit performs
-    // initial layout and orders the window. A plain launch still presents
-    // on the next main queue turn without waiting for a file.
-    main_thread([]{present_window();});
+    // Finish ordering the empty window while the application is still
+    // launching. An open event handed to us by Finder can already be
+    // running on the decode queue at this point.
+    present_window();
 }
 void show(Frame next,bool reset){
     auto& s=ui();
@@ -697,6 +707,12 @@ void build(fs::path initial={}){
     s.app=send<id>(type("NSApplication"),"sharedApplication");
     // Start decoding while AppKit creates the window, controls and menus.
     if(!initial.empty())open_file(std::move(initial));
+    else post(s.worker,[]{
+        // Pay the one-off colour space and CPU capability setup while
+        // AppKit lays out its controls. No file I/O or benchmark work.
+        (void)display_srgb();
+        (void)arm_decode_capacity();
+    });
     send<BOOL>(s.app,"setActivationPolicy:",0L);
     auto cls=objc_allocateClassPair(objc_getClass("NSObject"),"CPVApplicationDelegate",0);
     method(cls,"applicationDidFinishLaunching:",did_launch,"v@:@");

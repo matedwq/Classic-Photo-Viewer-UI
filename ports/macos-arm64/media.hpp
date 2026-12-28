@@ -167,7 +167,15 @@ inline bool supported(const fs::path& path){
         if(c>=128||c=='/')return false;
         ext[i-dot]=wchar_t(c);
     }
-    return registered_extension(std::wstring_view(ext,name.size()-dot));
+    auto suffix=std::wstring_view(ext,name.size()-dot);
+    if(registered_extension(suffix))return true;
+    if(dot<=4||name[dot-5]=='/')return false;
+    auto ends=[&](std::string_view tail){
+        auto value=name.substr(dot-4);
+        return std::equal(value.begin(),value.end(),tail.begin(),tail.end(),
+            [](char x,char y){return (x>='A'&&x<='Z'?x+32:x)==y;});
+    };
+    return ends(".xcf.gz")||ends(".xcf.bz2");
 }
 inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=nullptr,std::stop_token stop={}){
     // Order relative to the current path, with one wrap. Retain two entries
