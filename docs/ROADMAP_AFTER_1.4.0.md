@@ -38,3 +38,7 @@ The source-linked test manifests counted 12,875 unique digests and 451 non-empty
 ## Cycle targets relative to 1.4.0
 
 Aim for 260+ verified extensions, 1,000+ camera and capture-mode combinations and 100,000 distinct real files. Target 99.99% full decoding on an independent valid mainstream set. Seek 15–25% lower open time, 20–35% lower thumbnail time, 20–30% less peak memory and 5–10% smaller Windows executables where performance is preserved. Publish the achieved figures and gaps.
+
+## Cycle review
+
+[Stage 55 qualification](STAGE_55.md) records the 1.5.0 results, including the same-host comparisons with 1.4.9 and 1.4.0, the remaining coverage gaps and the limits of the hosted hardware tests.
