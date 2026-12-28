@@ -1,0 +1,44 @@
+name: Stage 51 Windows ARM64 score variance
+on:
+  push:
+    branches: ['stage51-1.4.6']
+    paths: ['.github/workflows/stage51-arm-repeat.yml']
+permissions:
+  contents: read
+jobs:
+  windows_repeat:
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build the two qualified revisions with one compiler
+        run: |
+          set -euo pipefail
+          export CL=-MP3
+          for tree in base candidate; do
+            revision=e471eb428781a2a70f002b5d019533dd7067597e488e4b32c75eeb38d1de95e6
+            if [ "$tree" = candidate ]; then revision=adbaaf3d0ea48587a965bba1264d8ad5602af937c1d50858ad8e28aaad1e1c5f; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$revision"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$revision"
+            cmake -S "$tree" -B "b-$tree" -A ARM64 -T v143
+            cmake --build "b-$tree" --target benchmark_tests --config Release --parallel 3
+          done
+      - name: Run four balanced CPV-2 pairs
+        run: |
+          set -euo pipefail
+          mkdir samples
+          n=0
+          for tree in candidate base base candidate base candidate candidate base; do
+            n=$((n+1))
+            "b-$tree/Release/benchmark_tests.exe" "samples/$n-$tree.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repeat-windows-arm64
+          path: samples/*.json
+          if-no-files-found: error
+          retention-days: 7
