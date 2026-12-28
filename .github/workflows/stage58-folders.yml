@@ -1,4 +1,4 @@
-# Check the final raster and JPEG parity build.
+# Recheck the release after the paired Apple animation pass.
 name: Stage 58 Large folder selection
 on:
   push:

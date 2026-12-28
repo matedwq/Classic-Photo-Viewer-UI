@@ -145,6 +145,16 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 std::array<std::uint8_t,32> word;
                 std::memcpy(word.data(),out.data()+phrase.offset,32);
                 std::memcpy(out.data()+written,word.data(),32);
+#ifdef __APPLE__
+            }else if(phrase.length>32&&phrase.length<=64){
+                // Cover a medium phrase with two fixed loads. Both ranges
+                // lie inside the completed phrase, even at the buffer end.
+                const auto tail=phrase.length-32;
+                auto* src=out.data()+phrase.offset;
+                auto* dst=out.data()+written;
+                std::memcpy(dst,src,32);
+                std::memcpy(dst+tail,src+tail,32);
+#endif
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
@@ -311,15 +321,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         const auto width=std::max(g.width,f.x+w),height=std::max(g.height,f.y+h);
         if(std::uint64_t(width)*height>pack::limit/4)bad();
         const auto count=std::size_t(w)*h;
-        bool indexed=retained>=8u*1024u*1024u&&count>=1024;
-#ifdef __APPLE__
-        // Expand short full-screen loops on the LZW workers while the
-        // indices are hot. The cost is charged before queueing a frame.
-        // Keep the compact policy for deltas and memory-limited timelines.
-        if(batch&&indexed&&!decode_policy.scalar&&retained+4*count<=(24u<<20)&&
-           !f.x&&!f.y&&w==width&&h==height&&!f.transparent_index)
-            indexed=false;
-#endif
+        const bool indexed=retained>=8u*1024u*1024u&&count>=1024;
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;

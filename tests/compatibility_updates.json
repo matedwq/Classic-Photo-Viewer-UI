@@ -253,7 +253,7 @@
   },
   "13e9374181c7536d1d2ecb514753a5290c0ec06234ca079c6c8c8a832586b668": {
     "result": [
-      "30x30",
+      "partial 30x30",
       "GIF:gif-partial"
     ]
   },
@@ -1000,7 +1000,7 @@
   },
   "4be51cb9c258a6518d791ad2810fa0d71449805a5d5a8f95dcc7da2dc558ed73": {
     "result": [
-      "16x16",
+      "partial 16x16",
       "GIF:gif-partial"
     ]
   },
@@ -1755,7 +1755,7 @@
   },
   "82beb8e9aeadd2cfa04f77cf6d9d872b1004308c33c8d619d284d05fc023af0e": {
     "result": [
-      "4x2",
+      "partial 4x2",
       "GIF:gif-partial"
     ]
   },
@@ -1815,7 +1815,7 @@
   },
   "85e389efd8928d9d9f7b719a68c3c2d493ad0ab7454ddafe0b1ab8049f75e207": {
     "result": [
-      "400x331",
+      "partial 400x331",
       "GIF:gif-partial"
     ]
   },

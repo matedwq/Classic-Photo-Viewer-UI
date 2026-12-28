@@ -1,8 +1,9 @@
-"""Replay the frozen public set against two native compatibility probes."""
+"""Pass two built compatibility_probe paths, or two stage42_replay paths
+with --pixels. Optional trailing zero-based indices select cases to retry.
+"""
 import concurrent.futures
 import hashlib
 import json
-import os
 from pathlib import Path
 import random
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 import threading
 
 before, after = sys.argv[1:3]
+pixels = '--pixels' in sys.argv[3:]
 rows = [json.loads(s) for s in Path('docs/stage58-holdout.jsonl').read_text().splitlines()]
 assert len(rows) == len({r['sha256'] for r in rows}) == 2653
 workers = threading.Semaphore(2)
@@ -30,9 +32,18 @@ def test(i):
             with workers:
                 pair = []
                 for program in ([before, after] if i % 2 else [after, before]):
-                    line = subprocess.check_output([program, path], text=True, timeout=90)
-                    image, _, thumb, _ = line.rstrip().split('\t')
-                    pair.append([image, thumb])
+                    if pixels:
+                        with path.open('rb') as source:
+                            trial = subprocess.run([program, '--artwork'], stdin=source,
+                                                   capture_output=True, text=True, timeout=180)
+                        row = trial.stdout.split()
+                        if len(row) != 19 or trial.returncode not in (0, 1):
+                            raise RuntimeError('replay did not report all six outputs')
+                        pair.append([row[0], row[1::3], row[2::3]])
+                    else:
+                        line = subprocess.check_output([program, path], text=True, timeout=90)
+                        image, _, thumb, _ = line.rstrip().split('\t')
+                        pair.append([image, thumb])
                 if i % 2 == 0:
                     pair.reverse()
             record = dict(i=i, before=pair[0], after=pair[1])
@@ -42,7 +53,7 @@ def test(i):
 
 
 if __name__ == '__main__':
-    indices = list(map(int, sys.argv[3:])) or list(range(len(rows)))
+    indices = [int(s) for s in sys.argv[3:] if s != '--pixels'] or list(range(len(rows)))
     random.Random(58).shuffle(indices)
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         list(pool.map(test, indices))

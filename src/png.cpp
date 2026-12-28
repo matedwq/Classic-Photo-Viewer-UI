@@ -444,7 +444,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         // Consecutive Sub rows only need the left pixel. Recover RGBA from
         // the stored BGRA row just once when a vertical filter follows.
         if(previousInImage&&f>=2)
-            pixel_ops::convert(image.pixels.data()+row*(y-1),prev.data(),w,pixel_ops::Op::swap_rb);
+            pixel_ops::convert(sink?line.data():image.pixels.data()+row*(y-1),prev.data(),w,pixel_ops::Op::swap_rb);
         previousInImage=false;
 #endif
         if(f==0)std::copy_n(bytes.data()+1,row,current.data());
@@ -456,7 +456,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(!edge&&!native&&!interlace&&!wide&&!transparent&&depth==8&&
                (color==2||color==6)&&pixel_ops::features().neon){
                 auto dst=sink?line.data():image.pixels.data()+4*w*y;
-                previousInImage=!sink&&color==6;
+                // The sink borrows an owned line. It is still available
+                // if the next filter needs the preceding RGBA samples.
+                previousInImage=color==6;
                 pixel_ops::png_sub_bgra(bytes.data()+1,previousInImage?nullptr:current.data(),dst,row,unsigned(filterBpp));
                 if(sink)(*sink)(line);
                 ++y;prev.swap(current);return;
@@ -604,24 +606,6 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
 #endif
 Image decode_png_frame(View envelope,View stream,const PngRow* rows){
     if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
-#if defined(__APPLE__) && defined(CPV_ARM64)
-    // Avoid touching the entire destination twice for independent frames.
-    // The normal parser still validates IHDR, the row count and the trailer.
-    if(!rows&&envelope.size()>=33&&envelope[28]==0&&!decode_policy.scalar){
-        const auto w=be32(envelope,16),h=be32(envelope,20);
-        const auto pixels=std::uint64_t(w)*h;
-        if(pixels>=(256u<<10)&&pixels<=pack::limit/4){
-            Image image{w,h,{}};
-            image.pixels.reserve(4*pixels);
-            PngRow append=[&](View line){
-                image.pixels.insert(image.pixels.end(),line.begin(),line.end());
-            };
-            parse_png(envelope,false,false,0,false,nullptr,&append,stream);
-            if(image.pixels.size()!=4*pixels)bad();
-            return image;
-        }
-    }
-#endif
     return parse_png(envelope,false,false,0,false,nullptr,rows,stream);
 }
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}

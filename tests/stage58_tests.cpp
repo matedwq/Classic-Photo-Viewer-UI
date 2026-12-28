@@ -1,6 +1,7 @@
 #include "animation_rows.hpp"
 #include "benchmark_encode.hpp"
 #include "diagnostic.hpp"
+#include "deflate.hpp"
 #include "gif.hpp"
 #include "image_decode.hpp"
 #include "jpeg.hpp"
@@ -196,6 +197,45 @@ void webp_metadata(){
         b.resize(b.size()-4);
     }
 }
+void scanlines(){
+    for(unsigned stride:{511,512,7681,32768,32769}){
+        const unsigned count=21+196608/stride;
+        Bytes raw(std::size_t(count)*stride);
+        for(unsigned y=0;y<count;++y)for(unsigned x=0;x<stride;++x)
+            raw[y*stride+x]=std::uint8_t(y<8?255:(x*31)^(y/7));
+        raw[9*stride-1]^=1;
+        auto z=deflate::encode_zlib(raw,1,deflate::BlockMode::stored);
+        auto read=[&]{
+            unsigned i=0;
+            deflate::inflate_zlib_rows(z,stride,count,[&](auto row){
+                require(i<count&&row.size()==stride&&std::equal(row.begin(),row.end(),
+                        raw.begin()+stride*i),"repeated line at history boundary");
+                ++i;
+            });
+            require(i==count,"scanline count");
+        };
+        read();
+        z.back()^=1;
+        reject(read);
+    }
+    // Switch from repeated Sub rows to a vertical predictor. A borrowed
+    // BGRA output row must yield exactly the preceding straight RGBA.
+    Bytes png{137,80,78,71,13,10,26,10},header;
+    be(header,512);be(header,192);
+    header.insert(header.end(),{8,6,0,0,0});
+    chunk(png,"IHDR",header);
+    Bytes raw;
+    for(unsigned i=0;i<192;i++){
+        raw.push_back(i%4==3?2:1);
+        for(unsigned j=0;j<2048;++j)raw.push_back(i%4==3?0:std::uint8_t(j*7+1));
+    }
+    chunk(png,"IDAT",deflate::encode_zlib(raw));chunk(png,"IEND",{});
+    Bytes out;
+    png_rows(png,[&](auto line){out.insert(out.end(),line.begin(),line.end());});
+    require(out==decode_png(png).pixels,"Sub to Up");
+    for(unsigned i=0;i<192;++i)
+        require(out[2048*i]==15&&out[2048*i+1]==8&&out[2048*i+2]==1&&out[2048*i+3]==22,"vertical filter colour");
+}
 void animation(){
     for(unsigned id:{14,15}){
         auto b=bench::encode::make(id);
@@ -224,7 +264,7 @@ void animation(){
 }
 }
 int main()try{
-    jpeg();colour();bitmap();webp_metadata();animation();regions();
+    jpeg();colour();bitmap();webp_metadata();animation();scanlines();regions();
     std::cout<<"DNL, Lab, DIB, recovery, animation bands and 12 panorama regions passed\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
