@@ -141,24 +141,37 @@ void GifPlayback::present(std::size_t i){
     const auto& f=gif_.frames[i];
     if(canvas_)canvas_->show(f);
     else if(!f.indices.empty()){
-        if(expanded_.pixels.empty()){
-            expanded_.width=gif_.width;expanded_.height=gif_.height;
-            expanded_.pixels.resize(f.indices.size()*4);
+        // Never overwrite pixels retained by the window server. Recycle
+        // one spare buffer for the usual old/new pair of visible frames.
+        if(!expanded_||expanded_.use_count()!=1){
+#ifdef __APPLE__
+            if(spare_&&spare_.use_count()==1)expanded_.swap(spare_);
+            else
+#endif
+            {
+                auto next=std::make_shared<Image>();
+                next->width=gif_.width;next->height=gif_.height;
+                next->pixels.resize(f.indices.size()*4);
+#ifdef __APPLE__
+                if(next->pixels.size()<=16*1024*1024)spare_=std::move(expanded_);
+#endif
+                expanded_=std::move(next);
+            }
         }
         const auto n=f.indices.size();
 #ifdef __APPLE__
         // Full opaque replacements have no read dependency on the previous
         // canvas. Share the existing dispatch pool without expanding the
         // retained frames or launching helper threads for small rectangles.
-        if(n>=1024u*1024u&&!decode_policy.scalar&&!decode_policy.serial){
+        if(n>=384u*1024u&&!decode_policy.scalar&&!decode_policy.serial){
             const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
             heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
                 const auto begin=n*part/chunks,end=n*(part+1)/chunks;
-                gif_detail::expand(f.indices.data()+begin,expanded_.pixels.data()+4*begin,end-begin,f.palette);
+                gif_detail::expand(f.indices.data()+begin,expanded_->pixels.data()+4*begin,end-begin,f.palette);
             });
         }else
 #endif
-        gif_detail::expand(f.indices.data(),expanded_.pixels.data(),n,f.palette);
+        gif_detail::expand(f.indices.data(),expanded_->pixels.data(),n,f.palette);
     }
     index_=i;
 }

@@ -285,23 +285,30 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 if(c!=1&&!all)continue;
                 unsigned col=c==1?x:x>>f.subX;
                 unsigned cls=ctx.ids.at((13*p+shape.order)*ctx.levels*(ctx.quant.size()+1)+block.category);
-                auto& a=coeff[c];a.assign(64*num,0);
+                auto& a=coeff[c];
+                // For direct 8x8 DC blocks we emit a constant colour. Defer
+                // clearing the coefficient plane until a pass actually has AC.
+                const bool lazy=direct&&!block.type&&!decode_policy.scalar;
+                if(!lazy)a.assign(64*num,0);
                 bool haveAC=false;
                 for(unsigned pass=0;pass<passes;++pass){
                     auto& prior=counts[pass];
                     auto& in=inputs[pass];auto offset=offsets[pass];
                     auto& orders=scans[pass];
                     unsigned prediction=col?(y?(prior[c][col-1]+prior[c][col]+1)/2:prior[c][col-1]):(y?prior[c][col]:32);
-                    unsigned nz=in.take(offset+cls+ctx.count*(prediction<8?prediction:4+prediction/2));
+                    const bool plain=!decode_policy.scalar&&!in.model.prefix&&!in.model.minimum;
+                    auto read=[&](unsigned context){return plain?in.plain(context):in.take(context);};
+                    unsigned nz=read(offset+cls+ctx.count*(prediction<8?prediction:4+prediction/2));
                     require(nz<=63*num,"JPEG XL coefficient count");
                     std::fill_n(prior[c]+col,shape.w,ceilDiv(nz,num));
                     if(!nz)continue;
+                    if(!haveAC&&lazy)a.assign(64,0);
                     haveAC=true;
                     unsigned prev=nz<=4*num,j=0;
                     for(auto [u,v]:orders.get(shape,c)){
                         unsigned bin=2*(remaining((nz-1)/num)+freq(j++/num))+prev;
                         require(bin<458,"JPEG XL AC context");
-                        int sym=sign(in.take(offset+37*ctx.count+458*cls+bin));
+                        int sym=sign(read(offset+37*ctx.count+458*cls+bin));
                         prev=unsigned(sym!=0);if(!sym)continue;
                         unsigned at=flip?u*w+v:v*w+u;
                         require(at<a.size()&&sym>=-16777216&&sym<=16777216,"JPEG XL coefficient range");
@@ -322,6 +329,10 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 }
             }
             if(!subsampled&&active[1]){
+                if(direct&&!block.type&&!decode_policy.scalar){
+                    if(!active[0])coeff[0].assign(64,0);
+                    if(!active[2])coeff[2].assign(64,0);
+                }
                 for(unsigned j=0;j<w*h;j++){
                     coeff[0][j]+=block.cx*coeff[1][j];
                     coeff[2][j]+=block.cb*coeff[1][j];
@@ -340,7 +351,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
             }
             for(unsigned c=0;c<3;c++)if(all||c==1){
                 if(!active[c]&&!block.type&&!decode_policy.scalar)
-                    std::fill_n(coeff[c].data(),64,low[i][c]);
+                    coeff[c].assign(64,low[i][c]);
                 else inverse(coeff[c],block.type,c,low,bw,i);
             }
             if(direct){

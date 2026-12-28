@@ -407,8 +407,18 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       std::vector<std::size_t> ends(sums.size());
       for(unsigned x=0;x<ends.size();++x)ends[x]=((x+1)*w+image.width/2)/image.width;
       std::size_t y=0,dy=0;
+#if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
+      bool previousInImage=false;
+#endif
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
+#if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
+        // Consecutive Sub rows only need the left pixel. Recover RGBA from
+        // the stored BGRA row just once when a vertical filter follows.
+        if(previousInImage&&f>=2)
+            pixel_ops::convert(image.pixels.data()+row*(y-1),prev.data(),w,pixel_ops::Op::swap_rb);
+        previousInImage=false;
+#endif
         if(f==0)std::copy_n(bytes.data()+1,row,current.data());
         else if(f==2){
             for(std::size_t x=0;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+prev[x]);
@@ -418,7 +428,8 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(!edge&&!native&&!interlace&&!wide&&!transparent&&depth==8&&
                (color==2||color==6)&&pixel_ops::features().neon){
                 auto dst=sink?line.data():image.pixels.data()+4*w*y;
-                pixel_ops::png_sub_bgra(bytes.data()+1,current.data(),dst,row,unsigned(filterBpp));
+                previousInImage=!sink&&color==6;
+                pixel_ops::png_sub_bgra(bytes.data()+1,previousInImage?nullptr:current.data(),dst,row,unsigned(filterBpp));
                 if(sink)(*sink)(line);
                 ++y;prev.swap(current);return;
             }else

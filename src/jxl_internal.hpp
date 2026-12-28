@@ -64,7 +64,19 @@ struct Hybrid {
 };
 struct Code {
     Hybrid cfg;
-    struct Entry {unsigned symbol,frequency,offset;};
+    // Non-constant ANS histograms have at most 256 symbols, with
+    // frequency and offset below 4096. Keep one 16 KiB table per context.
+    struct Entry {
+        unsigned bits{};
+        Entry()=default;
+        Entry(unsigned symbol,unsigned frequency,unsigned offset)
+            :bits((symbol<<24)|(frequency<<12)|offset){}
+        unsigned decode(unsigned& state,Bits& stream)const{
+            state=((bits>>12)&4095)*(state>>12)+(bits&4095);
+            if(state<65536)state=state*65536+stream.get(16);
+            return bits>>24;
+        }
+    };
     List<Entry> lookup;
     int constant=-1;
     std::array<unsigned,16> first{},begin{},count{};
@@ -93,6 +105,13 @@ struct Stream {
     Stream(Bits&,const Model&);
     unsigned token(unsigned);
     unsigned take(unsigned,unsigned width=0);
+    // Plain ANS symbols have no copy state. The caller checks the model
+    // once per plane. Only a hybrid integer suffix needs the general reader.
+    unsigned plain(unsigned context){
+        const auto& c=model.codes[model.map.at(context)];
+        const unsigned sym=c.constant>=0?unsigned(c.constant):c.lookup[state&4095].decode(state,b);
+        return sym<(1u<<c.cfg.split)?sym:c.cfg.expand(b,sym);
+    }
     void finish()const;
 };
 struct Plane {

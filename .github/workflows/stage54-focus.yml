@@ -1,0 +1,61 @@
+name: Stage 54 interleaved HEIC and JPEG XL file timings
+on:
+  push:
+    branches: ['stage54-1.4.9']
+    paths: ['.github/workflows/stage54-focus.yml','src/hevc*','src/jxl*','ports/macos-arm64/media.hpp']
+permissions:
+  contents: read
+jobs:
+  streams:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Build both native codecs for the same Apple CPU
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 60db9b5899bde0a06175455a0a7d342387242fab88800b6d66c50c9fde64fe5f
+          git -C baseline checkout --detach FETCH_HEAD
+          for dir in old new; do
+            tree=.
+            test "$dir" = old && tree=baseline
+            cmake -S "$tree" -B "$dir" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$dir" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" -I"$tree/ports/macos-arm64" tools/stage25_mac_io.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$dir/test-pair"
+          done
+      - name: Compare the actual Quick Look file path at all five sizes
+        run: |
+          set -euo pipefail
+          for id in 7 8 11 12; do
+            new/test-pair prepare "$id"
+            for run in old new new old new old old new old new new old; do
+              "$run/test-pair" "$run" "$id" >> streams.txt
+              if [[ "$id" = 7 || "$id" = 11 ]]; then
+                for size in 96 128 256 512 1024; do
+                  f="pixels-$size-$id"
+                  if [ ! -f "$f.ref" ]; then cp "$f-$run" "$f.ref"; fi
+                  cmp "$f.ref" "$f-$run"
+                done
+              fi
+            done
+            test "$(awk -v i=$id '/^photo-ms/ && $3==i {print $6}' streams.txt | sort -u | wc -l)" -eq 1
+          done
+          test "$(grep -c '^edge-ms ' streams.txt)" -eq 120
+          test "$(grep -c '^first-ms ' streams.txt)" -eq 48
+          shasum -a 256 pixels-*.ref > pixels.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streams-${{ matrix.os }}
+          path: |
+            streams.txt
+            pixels.txt
+          if-no-files-found: error

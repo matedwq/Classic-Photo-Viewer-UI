@@ -3,12 +3,15 @@
 #include "viewer_playback.hpp"
 #include "gif_palette.hpp"
 #include "pixel_ops.hpp"
-#include <cstring>
 
 namespace cpv::mac {
 inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback){
     const auto& im=playback->image();
     const auto* gif=playback->gif();
+    if(gif&&gif->opaque_sequence()&&!gif->retained_opaque()){
+        auto owner=std::make_unique<std::shared_ptr<const Image>>(gif->indexed_surface());
+        return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
+    }
     // Only a retained, immutable opaque frame can outlive the next advance
     // without a copy. Keep the owner alive until Core Graphics releases it.
     if(playback->immutable_frame()&&(gif||gif_detail::opaque(im.pixels))){
@@ -17,10 +20,7 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
     }
     auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
     auto* bytes=surface.get();
-    if(gif&&gif->opaque_sequence())
-        std::memcpy(bytes,im.pixels.data(),im.pixels.size());
-    else
-        pixel_ops::convert(im.pixels.data(),bytes,im.pixels.size()/4,pixel_ops::Op::premultiply);
+    pixel_ops::convert(im.pixels.data(),bytes,im.pixels.size()/4,pixel_ops::Op::premultiply);
     return make_picture(im.width,im.height,std::move(surface),bytes,im.pixels.size());
 }
 }
