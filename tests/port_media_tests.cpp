@@ -115,12 +115,26 @@ int main()try{
                 std::cout<<edge<<" px "<<detail::now()-start<<" ms\n";
                 auto size=cpv::thumbnail_size(c.w,c.h,edge);
                 if(pixels.width!=size.width||pixels.height!=size.height)return 3;
+                if((i==7||i==11)&&cpv::mac::thumbnail(file,edge).pixels!=pixels.pixels)return 17;
                 if(edge==256){
                     detail::Digest digest;
                     digest.observe(pixels.pixels);
                     if(digest.value()!=detail::reference[i][1].digest)return 4;
                     ++checks;
                 }
+            }
+            if(i==7||i==11){
+                // Same name, length and timestamp, but no valid payload.
+                // A path- or stat-only cache would return the last bitmap.
+                auto stamp=std::filesystem::last_write_time(file);
+                auto copy=bytes;
+                std::fill(copy.begin()+16,copy.end(),0);
+                std::ofstream bad(file,std::ios::binary);
+                bad.write(reinterpret_cast<const char*>(copy.data()),copy.size());bad.close();
+                if(!bad)return 18;
+                std::filesystem::last_write_time(file,stamp);
+                try{(void)cpv::mac::thumbnail(file,1024);return 19;}
+                catch(const std::runtime_error&){}
             }
         }
         cpv::mac::Media m;

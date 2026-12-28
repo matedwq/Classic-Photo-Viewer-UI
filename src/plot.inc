@@ -19,7 +19,14 @@ constexpr U cad[]={0,0xdb2020,0xa88b00,0x009000,0x009caa,0x163ec8,0xbd30b4,0,0x7
 struct Drawing {
     struct Stroke {Point a,b;U ink;};
     std::vector<Stroke> lines;
-    struct Fill {size_t first,end;};
+    struct Family {Point start,normal;double pitch;};
+    struct Fill {
+        size_t first,end;
+        std::vector<Family> stripes{};
+        Point axis{};
+        U from{},to{};
+        double opacity=1;
+    };
     struct Label {Point origin,x,y;std::string text;U color;};
     std::vector<Fill> fills;
     std::vector<Label> labels;
@@ -94,7 +101,20 @@ struct Drawing {
         for(size_t i=0;i<lines.size();++i){
             auto &s=lines[i];
             if(fill<fills.size() && fills[fill].first==i){
-                auto end=fills[fill++].end;
+                const auto& brush=fills[fill++];
+                auto end=brush.end;
+                // Project the gradient on the actual boundary, including
+                // block rotation. Pattern positions stay in drawing units.
+                auto along=[&](Point p){return p.x*brush.axis.x+p.y*brush.axis.y;};
+                double start=1e30,finish=-1e30;
+                bool gradient=brush.axis.x!=0||brush.axis.y!=0;
+                if(gradient){
+                    for(size_t j=i;j<end;++j)for(auto p:{lines[j].a,lines[j].b}){
+                        auto pos=along(p);
+                        start=std::min(start,pos);finish=std::max(finish,pos);
+                    }
+                    gradient=finish>start;
+                }
                 crossings.resize(height);
                 int lo=int(height),hi=0;
                 size_t count=0;
@@ -115,9 +135,30 @@ struct Drawing {
                     std::sort(row.begin(),row.end());
                     for(size_t k=1;k<row.size();k+=2){
                         int l=int(std::ceil(row[k-1])),r=int(std::ceil(row[k]));
-                        steps+=unsigned(r-l);
+                        steps+=std::uint64_t(r-l)*std::max<size_t>(1,brush.stripes.size());
                         check(steps<=64000000);
-                        for(int x=l;x<r;++x)mark(x,y,s.ink,1);
+                        for(int x=l;x<r;++x){
+                            Point world{low.x+(x-pad)/scale,high.y-(y-pad)/scale};
+                            U rgb=s.ink;
+                            double alpha=brush.stripes.empty()?1.:0.;
+                            for(const auto& line:brush.stripes){
+                                auto q=world-line.start;
+                                double offset=line.normal.x*q.x+line.normal.y*q.y;
+                                // Distant lines blend to their area coverage at thumbnail size.
+                                double gap=line.pitch*scale;
+                                double weight=gap<=1?1:1-std::abs(std::remainder(offset,line.pitch))*scale;
+                                alpha=std::max(alpha,weight);
+                            }
+                            if(gradient){
+                                auto t=std::clamp((along(world)-start)/(finish-start),0.,1.);
+                                rgb=0;
+                                for(U bit:{0u,8u,16u}){
+                                    auto a=double((brush.from>>bit)&255),b=double((brush.to>>bit)&255);
+                                    rgb|=U(std::lerp(a,b,t)+.5)<<bit;
+                                }
+                            }
+                            if(alpha>0)mark(x,y,rgb,alpha*brush.opacity);
+                        }
                     }
                     row.clear();
                 }
@@ -425,8 +466,41 @@ struct DXF {
                 }else complete=false;
             }
         }
-        if(complete && integer(a,70)==1 && d.lines.size()>begin)
-            d.fills.push_back({begin,d.lines.size()});
+        if(!complete||d.lines.size()==begin)return;
+        Drawing::Fill paint{begin,d.lines.size()};
+        if(auto alpha=integer(a,440);(alpha&0xff000000u)==0x02000000)
+            paint.opacity=double(alpha&255)/255;
+        auto axis=[&](double angle){
+            auto dir=d.matrix.u*std::cos(angle)+d.matrix.v*std::sin(angle);
+            auto size=dir.length();
+            return size>1e-12?dir*(1/size):Point{};
+        };
+        if(integer(a,450)==1&&field(a,470)=="LINEAR"){
+            U colors=0;
+            for(auto p:a)if(p.code==421&&colors<2){
+                auto n=number(p.value);
+                if(n<0||n>0xffffff)break;
+                (colors++?paint.to:paint.from)=U(n);
+            }
+            if(colors==2)paint.axis=axis(value(a,460));
+        }else if(integer(a,70)!=1){
+            for(size_t i=0;i<a.size();){
+                if(a[i].code!=53){++i;continue;}
+                auto first=i++;
+                while(i<a.size()&&a[i].code!=53&&a[i].code!=98)++i;
+                auto family=a.subspan(first,i-first);
+                // Only continuous definitions are representable here.
+                if(integer(family,79)!=0||paint.stripes.size()>=8)return;
+                auto normal=axis(value(family,53)*pi/180).normal();
+                auto delta=d.matrix.u*value(family,45)+d.matrix.v*value(family,46);
+                double pitch=std::abs(normal.x*delta.x+normal.y*delta.y);
+                auto start=d.matrix({value(family,43),value(family,44)});
+                if(!(pitch>1e-12&&pitch<1e15&&std::abs(start.x)<1e15&&std::abs(start.y)<1e15))return;
+                paint.stripes.push_back({start,normal,pitch});
+            }
+            if(paint.stripes.empty())return;
+        }
+        d.fills.push_back(std::move(paint));
     }
     size_t characters=0;
     void label(Fields a,bool multi){

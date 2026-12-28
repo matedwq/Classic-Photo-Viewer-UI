@@ -779,6 +779,13 @@ struct Paint {
                                 e.differences[index]=id==10023?0x401:0x410+id-10017-(id>10023);
                             if(id>=10065 && id<=10097)
                                 e.differences[index]=id==10071?0x451:0x430+id-10065-(id>10071);
+                            if((id>=10051&&id<=10062)||(id>=10099&&id<=10110)){
+                                static constexpr U extra[]={0x402,0x403,0x404,0x405,0x406,0x407,
+                                                            0x408,0x409,0x40a,0x40b,0x40c,0x40e};
+                                e.differences[index]=id<10099?extra[id-10051]:extra[id-10099]+80;
+                            }
+                            if(id==10145||id==10193)e.differences[index]=id==10145?0x40f:0x45f;
+                            if(id==10050||id==10098)e.differences[index]=id==10050?0x490:0x491;
                             if(id==61352)e.differences[index]=0x2116;
                         }else if(name.size()==2 && ((name[1]>='A'&&name[1]<='Z')||(name[1]>='a'&&name[1]<='z')))
                             e.differences[index]=U(name[1]);
@@ -979,22 +986,23 @@ struct Paint {
     }
     void shading(S name, S resources, const State &st) {
         if(gradients>=128 || !st.ca)return;
+        auto resolve=[&](S v){return file?file->get(v):v;};
         auto get=[&](S dict,S key){
             charge(budget,dict.size());
-            return file->get(fieldOf(dict,key));
+            return resolve(fieldOf(dict,key));
         };
-        auto shade=get(get(resources,"/Shading"),name);
+        auto shade=file?get(get(resources,"/Shading"),name):name;
         const bool radial=get(shade,"/ShadingType")=="3";
         if(!radial && get(shade,"/ShadingType")!="2")return;
         auto extend=array(get(shade,"/Extend"));
-        if(token(extend)!="true" || token(extend)!="true")return;
+        bool before=token(extend)=="true",after=token(extend)=="true";
         auto xy=values(array(get(shade,"/Coords")));
         auto cs=get(shade,"/ColorSpace");
         U channels=cs=="/DeviceGray"?1:cs=="/DeviceRGB"?3:cs=="/DeviceCMYK"?4:0;
         if(!channels){
             auto space=array(cs);
             if(token(space)!="/ICCBased")return;
-            channels=integer(get(file->get(value(space)),"/N"));
+            channels=integer(get(resolve(value(space)),"/N"));
             if(channels!=1 && channels!=3 && channels!=4)return;
         }
         bool reverse=false;
@@ -1004,7 +1012,10 @@ struct Paint {
         if(radial){
             if(xy.size()!=6 || xy[2]<0 || xy[5]<0)return;
             reverse=xy[2]>xy[5];
-            if(reverse)for(U i=0;i<3;++i)std::swap(xy[i],xy[i+3]);
+            if(reverse){
+                for(U i=0;i<3;++i)std::swap(xy[i],xy[i+3]);
+                std::swap(before,after);
+            }
             if(std::hypot(xy[0]-xy[3],xy[1]-xy[4])>=xy[5]-xy[2])return;
             xml+=" fx=\""+fmt(xy[0])+"\" fy=\""+fmt(xy[1])+"\" fr=\""+fmt(xy[2])+
                  "\" cx=\""+fmt(xy[3])+"\" cy=\""+fmt(xy[4])+"\" r=\""+fmt(xy[5])+"\">";
@@ -1025,7 +1036,7 @@ struct Paint {
                 auto part=value(group);
                 if(part.empty())break;
                 if(functions.size()>=32)return;
-                functions.push_back(file->get(part));
+                functions.push_back(resolve(part));
             }
             for(double t:values(array(get(fn,"/Bounds")),32)){
                 if(t<=bounds.back() || t>=1)return;
@@ -1069,15 +1080,56 @@ struct Paint {
         const auto &m=st.m;
         auto det=m.a*m.d-m.b*m.c;
         if(std::abs(det)<1e-10)return;
-        Str shape;
+        using Corner=std::pair<double,double>;
+        std::vector<Corner> corners;
         for(U j=0;j<4;++j){
             double x=((j==1 || j==2)?page.w:0)-m.e,y=(j>=2?page.h:0)-m.f;
             double u=(x*m.d-y*m.c)/det,v=(y*m.a-x*m.b)/det;
             if(!(std::abs(u)<1e7 && std::abs(v)<1e7))return;
-            shape+=(j?"L":"M")+fmt(u)+" "+fmt(v);
+            corners.emplace_back(u,v);
+        }
+        // /Extend defaults to [false false]. Clip in shading coordinates,
+        // so skewed and rotated axes use the same limits as the colour ramp.
+        if(!radial){
+            auto cut=[&](U start,U end){
+                auto side=[&](Corner p){
+                    return (p.first-xy[start])*(xy[end]-xy[start])+
+                           (p.second-xy[start+1])*(xy[end+1]-xy[start+1]);
+                };
+                if(corners.empty())return;
+                auto last=corners.back();
+                std::vector<Corner> clipped;
+                for(auto p:corners){
+                    double a=side(last),b=side(p);
+                    if((a<0)!=(b<0)){
+                        auto t=a/(a-b);
+                        clipped.emplace_back(std::lerp(last.first,p.first,t),std::lerp(last.second,p.second,t));
+                    }
+                    if(b>=0)clipped.push_back(p);
+                    last=p;
+                }
+                corners=std::move(clipped);
+            };
+            if(!before)cut(0,2);
+            if(!after)cut(2,0);
+            if(corners.size()<3)return;
+        }
+        Str shape;
+        for(auto [u,v]:corners)shape+=(shape.empty()?"M":"L")+fmt(u)+" "+fmt(v);
+        if(radial){
+            auto circle=[&](U j){
+                auto x=xy[j],y=xy[j+1],r=xy[j+2];
+                Str arc="A"+fmt(r)+" "+fmt(r)+" 0 1 0 ";
+                return "M"+fmt(x-r)+" "+fmt(y)+arc+fmt(x+r)+" "+fmt(y)+arc+fmt(x-r)+" "+fmt(y);
+            };
+            if(!after)shape=circle(3);
+            if(!before&&xy[2]>0){
+                // Clip the inner disc out of the page or outer disc.
+                shape+="Z"+circle(0);
+            }
         }
         page.add(std::move(xml));
-        page.add("<path d=\""+shape+"Z\" fill=\"url(#"+id+")\" opacity=\""+fmt(st.ca)+"\""+m.svg()+"/>");
+        page.add("<path d=\""+shape+"Z\" fill-rule=\"evenodd\" fill=\"url(#"+id+")\" opacity=\""+fmt(st.ca)+"\""+m.svg()+"/>");
     }
     void object(S name, S res, State st, U depth) {
         charge(budget, res.size());
@@ -1542,7 +1594,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
             break;
         charge(tokens, 1);
         check(path.size() <= 2u << 20);
-        if (!(ps && op == ".setopacityalpha") && (digit(op[0]) || S("/.[(<{+-").find(op[0]) != S::npos)) {
+        if (!(ps && (op == ".setopacityalpha" || op == ".setfillconstantalpha" || op == ".setstrokeconstantalpha")) && (digit(op[0]) || S("/.[(<{+-").find(op[0]) != S::npos)) {
             if (args.size() >= 256)
                 args.clear();
             args.push_back(op);
@@ -1588,6 +1640,10 @@ void Paint::paint(S input, S resources, State st, U depth) {
             ++st.clipDepth;
         } else if (ps && op == ".setopacityalpha" && !args.empty())
             st.ca = st.CA = std::clamp(v(1),0.,1.);
+        else if (ps && op == ".setfillconstantalpha" && !args.empty())st.ca=std::clamp(v(1),0.,1.);
+        else if (ps && op == ".setstrokeconstantalpha" && !args.empty())st.CA=std::clamp(v(1),0.,1.);
+        else if (ps && op == "shfill" && page.detailed && !args.empty()&&args.back().starts_with("<<"))
+            shading(args.back(),{},st);
         else if (op == "cm" && args.size() >= 6)
             st.m = st.m * Matrix{v(6), v(5), v(4), v(3), v(2), v(1)};
         else if (op == "translate")

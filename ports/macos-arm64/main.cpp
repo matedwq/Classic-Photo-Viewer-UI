@@ -51,7 +51,9 @@ struct State{
     std::atomic_uint64_t request{},revision{};
     bool playing=true,busy=false,advancing=false,rendering=false;
     Clock::time_point deadline{},refine{};
-    struct Patch{Picture pixels;CGRect clip;};
+    // Store tile edges in page space. A pending zoom or pan can draw the
+    // previous detail at its new location without reusing any older page.
+    struct Patch{Picture pixels;double x0,y0,x1,y1;};
     std::vector<Patch> detail;
     std::stop_source refinement,opening;
     id report{},text{},score{},instructions{},threads{},mode{},isa{},format{},tasks{},saveAs{};
@@ -86,9 +88,11 @@ void schedule(){
     s.timer=send<id>(type("NSTimer"),"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
         seconds,s.delegate,sel_registerName("tick:"),id{},BOOL(false));
 }
-void invalidate(){
+void invalidate(bool keepPage=false){
     auto& s=ui();
-    ++s.revision;s.refinement.request_stop();s.detail.clear();s.refine=Clock::now()+70ms;
+    ++s.revision;s.refinement.request_stop();
+    if(!keepPage)s.detail.clear();
+    s.refine=Clock::now()+70ms;
     redraw();schedule();
 }
 double density(){return std::max(1.,send<double>(ui().window,"backingScaleFactor"));}
@@ -109,7 +113,7 @@ void zoom(double factor,std::optional<z::Point> anchor={}){
     auto value=factor>0?std::clamp(g.zoom*factor,g.fit,z::maximum):factor==0?g.fit:1.;
     s.pan=z::anchored_pan(g.w,g.h,g.x,g.y,g.zoom,value,s.pan,anchor);
     s.zoom=value<=g.fit?0:value;
-    invalidate();
+    invalidate(true);
 }
 void draw(id,SEL,CGRect){
     auto& s=ui();
@@ -129,9 +133,14 @@ void draw(id,SEL,CGRect){
     CGContextDrawImage(ctx,CGRectMake(-w/2,-h/2,w,h),s.front.image.get());
     CGContextRestoreGState(ctx);
     for(const auto& patch:s.detail){
+        auto x=[&](double u){return r.left+std::round(u*(r.right-r.left));};
+        auto y=[&](double v){return g.h-r.top-std::round(v*(r.bottom-r.top));};
+        auto bounds=CGRectMake(x(patch.x0)/g.scale,y(patch.y1)/g.scale,
+                               (x(patch.x1)-x(patch.x0))/g.scale,(y(patch.y0)-y(patch.y1))/g.scale);
+        if(!CGRectIntersectsRect(bounds,g.rect))continue;
         CGContextSetRGBFillColor(ctx,1,1,1,1);
-        CGContextFillRect(ctx,patch.clip);
-        CGContextDrawImage(ctx,patch.clip,patch.pixels.get());
+        CGContextFillRect(ctx,bounds);
+        CGContextDrawImage(ctx,bounds,patch.pixels.get());
     }
 }
 // The source is immutable for cached images. For uncached frames the
@@ -307,9 +316,12 @@ void refine(){
     s.refine=Clock::time_point::max();
     if(!s.media||!s.front.refinable)return;
     Geometry g;
-    if(s.front.overviewEdge&&unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)return;
     auto tiles=regions(g.image,g.w,g.h,s.turns);
-    if(tiles.empty())return;
+    if(tiles.empty()||(s.front.overviewEdge&&
+       unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)){
+        if(!s.detail.empty()){s.detail.clear();redraw();}
+        return;
+    }
     s.rendering=true;
     s.refinement=std::stop_source{};
     post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),stop=s.refinement.get_token()]{
@@ -318,9 +330,9 @@ void refine(){
             for(auto& t:tiles){
                 auto im=detail_region(*m,t,stop);
                 if(stop.stop_requested())break;
-                double left=g.image.left+int(t.x),top=g.image.top+int(t.y);
-                auto clip=CGRectMake(left/g.scale,(g.h-top-t.h)/g.scale,t.w/g.scale,t.h/g.scale);
-                detail.push_back({raster(std::move(im)),clip});
+                double width=g.image.right-g.image.left,height=g.image.bottom-g.image.top;
+                detail.push_back({raster(std::move(im)),t.x/width,t.y/height,
+                                  (t.x+t.w)/width,(t.y+t.h)/height});
             }
         }catch(...){detail.clear();}
         main_thread([detail=std::move(detail),rev]()mutable{
@@ -569,7 +581,7 @@ void perform(id,SEL,id sender)try{
     case ZoomOut:zoom(.8);break;
     case Fit:zoom(0);break;
     case Actual:zoom(-1);break;
-    case Left:case Right:s.turns=(s.turns+(action==Left?3:1))%4;zoom(0);break;
+    case Left:case Right:s.detail.clear();s.turns=(s.turns+(action==Left?3:1))%4;zoom(0);break;
     case Full:send(s.window,"toggleFullScreen:",id{});break;
     case Pause:s.playing=!s.playing;s.deadline=Clock::now();schedule();break;
     case Properties:case Checksums:case Diagnostic:case DiagnosticAll:inspect(action);break;
@@ -640,7 +652,7 @@ void gesture(id view,SEL selector,id event){
         const bool drag=selector==sel_registerName("mouseDragged:");
         pan.x+=send<double>(event,drag?"deltaX":"scrollingDeltaX")*g.scale;
         pan.y+=send<double>(event,drag?"deltaY":"scrollingDeltaY")*g.scale*(drag?1:-1);
-        pan=z::clamp_pan(g.w,g.h,g.x,g.y,g.zoom,pan);invalidate();
+        pan=z::clamp_pan(g.w,g.h,g.x,g.y,g.zoom,pan);invalidate(true);
     }
 }
 void add(id menu,const char* title,long tag,const char* shortcut=""){
@@ -704,7 +716,7 @@ void resize(id,SEL,id){
         auto bounds=send<CGRect>(s.view,"bounds");
         send(s.status,"setFrameSize:",CGSizeMake(std::max(0.,(bounds.size.width-536.)*.5),20));
     }
-    invalidate();
+    invalidate(true);
 }
 BOOL yes(id,SEL){return true;}
 BOOL close_last(id,SEL,id){return true;}
@@ -815,6 +827,15 @@ int main(int argc,char** argv)try{
                     if(CGImageGetWidth(p)!=tiles[i].w||CGImageGetHeight(p)!=tiles[i].h)return 6;
                 }
                 send(s.view,"display");
+                auto prior=s.detail.front().pixels.get();
+                auto scale=s.zoom;
+                auto pan=s.pan;
+                zoom(1.1);
+                if(s.detail.empty()||s.detail.front().pixels.get()!=prior)return 20;
+                send(s.view,"display");
+                s.zoom=scale;s.pan=pan;
+                invalidate();
+                if(!s.detail.empty())return 21;
             }
             std::cout<<"Verified four zoom orientations on the AppKit event loop\n";
         }

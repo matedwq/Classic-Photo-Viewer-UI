@@ -133,8 +133,25 @@ static U namedGlyph(S s) {
         {"bracketleft",91},{"backslash",92},{"bracketright",93},{"asciicircum",94},{"underscore",95},
         {"grave",96},{"braceleft",123},{"bar",124},{"braceright",125},{"asciitilde",126},
         {"copyright",169},{"registered",174},{"degree",176},{"plusminus",177},{"paragraph",182},
-        {"section",167},{"Euro",8364},{"fi",64257},{"fl",64258},{"numero",8470},{"nonbreakingspace",160}};
+        {"section",167},{"Euro",8364},{"fi",64257},{"fl",64258},{"numero",8470},{"nonbreakingspace",160},
+        {"ff",64256},{"ffi",64259},{"ffl",64260},{"f_f",64256},{"f_i",64257},{"f_l",64258},
+        {"f_f_i",64259},{"f_f_l",64260},{"dagger",8224},{"daggerdbl",8225},{"perthousand",8240},
+        {"trademark",8482},{"guilsinglleft",8249},{"guilsinglright",8250},{"fraction",8260},
+        {"OE",338},{"oe",339},{"Lslash",321},{"lslash",322},{"Scaron",352},{"scaron",353},
+        {"Zcaron",381},{"zcaron",382},{"Ydieresis",376},{"dotlessi",305},{"florin",402},
+        {"Gheupturncyrillic",1168},{"gheupturncyrillic",1169},{"Ushortcyrillic",1038},{"ushortcyrillic",1118},
+        {"Eukrainiancyrillic",1028},
+        {"eukrainiancyrillic",1108},{"Icyrillic",1030},{"icyrillic",1110},{"Yicyrillic",1031},{"yicyrillic",1111}};
+    static constexpr S greek[]={"Alpha","Beta","Gamma","Deltagreek","Epsilon","Zeta","Eta","Theta",
+        "Iota","Kappa","Lambda","Mu","Nu","Xi","Omicron","Pi","Rho","","Sigma","Tau",
+        "Upsilon","Phi","Chi","Psi","Omegagreek"};
+    for(U i=0;i<std::size(greek);++i)if(!greek[i].empty()&&s==greek[i])return 0x391+i;
+    static constexpr S small[]={"alpha","beta","gamma","delta","epsilon","zeta","eta","theta",
+        "iota","kappa","lambda","mugreek","nu","xi","omicron","pi","rho","sigma1","sigma",
+        "tau","upsilon","phi","chi","psi","omega"};
+    for(U i=0;i<std::size(small);++i)if(s==small[i])return 0x3b1+i;
     if(s.empty() || s.size()>24)return 0;
+    for(auto [name,ch]:other)if(s==name)return ch;
     if(s.ends_with("cyrillic")){
         s.remove_suffix(8);
         if(s.empty())return 0;
@@ -145,7 +162,6 @@ static U namedGlyph(S s) {
     }
     for(U i=0;i<std::size(punctuation);++i)if(s==punctuation[i])return 32+i;
     for(U i=0;i<std::size(latin);++i)if(s==latin[i])return 192+i;
-    for(auto [name,ch]:other)if(s==name)return ch;
     return 0;
 }
 struct FontCodes {

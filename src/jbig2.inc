@@ -477,7 +477,42 @@ Scene document(B b,bool embedded=false){
         check(painted);
         Output o{{},{},true,edge};
         o.init("JBIG2",p.w,p.h);
-        rows(o,[&](U x,U y){return gray(canvas.get(int(x),int(y))?0:255);});
+        const U w=p.w,h=p.h,n=std::max(w,h);
+        if(!edge||edge>1024||n<=edge){
+            o.allocate();
+            for(size_t i=0;i<canvas.bits.size();++i){
+                byte value=byte(canvas.bits[i]-1);
+                o.put(i,gray(value));
+            }
+        }else{
+            // Same rational pixel areas and rounding as OpaqueRows. Sum
+            // black coverage only once instead of expanding into four channels.
+            auto size=[&](U k){return std::max(1u,(k*edge+n/2)/n);};
+            const U tw=size(w),th=size(h),area=w*h;
+            o.im={tw,th,V(size_t(tw)*th*4,255)};
+            std::vector<U> coverage(tw);
+            for(U y=0;y<h;++y){
+                auto row=canvas.bits.data()+size_t(y)*w;
+                for(U top=y*th;top<(y+1)*th;){
+                    U j=top/h,end=std::min((j+1)*h,(y+1)*th);
+                    for(U i=0;i<tw;++i){
+                        U left=i*w,right=left+w,a=left/tw,b=(right-1)/tw;
+                        U black=row[a]*(std::min((a+1)*tw,right)-left);
+                        for(U x=a+1;x<b;++x)black+=row[x]*tw;
+                        if(b!=a)black+=row[b]*(right-b*tw);
+                        coverage[i]+=black*(end-top);
+                    }
+                    if(end==(j+1)*h){
+                        for(U i=0;i<tw;++i){
+                            auto white=std::uint64_t(area-coverage[i])*255;
+                            o.put(size_t(j)*tw+i,gray(byte((white+area/2)/area)));
+                            coverage[i]=0;
+                        }
+                    }
+                    top=end;
+                }
+            }
+        }
         return std::move(o.im);
     };
     return result;
