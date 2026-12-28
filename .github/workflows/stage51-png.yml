@@ -2,7 +2,7 @@ name: Stage 51 interleaved PNG file thumbnail timings
 on:
   push:
     branches: ['stage51-1.4.6']
-    paths: ['.github/workflows/stage51-png.yml']
+    paths: ['src/**','ports/macos-arm64/**','.github/workflows/stage51-png.yml']
 permissions:
   contents: read
 jobs:

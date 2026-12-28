@@ -53,7 +53,7 @@ template<class F>void post(dispatch_queue_t queue,F f){
 }
 template<class F>void main_thread(F f){post(dispatch_get_main_queue(),std::move(f));}
 using Picture=std::shared_ptr<std::remove_pointer_t<CGImageRef>>;
-template<class T,class Data>Picture make_picture(unsigned w,unsigned h,std::unique_ptr<Data> owner,const T* bytes,std::size_t count){
+template<class T,class Data>Picture make_picture(unsigned w,unsigned h,std::unique_ptr<Data> owner,const T* bytes,std::size_t count,bool opaque=false){
     constexpr bool hdr=std::is_same_v<T,float>;
     if(!w||!h||count!=4ull*w*h)throw std::runtime_error("Invalid surface");
     auto provider=CGDataProviderCreateWithData(owner.get(),bytes,count*sizeof(T),
@@ -62,17 +62,17 @@ template<class T,class Data>Picture make_picture(unsigned w,unsigned h,std::uniq
     owner.release();
     auto color=CGColorSpaceCreateWithName(hdr?kCGColorSpaceExtendedLinearSRGB:kCGColorSpaceSRGB);
     const unsigned flags=hdr?(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGBitmapFloatComponents)|unsigned(kCGImageAlphaLast)):
-        (unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaPremultipliedFirst));
+        (unsigned(kCGBitmapByteOrder32Little)|unsigned(opaque?kCGImageAlphaNoneSkipFirst:kCGImageAlphaPremultipliedFirst));
     auto image=CGImageCreate(w,h,sizeof(T)*8,sizeof(T)*32,w*4ull*sizeof(T),color,
         CGBitmapInfo(flags),provider,nullptr,true,kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);CGColorSpaceRelease(color);
     if(!image)throw std::runtime_error("Cannot create native surface");
     return Picture(image,CGImageRelease);
 }
-template<class T>Picture picture(unsigned w,unsigned h,std::vector<T>&& pixels){
+template<class T>Picture picture(unsigned w,unsigned h,std::vector<T>&& pixels,bool opaque=false){
     auto owner=std::make_unique<std::vector<T>>(std::move(pixels));
     const auto* data=owner->data();
     auto count=owner->size();
-    return make_picture(w,h,std::move(owner),data,count);
+    return make_picture(w,h,std::move(owner),data,count,opaque);
 }
 }

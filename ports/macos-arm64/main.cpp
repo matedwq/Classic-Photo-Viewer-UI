@@ -134,8 +134,9 @@ void draw(id,SEL,CGRect){
     }
 }
 Picture raster(Image im){
-    if(has_transparency(im))pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
-    return picture(im.width,im.height,std::move(im.pixels));
+    const bool alpha=has_transparency(im);
+    if(alpha)pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
+    return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
 Frame prepare(Media& m,bool advancing=false){
     const auto& im=m.frame();
@@ -186,7 +187,7 @@ Frame prepare(Media& m,bool advancing=false){
             }
             else {
                 auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
-                f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
+                f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size(),true);
             }
         }else if(!f.image)f.image=raster(std::move(m.still));
         m.still={};
@@ -225,21 +226,24 @@ void hint_next(const fs::path& p,std::stop_token stop){
     }
     close(fd);
 }
+float headroom(id screen){
+    // Use current display headroom when available. A newly attached layer
+    // can report unity until its first extended range frame is submitted.
+    const double potential=screen?send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue"):1.;
+    const double currentRange=potential>1?send<double>(screen,"maximumExtendedDynamicRangeColorComponentValue"):1.;
+    return potential>1?float(currentRange>1?currentRange:potential):0.f;
+}
 void open_file(fs::path path,int step=0,int pageStep=0){
     if(path.empty())return;
     auto& s=ui();
     if(pageStep&&(!s.media||s.busy||s.front.pages<=1))return;
     const auto ticket=++s.request;
     const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
-    const auto screen=send<id>(s.window,"screen");
-    // Use current display headroom when available. A newly attached layer
-    // can report unity until its first extended range frame is submitted.
-    const double potential=screen?send<double>(screen,"maximumPotentialExtendedDynamicRangeColorComponentValue"):1.;
-    const double currentRange=potential>1?send<double>(screen,"maximumExtendedDynamicRangeColorComponentValue"):1.;
-    const float edr=potential>1?float(currentRange>1?currentRange:potential):0.f;
-    s.busy=true;s.advancing=false;status("Opening…");++s.revision;s.refinement.request_stop();
+    const bool launching=!s.window;
+    const float edr=headroom(launching?send<id>(type("NSScreen"),"mainScreen"):send<id>(s.window,"screen"));
+    s.busy=true;s.advancing=false;if(s.status)status("Opening…");++s.revision;s.refinement.request_stop();
     s.opening.request_stop();s.opening=std::stop_source{};
-    post(s.worker,[path=std::move(path),step,pageStep,page,edr,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
+    post(s.worker,[path=std::move(path),step,pageStep,page,edr,launching,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
         try{
             fs::path following;
             if(step)path=adjacent(path,step,&following,stop);
@@ -249,8 +253,13 @@ void open_file(fs::path path,int step=0,int pageStep=0){
             if(stop.stop_requested()||ticket!=ui().request)return;
             auto next=prepare(*m);
             if(stop.stop_requested()||ticket!=ui().request)return;
-            main_thread([ticket,path,m=std::move(m),next=std::move(next)]()mutable{
+            main_thread([ticket,path,edr,launching,m=std::move(m),next=std::move(next)]()mutable{
                 auto& s=ui();if(ticket!=s.request)return;
+                // A restored window can be on a different HDR display.
+                if(launching&&edr!=headroom(send<id>(s.window,"screen"))){
+                    open_file(std::move(path));
+                    return;
+                }
                 s.busy=false;s.path=path;s.media=std::move(m);
                 show(std::move(next),true);
             });
@@ -671,6 +680,8 @@ void build(fs::path initial={}){
         post(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),[initial]{hint_next(initial,{});});
     auto& s=ui();
     s.app=send<id>(type("NSApplication"),"sharedApplication");
+    // Start decoding while AppKit creates the window, controls and menus.
+    if(!initial.empty())open_file(std::move(initial));
     send<BOOL>(s.app,"setActivationPolicy:",0L);
     auto cls=objc_allocateClassPair(objc_getClass("NSObject"),"CPVApplicationDelegate",0);
     method(cls,"application:openFile:",receive_file,"B@:@@");
@@ -709,10 +720,7 @@ void build(fs::path initial={}){
     send(root,"addSubview:",s.view);
     s.status=label(root,CGRectMake(94,14,238,20));
     send(s.status,"setAutoresizingMask:",0ul);
-    // The display and event target now exist. Overlap the first decode
-    // with toolbar construction, menu setup and AppKit activation.
-    if(initial.empty())status("Open or drop a photo");
-    else open_file(std::move(initial));
+    if(!s.front.image)status(s.busy?"Opening…":"Open or drop a photo");
     button(root,"Open…",Open,CGRectMake(8,8,82,31));
     for(auto [x,title,action]:std::initializer_list<std::tuple<int,const char*,long>>{
         {336,"−",ZoomOut},{385,"Fit",Fit},{434,"+",ZoomIn},{490,"◀",Previous},{539,"▶",Next},

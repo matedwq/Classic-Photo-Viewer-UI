@@ -1,4 +1,5 @@
 #include "heif_playback.hpp"
+#include "hevc_previous.hpp"
 #include "heif_direct.hpp"
 #include "bmff_track.hpp"
 #include "hevc_cabac.hpp"
@@ -341,6 +342,19 @@ struct Timeline {
                                 b,icc?&*icc:nullptr,workers);
     }
 };
+}
+void HevcPrevious::decode(const HevcPicture& pic){
+    if(pic.slices.empty())throw HeifUnsupported("Missing HEVC picture");
+    const auto& header=pic.slices.front().header;
+    if(header.type==2){
+        image=reconstruct_hevc_visible(pic);
+        field.clear();
+    }else{
+        if(!PredictivePicture::supported(pic,true) || header.reference_deltas.size()!=1 ||
+           header.reference_deltas[0]!=-1 || image.planes[0].samples.empty())
+            throw HeifUnsupported("Unsupported HEVC previous picture");
+        image=PredictivePicture(pic,image,this).decode();
+    }
 }
 Image decode_heif_prediction(B b,const HeifTyped& graph,std::uint32_t id,unsigned workers){
     const auto anchor=graph.graph.items.primary_id;

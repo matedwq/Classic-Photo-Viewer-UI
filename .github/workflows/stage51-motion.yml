@@ -2,7 +2,7 @@ name: Stage 51 release WebP, animation and PNG thumbnail timings
 on:
   push:
     branches: ['stage51-1.4.6']
-    paths: ['.github/workflows/stage51-motion.yml','tools/stage50_timing.cpp']
+    paths: ['src/**','ports/macos-arm64/**','.github/workflows/stage51-motion.yml','tools/stage50_timing.cpp']
 permissions:
   contents: read
 jobs:

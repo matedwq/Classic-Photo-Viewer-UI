@@ -77,6 +77,18 @@ struct Tree{
                 entry|=(le[sym-257]<<13)|(lb[sym-257]<<17);
             else if(alphabet<=32&&sym<30)
                 entry|=(de[sym]<<13)|(db[sym]<<17);
+            // On large row streams fold complete suffixes into the wide
+            // table. The fallback reader still needs bare code lengths.
+            if constexpr(N>512){
+                unsigned extra=(entry>>13)&15;
+                if(extra && n+extra<=bits){
+                    for(unsigned k=wire;k<N;k+=1u<<n){
+                        auto value=(entry>>17)+((k>>n)&((1u<<extra)-1));
+                        table[k]=(value<<17)|(sym<<4)|(n+extra);
+                    }
+                    continue;
+                }
+            }
             for(unsigned k=wire;k<N;k+=1u<<n)table[k]=entry;
         }
     }
@@ -173,7 +185,8 @@ template<class Output,std::size_t N> void tokens(Reader& r,const Tree& lit,const
             if(symbol==256){r.p+=used;return;}
             if(symbol>285)bad();
             const unsigned extra=(entry>>13)&15;
-            n=(entry>>17)+(unsigned(bits>>used)&((1u<<extra)-1));
+            n=entry>>17;
+            if(N<=512||extra)n+=unsigned(bits>>used)&((1u<<extra)-1);
             used+=extra;
             auto code=distances[(bits>>used)&(N-1)];
             r.p+=used;
@@ -181,7 +194,8 @@ template<class Output,std::size_t N> void tokens(Reader& r,const Tree& lit,const
                 if(!(code>>17))bad(); // reserved distance 30 or 31
                 used+=code&15;
                 const unsigned more=(code>>13)&15;
-                d=(code>>17)+(unsigned(bits>>used)&((1u<<more)-1));
+                d=code>>17;
+                if(N<=512||more)d+=unsigned(bits>>used)&((1u<<more)-1);
                 r.p+=(code&15)+more;
             }else{
                 d=dist.read(r);if(d>=30)bad();
@@ -591,6 +605,12 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             if(((n+15u)&~15u)<=end-pos&&!decode_policy.scalar){
                 auto* dst=buffer.data()+pos;
                 if(distance>=16){
+                    if(n<=32&&end-pos>=32){
+                        vst1q_u8(dst,vld1q_u8(dst-distance));
+                        vst1q_u8(dst+16,vld1q_u8(dst+16-distance));
+                        advance(n);
+                        return;
+                    }
                     unsigned i=0;
                     for(;i+64<=n;i+=64){
                         for(unsigned j=0;j<64;j+=16)
