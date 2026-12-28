@@ -1,0 +1,46 @@
+name: Stage 57 paired macOS 26 frame handoff
+on:
+  push:
+    branches: ['stage57-1.5.2']
+    paths: ['.github/workflows/stage57-surface.yml','tools/stage57_surface.cpp']
+permissions:
+  contents: read
+jobs:
+  surface:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Build the two native players on one Mac
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^26\.' system.txt
+          sysctl machdep.cpu.brand_string
+          for tree in new old; do
+            rev=$GITHUB_SHA
+            if test "$tree" = old; then rev=d4eac86ed829a012b5424dddd081cc237724b7df638f0db42a52949274323a5c; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" new/tools/stage57_surface.cpp \
+              "$tree/out"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -framework CoreGraphics -framework CoreFoundation -framework Foundation -o "$tree/probe"
+          done
+      - name: Alternate the players and match all six inputs
+        run: |
+          set -euo pipefail
+          for tree in old new new old new old old new old new new old new old old new; do
+            "./$tree/probe" >> "$tree.txt"
+          done
+          test "$(wc -l < old.txt)" -eq 288
+          diff <(cut -d' ' -f1-3 old.txt) <(cut -d' ' -f1-3 new.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: surface-macos-26
+          path: |
+            system.txt
+            old.txt
+            new.txt
