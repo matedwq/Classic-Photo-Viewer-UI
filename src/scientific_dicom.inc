@@ -79,6 +79,42 @@ Image medicalRle(B b, Plane p, U edge) {
     p.big = true;
     return render(p, pixels, edge);
 }
+// PS3.3 C.7.9.2 segmented palette data. Indirect segments are bounded
+// both by the declared LUT length and the number of visited instructions.
+void medicalPalette(B data,bool big,U depth,U component,std::vector<Pixel>& palette) {
+    check(!(data.size()&1));
+    auto word=[&](size_t at){return U(bits(data,at,2,big));};
+    U written=0,previous=0,visits=0;
+    auto emit=[&](U value){
+        check(written<palette.size() && value<1u<<depth);
+        palette[written++][component]=uint8_t(depth==16?(value+128)/257:value);
+        previous=value;
+    };
+    auto segments=[&](auto& self,size_t at,U count,bool indirect)->void{
+        for(U i=0;i<count;++i){
+            if(!indirect&&at==data.size())break;
+            check(++visits<=131072);
+            U code=word(at),n=word(at+2);
+            at+=4;
+            check(n);
+            if(code==0){
+                for(U j=0;j<n;++j,at+=2)emit(word(at));
+            }else if(code==1){
+                check(written);
+                auto begin=previous,end=word(at);at+=2;
+                for(U j=1;j<=n;++j)
+                    emit(U((Size(begin)*(n-j)+Size(end)*j+n/2)/n));
+            }else{
+                check(code==2 && !indirect && written);
+                Size off=word(at)+Size(word(at+2))*65536;at+=4;
+                check(!(off&1)&&off<data.size());
+                self(self,off,n,true);
+            }
+        }
+    };
+    segments(segments,0,UINT32_MAX,false);
+    check(written==palette.size());
+}
 Scene dicom(TiffInput input, B header, bool expanded = false) {
     Medical m{{header}};
     if (!expanded && header.size() >= 132 && text(header).substr(128, 4) == "DICM")
@@ -114,7 +150,10 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     }
     bool rle = syntax == "1.2.840.10008.1.2.5";
     bool encapsulated=syntax=="1.2.840.10008.1.2.1.98";
-    bool compressed = rle || encapsulated || syntax.starts_with("1.2.840.10008.1.2.4.");
+    const bool frameDeflate=syntax=="1.2.840.10008.1.2.8.1";
+    const bool jpegXL=syntax=="1.2.840.10008.1.2.4.110"||syntax=="1.2.840.10008.1.2.4.111"||
+                      syntax=="1.2.840.10008.1.2.4.112";
+    bool compressed = frameDeflate || rle || encapsulated || syntax.starts_with("1.2.840.10008.1.2.4.");
     m.b.big = syntax == "1.2.840.10008.1.2.2" || (syntax.empty() && !m.at && header[0] == 0 && header[1] == 8);
     check(compressed || m.b.big || syntax.empty() || syntax == "1.2.840.10008.1.2" || syntax == "1.2.840.10008.1.2.1");
     m.explicitVR = syntax.empty() ? (m.at + 6 <= header.size() && header[m.at + 4] >= 'A' && header[m.at + 4] <= 'Z' &&
@@ -124,7 +163,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     p.big = m.b.big;
     S photo;
     bool libido=false,acr=false;
-    B descriptors[3]{}, tables[3]{}, extended;
+    B descriptors[3]{}, tables[3]{}, segmented[3]{}, extended;
     S voi;
     double window = 0, center = nanValue;
     U width = 0, high = UINT32_MAX, length = 0;
@@ -156,6 +195,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         };
         U id = e.tag & 65535;
         if (id >= 0x1101 && id <= 0x1103) descriptors[id-0x1101] = v;
+        if (id >= 0x1221 && id <= 0x1223) segmented[id-0x1221] = v;
         if (id >= 0x1201 && id <= 0x1203) tables[id-0x1201] = v;
         switch (id) {
         case 2:
@@ -231,7 +271,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     p.offset = m.at;
     p.validate();
     if (photo == "PALETTE COLOR") {
-        check(p.channels == 1 && !compressed && (width == 8 || width == 16));
+        check(p.channels == 1 && (!compressed||rle||frameDeflate||encapsulated) && (width == 8 || width == 16));
         check(descriptors[0].size() == 6);
         U n = U(bits(descriptors[0],0,2,p.big));
         if (!n) n = 65536;
@@ -242,6 +282,11 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             check(std::ranges::equal(descriptors[0],descriptors[c]));
             U depth = U(bits(descriptors[c],4,2,p.big));
             check(depth==8 || depth==16);
+            if(!segmented[c].empty()){
+                check(tables[c].empty()&&depth==16);
+                medicalPalette(segmented[c],p.big,depth,2-c,*p.palette);
+                continue;
+            }
             bool words = tables[c].size()==2*n;
             check(words || (depth==8 && tables[c].size()==n+(n&1)));
             for (U i=0;i<n;++i) {
@@ -361,7 +406,11 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         if (!offsets.empty())
             boundary=frames.size()<p.count && bits(offsets,stride*frames.size(),stride)==pos-base;
         else if (p.count>1 && !frames.empty()) {
-            if (rle || encapsulated) boundary=true;
+            if (rle || encapsulated || frameDeflate) boundary=true;
+            else if(jpegXL){
+                auto marker=fetch(input,pos+8,std::min(12u,n),tmp);
+                boundary=text(marker).starts_with("\xff\x0a")||text(marker).substr(0,12)==S("\0\0\0\x0cJXL \r\n\x87\n",12);
+            }
             else {
                 // Empty basic offset table. A JPEG frame may span several
                 // fragments and only its final item ends in EOI (plus pad).
@@ -383,7 +432,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     Scene s{{"DICOM", p.w, p.h}};
     s.pages = input.read ? 1 : p.count;
     const auto layout = photo == "RGB" ? JpegZeroBased::RGB : JpegZeroBased::YCbCr;
-    s.draw = [input, p, rle, layout, encapsulated, frames = std::move(frames)](U i, U edge) {
+    s.draw = [input, p, rle, layout, encapsulated, frameDeflate, jpegXL, bitFrame=width==1, frames = std::move(frames)](U i, U edge) {
         V data, tmp;
         B b;
         const auto &parts=frames.at(i);
@@ -397,6 +446,21 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
             data.insert(data.end(), src.begin(), src.end());
         }
         if (!data.empty()) b=data;
+        if(frameDeflate){
+            check(p.bytesPerPlane()<=pack::limit);
+            V raw;
+            try{raw=deflate::inflate_raw_bounded(b,p.bytesPerPlane());}
+            catch(const std::runtime_error&){
+                if(b.empty()||b.back()!=0)throw;
+                raw=deflate::inflate_raw_bounded(b.first(b.size()-1),p.bytesPerPlane());
+            }
+            if(bitFrame){
+                check(p.channels==1 && raw.size()==(p.bytesPerPlane()+7)/8);
+                raw.resize(p.bytesPerPlane());
+                for(size_t j=raw.size();j--;)raw[j]=(raw[j/8]>>(j%8))&1;
+            }
+            return render(p,raw,edge);
+        }
         if (encapsulated) {
             auto size=p.bytesPerPlane();
             check(b.size()==size || ((size&1) && b.size()==size+1));
@@ -409,6 +473,29 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
                 for(U k=0;k<3;++k)im.pixels[j+k]^=255;
             return im;
         };
+        if(jpegXL){
+            // Validate the complete codestream first. Only strip a single
+            // DICOM padding byte when the complete fragment was rejected.
+            JxlInfo header;
+            try{header=jxl_info(b);}
+            catch(const std::runtime_error&){
+                if(b.empty()||b.back()!=0||(b.size()&1))throw;
+                b=b.first(b.size()-1);
+                header=jxl_info(b);
+            }
+            check(!header.animated && header.orientation==1 && header.width==p.w && header.height==p.h);
+            if(p.channels==1){
+                // Preserve stored sample bits, including the sign bit, until
+                // the modality transform and VOI window have been applied.
+                check(p.bytes<=2 && (header.depth==8*p.bytes||(!p.shift&&header.depth==p.precision)));
+                auto samples=jxl_sensor(b,p.w,p.h,1,header.depth);
+                if(p.bytes==2)return render(p,B(reinterpret_cast<const uint8_t*>(samples.data()),2*samples.size()),edge);
+                V narrow(samples.begin(),samples.end());
+                return render(p,narrow,edge);
+            }
+            check(p.channels==3&&!header.gray&&!header.alpha);
+            return decode_jxl(b);
+        }
         if (has_j2k_signature(b)) {
             if (b.back() == 0)
                 b = b.first(b.size() - 1);

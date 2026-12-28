@@ -63,8 +63,8 @@ struct Frame {
             if(plane.count==1||!plane.planar||plane.channels==1)
                 return render(plane,samples.subspan(page*single,single),edge);
             V interleaved(single);
-            const Size channel=single/plane.channels;
-            for(U c=0;c<plane.channels;++c)
+            const Size channel=single/(plane.complex?plane.channels/2:plane.channels);
+            for(U c=0;c<(plane.complex?plane.channels/2:plane.channels);++c)
                 std::memcpy(interleaved.data()+c*channel,samples.data()+(c*plane.count+page)*channel,channel);
             return render(plane,interleaved,edge);
         };
@@ -77,7 +77,7 @@ struct Frame {
         V stored,decoded;
         if(input.read&&plane.count>1&&codec.empty()&&inlineData.empty()){
             V slice(single);
-            const U channels=plane.planar?plane.channels:1u;
+            const U channels=plane.planar?(plane.complex?plane.channels/2:plane.channels):1u;
             const auto stride=single/channels;
             for(U c=0;c<channels;++c)
                 input.read(input.context,plane.offset+(c*plane.count+page)*stride,
@@ -202,10 +202,17 @@ Frame image(S attrs,S body,Size first,Size total,S dataTag={}){
         p.bytes=depth/8;
         p.lo=0;p.hi=std::ldexp(1.,int(depth))-1.;
     }else{
-        check(type=="Float32"||type=="Float64");
+        p.complex=type=="Complex32"||type=="Complex64";
+        check(p.complex||type=="Float32"||type=="Float64");
+        if(p.complex){
+            // A complex sample consists of adjacent real and imaginary
+            // scalars, even when its colour channels occupy separate planes.
+            check(p.channels==1||p.channels==3);
+            p.channels*=2;
+        }
         p.kind=Kind::floating;
-        p.bytes=type=="Float32"?4:8;
-        p.lo=0;p.hi=1;
+        p.bytes=type.ends_with("32")?4:8;
+        if(!p.complex){p.lo=0;p.hi=1;}
         auto bounds=attr(attrs,"bounds");
         if(!bounds.empty()){
             p.lo=number<double>(next(bounds,":"));p.hi=number<double>(bounds);

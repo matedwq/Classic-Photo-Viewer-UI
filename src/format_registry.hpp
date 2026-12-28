@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,247> registered_formats{{
+inline constexpr std::array<RegisteredFormat,248> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -260,6 +260,7 @@ inline constexpr std::array<RegisteredFormat,247> registered_formats{{
     {L".sketch",L"application/vnd.sketch",L"Sketch preview",true},
     {L".pxm",L"image/x-pixelmator",L"Pixelmator preview",true},
     {L".pxd",L"image/x-pixelmator-pro",L"Pixelmator Pro preview",true},
+    {L".nd2",L"image/x-nikon-nd2",L"Nikon microscopy",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     constexpr auto bucket=[](std::wstring_view ext){

@@ -677,20 +677,20 @@ void dds(B b, Output &o) {
             snorm = dx == 81 || dx == 84;
             check((le(b, 132) == 3 || le(b,132)==4 || !le(b, 132)) && (le(b, 144) & 7) != 2);
             if (dx==6) codec={texture::RGB32F};
-            else if (dx==13) codec={texture::RGBA16S};
-            else if (dx==31) codec={texture::RGBA8S};
-            else if (dx==37) codec={texture::RG16S};
-            else if (dx==51) codec={texture::RG8S};
-            else if (dx==58) codec={texture::R16S};
+            else if (dx==13||dx==14) codec={texture::RGBA16S};
+            else if (dx==31||dx==32) codec={texture::RGBA8S};
+            else if (dx==37||dx==38) codec={texture::RG16S};
+            else if (dx==51||dx==52) codec={texture::RG8S};
+            else if (dx==58||dx==59) codec={texture::R16S};
             else if (dx==63) codec={texture::S8};
             else if (dx==85) codec={texture::R565};
             else if (dx==86) codec={texture::B5551};
             else if (dx==115) codec={texture::B4444};
-            else if (dx==11) codec={texture::U16x4};
+            else if (dx==11||dx==12) codec={texture::U16x4};
             else if (dx==16) codec={texture::RG32F};
             else if (dx==34) codec={texture::RG16F};
-            else if (dx==35) codec={texture::RG16};
-            else if (dx==24) codec={texture::RGB10};
+            else if (dx==35||dx==36) codec={texture::RG16};
+            else if (dx==24||dx==25) codec={texture::RGB10};
             else if (dx==26) codec={texture::F11};
             else if (dx==41) codec={texture::H32};
             else if (dx==54) codec={texture::H16};
@@ -699,7 +699,7 @@ void dds(B b, Output &o) {
                 codec = {texture::F32};
             else if (dx == 10)
                 codec = {texture::F16};
-            else if (dx == 49)
+            else if (dx == 49 || dx == 50)
                 codec = {texture::RG};
             else if (dx == 57 || dx == 56)
                 codec = {texture::U16};
@@ -727,11 +727,11 @@ void dds(B b, Output &o) {
             } else if (dx >= 97 && dx <= 99)
                 bc = 7;
             else {
-                check(dx == 28 || dx == 29 || dx == 87 || dx == 91 || dx == 88 || dx == 93);
+                check(dx == 28 || dx == 29 || dx == 30 || dx == 87 || dx == 91 || dx == 88 || dx == 93);
                 bits = 32;
-                masks[0] = dx < 30 ? 0xff0000 : 255;
+                masks[0] = dx <= 30 ? 0xff0000 : 255;
                 masks[1] = 0xff00;
-                masks[2] = dx < 30 ? 255 : 0xff0000;
+                masks[2] = dx <= 30 ? 255 : 0xff0000;
                 masks[3] = (dx == 88 || dx == 93) ? 0 : 0xff000000;
             }
         } else if (is(code, "AS")) {

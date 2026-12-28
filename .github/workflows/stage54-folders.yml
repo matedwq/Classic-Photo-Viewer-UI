@@ -1,0 +1,68 @@
+name: Stage 54 Large folder selection
+on:
+  push:
+    branches: ['stage54-1.4.9']
+    paths: ['.github/workflows/stage54-folders.yml','tools/stage53_folder.cpp']
+permissions:
+  contents: read
+jobs:
+  folders:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Compare selection and verify wrap and change notification
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 60db9b5899bde0a06175455a0a7d342387242fab88800b6d66c50c9fde64fe5f
+          git -C old checkout --detach FETCH_HEAD
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cat > CMakeLists.txt <<'CM'
+          cmake_minimum_required(VERSION 3.23)
+          project(folder_test LANGUAGES CXX)
+          foreach(name IN ITEMS before after)
+            add_executable(${name} tools/stage53_folder.cpp)
+            target_compile_features(${name} PRIVATE cxx_std_23)
+            target_compile_options(${name} PRIVATE /utf-8 /EHsc)
+            target_compile_definitions(${name} PRIVATE UNICODE _UNICODE)
+          endforeach()
+          target_include_directories(before PRIVATE old/src)
+          target_include_directories(after PRIVATE src)
+          CM
+            cmake -S . -B build -A ${{ matrix.arch }} -T v143
+            cmake --build build --config Release
+            bin=build/Release
+          else
+            test "$(uname -m)" = arm64
+            for pair in old:before .:after; do
+              path=${pair%:*}
+              xcrun clang++ -std=c++23 -fexperimental-library -O3 -arch arm64 -fblocks \
+                 -I"$path/src" -I"$path/ports/macos-arm64" tools/stage53_folder.cpp -o "${pair#*:}"
+            done
+            bin=.
+          fi
+          for version in before after after before; do
+            "$bin/$version" > step.txt
+            test "$(wc -l < step.txt)" -eq 44
+            tail -1 step.txt | grep -q PASS
+            sed "s/^/$version /" step.txt >> folders.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folders-${{ matrix.os }}
+          path: folders.txt
+          if-no-files-found: error

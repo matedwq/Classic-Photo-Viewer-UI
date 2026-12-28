@@ -26,9 +26,13 @@ SVG and SVGZ run offline with scripts and remote resources disabled. The rendere
 
 ## Scientific images and textures
 
-Open monolithic XISF 1.0 grayscale and RGB images with inline, embedded or attached samples and page through multidimensional arrays. LZ4, LZ4HC, zlib and Zstandard blocks can use byte shuffling and multiple subblocks. Shell thumbnails can read uncompressed single-plane UInt16 grayscale attachments in strips or use a stored preview. Large files and individual planes remain subject to memory and pixel limits. Inspect spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. JPEG-LS includes integral component subsampling with separate or line-interleaved scans. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
+Open Nikon ND2 microscopy stacks and browse the frames and channels with Page Up and Page Down. The viewer reads legacy JPEG 2000 stacks, uncompressed planes and lossless zlib frames with XML or binary attributes. Separate acquisition channels appear as grayscale pages. Colour camera planes use their stored BGR values. The viewer does not reproduce instrument-specific overlays or calibrated scientific displays.
+
+Open monolithic XISF 1.0 grayscale and RGB images with inline, embedded or attached samples and page through multidimensional arrays. LZ4, LZ4HC, zlib and Zstandard blocks can use byte shuffling and multiple subblocks. Shell thumbnails can read uncompressed single-plane UInt16 grayscale attachments in strips or use a stored preview. Large files and individual planes remain subject to memory and pixel limits. Inspect complex XISF magnitudes, tiled FITS spectra, PLIO masks, selected Rice-compressed floating point images, spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. JPEG-LS includes integral component subsampling with separate or line-interleaved scans. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
 
 Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices in KTX2 and Basis images with different mip chains. ECW, MrSID and WSQ are unsupported.
+
+DICOM supports selected JPEG XL frames, per-frame Deflate, RLE palette images and segmented colour lookup tables. The viewer is intended for inspection only. It is unsuitable for clinical diagnosis. DDS integer surfaces and signed or unsigned KTX RGB layouts are displayed as 8-bit colour.
 
 ## Layered artwork
 

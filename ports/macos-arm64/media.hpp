@@ -86,7 +86,10 @@ inline Bytes read_image(const fs::path& path,std::stop_token stop){
     if(!length||length>science::xisf_limit)throw std::runtime_error("File outside the viewer input limit");
     if(length>(256ull<<20)){
         std::uint8_t head[8];
-        if(stream.read(head).bytes!=8||!science::xisf_header(head))
+        std::uint8_t footer[40];
+        if(stream.read(head).bytes!=8||(!science::xisf_header(head)&&
+           (!stream.seek(length-40)||stream.read(footer).bytes!=40||
+            !science::nd_footer(footer,science::nd_legacy_head(head)))))
             throw std::runtime_error("File outside the viewer input limit");
         stream.rewind();
     }
@@ -103,6 +106,7 @@ inline Bytes read_image(const fs::path& path,std::stop_token stop){
     }
     std::uint8_t extra;
     if(stream.read({&extra,1}).bytes)throw std::runtime_error("File changed");
+    if(!science::within_viewer_limit(data))throw std::runtime_error("File outside the viewer input limit");
     return data;
 }
 inline Bytes read_file(const fs::path& path){return read_image(path,{});}
