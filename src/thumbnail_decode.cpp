@@ -195,6 +195,8 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
         }else if(marker==0xc0||marker==0xc1||marker==0xc2||marker==0xc9||marker==0xca){
             if(result.width||payload.size()<6||(payload[0]!=8&&(payload[0]!=12||marker==0xc0)))invalid("Thumbnail JPEG frame");
             result.height=u16(payload,1,false);result.width=u16(payload,3,false);
+            if(!result.height&&standalone&&marker<=0xc2)
+                result.height=jpeg_scan_lines(bytes.subspan(p));
             result.baseline=marker==0xc0;
             result.progressive=standalone&&marker==0xc2&&payload[0]==8&&
                 (payload[5]==1||payload[5]==3);
@@ -746,8 +748,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.source_width=u32(bytes,16,false);info.source_height=png_display_height(bytes);
         const bool animated=has_apng_control(bytes);
         const bool large=!animated&&U(info.source_width)*info.source_height>16ULL*1024*1024;
+        const auto maxPng=limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels
+            ?std::min<std::uint64_t>(128ull<<20,limits.decode_work_pixels):limits.jpeg_coded_pixels;
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
-            large?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
+            large?maxPng:limits.source_pixels,limits),limits);
         bool have_exif=false,transparency=false;unsigned chunks=0;
         for(std::size_t p=8;p<bytes.size();){
             if(++chunks>limits.metadata_entries)budget("Thumbnail PNG chunk budget");

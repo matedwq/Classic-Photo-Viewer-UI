@@ -1,6 +1,7 @@
 #pragma once
 #include "bmp.hpp"
 #include <functional>
+#include <memory>
 namespace cpv {
 // IEEE CRC shared by PNG, APNG and local scene containers.
 std::uint32_t image_crc32(std::span<const std::uint8_t> data) noexcept;
@@ -11,6 +12,8 @@ bool has_png_signature(std::span<const std::uint8_t> bytes) noexcept;
 unsigned png_display_height(std::span<const std::uint8_t> bytes);
 // Recovered images contain complete rows, or complete Adam7 scanlines.
 struct PngDisplay{Image image;bool partial;bool embedded=false;bool knownOpaque=false;};
+struct PhotoDetail;
+PngDisplay open_png_view(std::vector<std::uint8_t>& input,std::shared_ptr<const PhotoDetail>& detail);
 PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
 // APNG validates the source chunks and supplies the concatenated frame
 // stream separately. The small PNG envelope contains a single empty IDAT.

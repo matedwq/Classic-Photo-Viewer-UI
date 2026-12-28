@@ -191,6 +191,7 @@ Jpeg inspect_jpeg(Bytes b) {
             default:j.coding="OTHER";break;
             }
             j.precision=b[p+2];j.height=word(p+3);j.width=word(p+5);j.channels=b[p+7];
+            if(!j.height&&(m==192||m==193||m==194))j.height=jpeg_scan_lines(b.subspan(p+n));
             if (n!=8+3*j.channels) {j.structure="BAD_FRAME_LENGTH";break;}
             if (j.channels==1) j.sampling="GRAY";
             if (j.channels==3 && b[p+12]==17 && b[p+15]==17) {
@@ -253,7 +254,7 @@ struct Result {
     Jpeg jpeg;
     unsigned pages{};
     Text stage{};
-    Text profile="UNKNOWN",compression="UNKNOWN";
+    Text profile="UNKNOWN",compression="UNKNOWN",layout,thumbResult;
     unsigned depth{},checked{};
     Text unit="IMAGE",detail="NOT_RUN";
     std::uint64_t viewer_us{},thumb_us{},detail_us{};
@@ -292,6 +293,7 @@ void coding(Bytes b,Result& r){
         else if(r.jpeg.dht)r.compression="HUFFMAN";
     }else if((r.format=="PNG"||r.format=="APNG")&&b.size()>=33){
         if(b[26]==0)r.compression="DEFLATE";
+        if(b[28]<2)r.layout=b[28]?"ADAM7":"ROWS";
         switch(b[24]){case 1:case 2:case 4:case 8:case 16:r.depth=b[24];}
         switch(b[25]){
         case 0:r.profile="GRAY";break;
@@ -318,7 +320,9 @@ void coding(Bytes b,Result& r){
         case 3:r.profile="PALETTE";break;
         case 5:r.profile="SEPARATED";break;
         case 6:r.profile="YCBCR";break;
-        case 8:r.profile="LAB";break;
+        case 8:r.profile="CIELAB";break;
+        case 9:r.profile="ICCLAB";break;
+        case 10:r.profile="ITULAB";break;
         }
         switch(t.compression){
         case 1:r.compression="NONE";break;
@@ -348,18 +352,40 @@ void coding(Bytes b,Result& r){
             }
         }
     }else if(r.format=="GIF"){
+        r.layout=b[4]=='9'?"GIF89A":"GIF87A";
         r.compression="LZW";
         r.profile="INDEXED";
     }else if(r.format=="JPEG XL"){
         r.compression="JPEG_XL";
-    }else if(r.format=="BMP"&&b.size()>=34&&b[14]==40&&b[15]==0&&b[16]==0&&b[17]==0){
-        r.profile="BITMAPINFOHEADER";
-        if(!b[31]&&!b[32]&&!b[33]){
-            switch(b[30]){
+    }else if(r.format=="BMP"||r.format=="DIB"){
+        const unsigned offset=r.format=="DIB"?0:b.size()>=2&&b[1]=='A'?28:14;
+        if(offset>b.size()||b.size()-offset<12)return;
+        b=b.subspan(offset);
+        if(b[1]||b[2]||b[3]||b.size()<b[0])return;
+        switch(b[0]){
+        case 12:r.profile="CORE";break;
+        case 16:case 64:r.profile="OS2";break;
+        case 40:r.profile="BITMAPINFOHEADER";break;
+        case 52:case 56:r.profile="BITFIELDS";break;
+        case 108:r.profile="V4";break;
+        case 124:r.profile="V5";break;
+        default:return;
+        }
+        r.layout=b[0]!=12&&(b[11]&128)?"TOP_DOWN":"BOTTOM_UP";
+        const unsigned pos=b[0]==12?10:14;
+        if(!b[pos+1])switch(b[pos]){
+            case 1:case 2:case 4:case 8:case 16:case 24:case 32:case 64:r.depth=b[pos];
+        }
+        if(b[0]<=16)r.compression="NONE";
+        else if(!b[17]&&!b[18]&&!b[19]){
+            switch(b[16]){
             case 0:r.compression="NONE";break;
             case 1:r.compression="RLE8";break;
             case 2:r.compression="RLE4";break;
             case 3:r.compression="BITFIELDS";break;
+            case 4:r.compression=b[0]==64?"RLE24":"JPEG";break;
+            case 5:r.compression="PNG";break;
+            case 6:r.compression="ALPHA_BITFIELDS";break;
             }
         }
     }
@@ -420,13 +446,18 @@ void first_image(Bytes b, Result& r) {
         catch(const std::runtime_error&){accept(decode_apng_default(b),"POSTER");}
     } else if (has_png_signature(b)) {
         auto d=decode_png_for_display(b);
-        accept(d.image,d.partial?"PARTIAL":d.embedded?"EMBEDDED":"OK");
+        const bool overview=b.size()>=24&&png_display_height(b)>d.image.height;
+        accept(d.image,d.embedded?"EMBEDDED":d.partial?"PARTIAL":overview?"PREVIEW":"OK");
     } else if (has_gif_signature(b)) {
         GifPlayback player(decode_gif_for_display(b,partial));
         accept(player.image(),partial?"PARTIAL":"OK");
     } else if (has_webp_signature(b)) {
         const auto d=parse_webp_for_display(b,true);
-        if (d.animated) accept(WebpPlayback(prepare_webp_playback(b)).image(),d.partial?"PARTIAL":"OK");
+        if (d.animated){
+            auto playback=prepare_webp_playback(b);
+            partial=playback.partial;
+            accept(WebpPlayback(std::move(playback)).image(),partial?"PARTIAL":"OK");
+        }
         else {
             auto image=decode_webp_still_for_display(b,d.frames.front(),partial);
             accept(image,partial?"PARTIAL":"OK");
@@ -491,9 +522,11 @@ void check_all(Bytes b,Result& r,const Progress& progress){
     }else if(has_gif_signature(b)){
         bool partial=false;
         frames(GifPlayback(decode_gif_for_display(b,partial)));
+        if(partial&&r.detail=="OK")r.detail="PARTIAL";
     }else if(has_apng_control(b)){
         bool partial=false;
         frames(ApngPlayback(decode_apng_for_display(b,partial)));
+        if(partial&&r.detail=="OK")r.detail="PARTIAL";
     }else if(has_webp_signature(b)&&parse_webp_for_display(b,true).animated){
         auto webp=prepare_webp_playback(b);
         if(webp.partial)r.detail="PARTIAL";
@@ -577,6 +610,8 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
     try {
         source.rewind();
         auto t=decode_thumbnail_stream(source,256);
+        if(t.info.path.contains("partial"))r.thumbResult="PARTIAL";
+        else if(t.info.path.contains("preview"))r.thumbResult="PREVIEW";
         if (r.format=="UNKNOWN") r.format=format_token(t.info.format);
         if (t.bitmap.width && t.bitmap.height && std::max(t.bitmap.width,t.bitmap.height)<=256)
             r.thumb="OK";
@@ -604,6 +639,23 @@ void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view
     else for (auto c : registered_ext) out<<static_cast<char>(c);
     out<<"\r\nDetected: "<<r.format<<"\r\n";
     out<<"Profile: "<<r.profile<<"\r\nCompression: "<<r.compression<<"\r\n";
+    // Only registered aliases and the fixed decoder vocabulary are used.
+    // Never include the actual extension of an unregistered file.
+    if(!registered_ext.empty()&&r.format!="UNKNOWN"){
+        const auto e=registered_ext;
+        const bool known=r.format=="JPEG"||r.format=="BMP"||r.format=="DIB"||
+            r.format=="PNG"||r.format=="APNG"||r.format=="GIF"||r.format=="WebP"||r.format=="TIFF";
+        if(known){
+            const bool match=r.format=="JPEG"?(e==L".jpg"||e==L".jpeg"||e==L".jfif"||e==L".jpe"||e==L".jif"||e==L".jfi"):
+                r.format=="PNG"||r.format=="APNG"?(e==L".png"||e==L".apng"):
+                r.format=="GIF"?e==L".gif":r.format=="WebP"?e==L".webp":
+                r.format=="TIFF"?(e==L".tif"||e==L".tiff"||e==L".btf"||e==L".tf8"||e==L".bigtiff"):
+                (e==L".bmp"||e==L".dib");
+            out<<"Extension matches signature: "<<(match?"YES":"NO")<<"\r\n";
+        }
+    }
+    if(!r.layout.empty())out<<"Layout: "<<r.layout<<"\r\n";
+    if(!r.thumbResult.empty())out<<"Thumbnail recovery: "<<r.thumbResult<<"\r\n";
     if(r.depth)out<<"Sample bits: "<<r.depth<<"\r\n";
     if (!r.stage.empty()) {
         out<<"Scene stage: "<<r.stage<<"\r\n";

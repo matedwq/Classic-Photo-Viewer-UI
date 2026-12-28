@@ -516,7 +516,7 @@ struct RowFlight {
 #endif
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
                        [[maybe_unused]] bool allowWorker){
-    if(!stride||stride>1024*1024||!rows||rows>257u*1024*1024/stride||!row)bad();
+    if(!stride||stride>1024*1024||!rows||rows>513u*1024*1024/stride||!row)bad();
     struct Sink{
         const std::function<void(View)>& emit;
         // The completed scanlines double as LZ history. Move the last

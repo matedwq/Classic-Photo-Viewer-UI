@@ -69,13 +69,18 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
     if(!w||!h||pixels>64ull*1024*1024||
        (!indexed&&depth!=16&&depth!=24&&depth!=32&&depth!=64)||
        (compression&&!rle&&!fields))fail();
-    if(!rle && stride*(h-1)+rowBytes>b.size()-offset){
+    const bool shortened=!rle&&stride*(h-1)+rowBytes>b.size()-offset;
+    if(shortened){
         // A truncated BI_RGB file can still carry complete pixels. Keep
         // the declared origin, row order and canvas. Missing pixels stay
         // transparent, including any incomplete final BGR triple.
         const auto available=b.size()-offset;
-        if(!recovery||base||dib<40||compression||depth!=24||available<rowBytes||
+        if(!recovery||base||dib<40||(compression&&!fields)||available<rowBytes||
            u32(2)!=offset+stride*h||(u32(34)&&u32(34)!=stride*h))fail();
+        *recovery=true;
+    }
+    if(shortened&&depth==24){
+        const auto available=b.size()-offset;
         Image out{w,h,std::vector<std::uint8_t>(std::size_t(pixels)*4)};
         const auto lines=unsigned((available+stride-1)/stride);
         auto expand=[&](unsigned begin,unsigned end){
@@ -91,7 +96,6 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
         else
 #endif
         expand(0,lines);
-        *recovery=true;
         return out;
     }
     if(recovery&&!base&&dib==40&&depth==8&&compression==1&&!top&&
@@ -182,6 +186,15 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
         unsigned x=0,y=0;
         auto get=[&]() -> unsigned {if(pos>=b.size())fail();return b[pos++];};
         for(;;){
+            // At a command boundary, an interrupted RLE stream may have
+            // whole rows. Leave the unencoded remainder transparent.
+            if(recovery&&!os2&&hasIndex&&b.size()-pos<2&&(y||x==w)){
+                const auto done=y+unsigned(x==w&&y<h);
+                const auto boundary=std::size_t(top?done:h-done)*w*4;
+                if(top)std::fill(out.pixels.begin()+boundary,out.pixels.end(),0);
+                else std::fill(out.pixels.begin(),out.pixels.begin()+boundary,0);
+                *recovery=true;return out;
+            }
             unsigned n=get(),value=get();
             if(!n&&value==1){
                 if(recovery&&*recovery&&!hasIndex)fail();
@@ -248,6 +261,8 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
     for(unsigned y=0;y<h;++y){
         const auto row=offset+static_cast<std::size_t>(stride*(top?y:h-1-y));
         auto* dst=out.pixels.data()+std::size_t(y)*w*4;
+        if(row>=b.size())continue;
+        const auto complete=unsigned(std::min<std::uint64_t>(w,8ull*(b.size()-row)/depth));
         if(depth==64){
             // OS/2 and GDI+ s2.13 linear BGRA, including signed headroom.
             static const auto srgb=[]{
@@ -258,7 +273,7 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
                 }
                 return table;
             }();
-            for(unsigned x=0;x<w;++x,dst+=4)for(unsigned k=0;k<4;++k){
+            for(unsigned x=0;x<complete;++x,dst+=4)for(unsigned k=0;k<4;++k){
                 auto v=u16(row+8*x+2*k);
                 v=(v&32768)?0:std::min(v,8192u);
                 dst[k]=k==3?std::uint8_t((v*255+4096)/8192):srgb[v];
@@ -270,7 +285,7 @@ static Image read_bmp(std::span<const std::uint8_t> b,bool* recovery) {
             pixel_ops::expand24(src,dst,w,false);
             continue;
         }
-        for(unsigned x=0;x<w;++x,dst+=4){
+        for(unsigned x=0;x<complete;++x,dst+=4){
             if(indexed){
                 unsigned bit=x*depth;
                 set(std::size_t(y)*w+x,(b[row+bit/8]>>(8-depth-bit%8))&((1u<<depth)-1));

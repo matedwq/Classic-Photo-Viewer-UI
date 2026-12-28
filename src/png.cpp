@@ -5,6 +5,7 @@
 #include <cstring>
 #include "decode_policy.hpp"
 #include "png.hpp"
+#include "photo_detail.hpp"
 #include "professional.hpp"
 #ifdef CPV_PIXEL_OPS
 #include "professional_internal.hpp"
@@ -260,7 +261,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         if(!header&&t!=0x49484452u)bad();
         if(idat&&t!=0x49444154u)closed=true;
         switch(t){
-        case 0x49484452u:
+        case 0x49484452u:{
             if(header||n!=13)bad();
             w=be32(payload,0);h=recover?png_display_height(b):be32(payload,4);depth=payload[8];color=payload[9];
             interlace=payload[12];
@@ -275,11 +276,14 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             }
             maximum=(1u<<depth)-1;
             // x64 size_t; PNG dimensions are bounded before products.
-            if(h>pack::limit/w)bad();
+            // The higher pixel limit is available only to bounded row sinks
+            // or reductions. It never enables a full-size BGRA allocation.
+            const bool bounded=display&&!interlace&&!recover&&(edge||sink);
+            if(h>(bounded?(128ull<<20):pack::limit)/w)bad();
             large=w*h>pack::limit/4;
             if(large&&(!display||interlace||recover||w>65536||h>65536))bad();
             filterBpp=(channels*depth+7)/8;
-            header=true;break;
+            header=true;break;}
         case 0x63494350u:
 #ifdef CPV_PIXEL_OPS
             if(!idat&&supportedCicp(payload))cicp=payload;
@@ -345,7 +349,8 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         pass.w=(w-pass.x+pass.dx-1)/pass.dx;
         pass.h=(h-pass.y+pass.dy-1)/pass.dy;
         pass.row=(pass.w*channels*depth+7)/8;
-        const std::size_t budget=display&&!interlace&&!recover?257u*1024*1024:pack::limit;
+        const std::size_t budget=display&&!interlace&&!recover?
+            (edge||sink?513u:257u)*1024*1024:pack::limit;
         if(pass.row>=budget||pass.h>(budget-expected)/(pass.row+1))bad();
         expected+=pass.h*(pass.row+1);
     }
@@ -381,11 +386,11 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         }
         Bytes().swap(joined);
     }
-    if(edge&&(!streaming||edge>1024))bad();
+    if(edge&&(!streaming||edge>(w*h>pack::limit?4096u:1024u)))bad();
     const auto maxAxis=std::max(w,h);
     auto scaleAxis=[&](std::size_t n){return unsigned(edge?std::max<std::size_t>(1,(n*edge+maxAxis/2)/maxAxis):n);};
     Image image{scaleAxis(w),scaleAxis(h),{}};
-    if(!sink)image.pixels.resize(std::size_t(image.width)*image.height*4);
+    if(!sink||edge)image.pixels.resize(std::size_t(image.width)*image.height*4);
     // An intact RGB or grayscale PNG without a transparency key writes
     // alpha 255 throughout. Only expose this hint after a successful parse.
     if(opaque)*opaque=!transparent&&(color==0||color==2);
@@ -681,7 +686,13 @@ static Image embedded_strip(View b){
     }
     bad();
 }
+#include "png_detail.inc"
 PngDisplay decode_png_for_display(View b){
+    if(panorama_png(b)){
+        bool opaque=false;
+        auto overview=parse_png(b,false,true,4096,false,nullptr,nullptr,{},nullptr,&opaque);
+        return {std::move(overview),false,false,opaque};
+    }
     try{
         bool opaque=false;
         auto image=parse_png(b,false,true,0,false,nullptr,nullptr,{},nullptr,&opaque);
