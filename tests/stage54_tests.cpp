@@ -127,6 +127,11 @@ void animation(){
     for(unsigned i=2;i<14;++i)expect(play.advance()&&play.image().pixels[0]==i%4,"GIF loop");
     expect(first->pixels[0]==0&&next->pixels[0]==1,"immutable indexed surfaces");
 
+#ifdef __APPLE__
+    auto saved=play.indexed_surface();
+    for(int i=0;i<4;++i)expect(play.advance(),"GIF repeated advance");
+    expect(saved&&saved==play.indexed_surface(),"retained GIF cycle");
+#endif
     ApngCanvas canvas(259,1);
     ApngFrame f;f.image={259,1,Bytes(259*4,255)};
     canvas.show(f);f.blend=ApngBlend::over;
