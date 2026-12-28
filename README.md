@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.4.8 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.4.9 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.4.0
 
-[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance. [Stage 48](docs/STAGE_48.md) covers large progressive JPEGs, row recovery, animations and JPEG XL. [Stage 49](docs/STAGE_49.md) covers camera sensor modes, Capture One EIP and PNG performance on Apple silicon. [Stage 50](docs/STAGE_50.md) covers RAW colour, HDR checks, PDF support, damaged image recovery and WebP, animation and thumbnail performance on Apple silicon. [Stage 51](docs/STAGE_51.md) covers SVG timelines, Lottie, TGS, FLIF, BPG, MNG and measurements of startup and PNG thumbnails on Apple silicon. [Stage 52](docs/STAGE_52.md) covers layered artwork, six new image extensions and first display after launch on Apple silicon. [Stage 53](docs/STAGE_53.md) covers document rendering, bilevel scans, hatches, zoom detail, HEIC and JPEG XL performance.
+[Stages 46–55](docs/ROADMAP_AFTER_1.4.0.md) cover 1.4.1 through 1.5.0 on all three platforms. [Stage 46](docs/STAGE_46.md) covers HEIC, HEIF playback and Apple silicon PNG thumbnails. [Stage 47](docs/STAGE_47.md) covers AVIF, JPEG XL and Apple silicon performance. [Stage 48](docs/STAGE_48.md) covers large progressive JPEGs, row recovery, animations and JPEG XL. [Stage 49](docs/STAGE_49.md) covers camera sensor modes, Capture One EIP and PNG performance on Apple silicon. [Stage 50](docs/STAGE_50.md) covers RAW colour, HDR checks, PDF support, damaged image recovery and WebP, animation and thumbnail performance on Apple silicon. [Stage 51](docs/STAGE_51.md) covers SVG timelines, Lottie, TGS, FLIF, BPG, MNG and measurements of startup and PNG thumbnails on Apple silicon. [Stage 52](docs/STAGE_52.md) covers layered artwork, six new image extensions and first display after launch on Apple silicon. [Stage 53](docs/STAGE_53.md) covers document rendering, bilevel scans, hatches, zoom detail, HEIC and JPEG XL performance. [Stage 54](docs/STAGE_54.md) covers Nikon ND2 stacks, astronomy, DICOM, textures, rare format research, animation and first JPEG XL thumbnails on Apple silicon.
 
 ## Roadmap after 1.3.0
 
@@ -12,8 +12,8 @@ This branch keeps the full development tree for 1.4.8 and the roadmap for subseq
 
 ## Continue development
 
-1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage54-1.4.9 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
-2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.8 qualification report](docs/STAGE_53.md) and [build instructions](docs/RELEASE_1.4.8_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
+1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage55-1.5.0 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
+2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.4.9 qualification report](docs/STAGE_54.md) and [build instructions](docs/RELEASE_1.4.9_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.
 
@@ -23,7 +23,7 @@ cmake --build build --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage53-148.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
+Some replays need external fixtures and independent test tools. See [tests](tests), [tools](tools) and the [archived qualification workflow](history/workflows/stage54-149.yml). The archived workflows are inactive. Their branch names, baselines, checksums, version numbers and publication steps belong to earlier builds. Adapt them for the new revision before enabling any jobs.
 
 ## Production handoff
 

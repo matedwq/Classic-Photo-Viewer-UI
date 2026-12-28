@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI after 1.4.0
 
-[Stage 53 results](STAGE_53.md) · [Stage 52 results](STAGE_52.md) · [Stage 51 results](STAGE_51.md) · [Stage 50 results](STAGE_50.md) · [Stage 49 results](STAGE_49.md) · [Stage 48 results](STAGE_48.md) · [Stage 47 results](STAGE_47.md) · [Stage 46 results](STAGE_46.md) · [1.4.0 measurements](STAGE_45.md) · [Previous roadmap](ROADMAP_AFTER_1.3.0.md) · [Format registry](../src/format_registry.hpp)
+[Stage 54 results](STAGE_54.md) · [Stage 53 results](STAGE_53.md) · [Stage 52 results](STAGE_52.md) · [Stage 51 results](STAGE_51.md) · [Stage 50 results](STAGE_50.md) · [Stage 49 results](STAGE_49.md) · [Stage 48 results](STAGE_48.md) · [Stage 47 results](STAGE_47.md) · [Stage 46 results](STAGE_46.md) · [1.4.0 measurements](STAGE_45.md) · [Previous roadmap](ROADMAP_AFTER_1.3.0.md) · [Format registry](../src/format_registry.hpp)
 
 One stage produces one stable release for Windows x64 (AMD64), Windows ARM64 and macOS on Apple silicon (arm64). Create a separate branch from the qualified archive for each stage, starting with `stage46-1.4.1`. Preserve each branch and its evidence. Advance `archive` after qualification. Export only the production tree and the English product overview to `main`. Stable releases include three installers and their three matching source packages with explicit architecture labels.
 
