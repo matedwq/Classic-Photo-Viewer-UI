@@ -97,7 +97,7 @@ HevcQpState::HevcQpState(HevcQpConfig cfg):cfg_(cfg),previous_(cfg.slice_qp){
        (!cfg.delta_enabled&&cfg.qp_delta_depth))throw std::runtime_error("HEVC QP configuration");
     (void)hevc_qg_origin(0,0,cfg.ctb_log2,cfg.qp_delta_depth,cfg.min_cb_log2);
 }
-void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback,const HevcCuQpConsumer& cu_qp){
+void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback,const HevcCuQpConsumer& cu_qp,bool compact_dc){
     if(!callback||ctu.cus.empty())throw std::runtime_error("HEVC QP consumer");
     // Neighbours used in the QG predictor are restricted to the current CTU.
     constexpr int unset=1000;
@@ -131,6 +131,14 @@ void HevcQpState::consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,c
                 HevcDequantBlock block{comp,ox+(comp?scale*tu.syntax.chroma_x:tu.syntax.x),
                     oy+(comp?(cfg_.vertical_full?1:2)*tu.syntax.chroma_y:tu.syntax.y),residual->last.log2_size,
                     unsigned(qp),current,{}};
+                if(compact_dc&&!c.bypass&&!tu.skip[comp]&&(comp||block.log2_size!=2)&&
+                   residual->nonzero==1&&block.log2_size>=2&&block.log2_size<=5&&
+                   residual->coefficients.size()==(1u<<(2*block.log2_size))&&residual->coefficients[0]){
+                    const unsigned w=cfg_.weights?cfg_.weights->weight(comp,block.log2_size,0):16;
+                    block.dc=inverse_quant(residual->coefficients[0],block.effective_qp,block.log2_size,cfg_.bit_depth,w);
+                    callback(std::move(block));
+                    continue;
+                }
                 block.coefficients.reserve(residual->coefficients.size());
                 unsigned i=0;
                 for(int v:residual->coefficients){

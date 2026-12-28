@@ -328,6 +328,16 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 }
                 active[0]|=block.cx!=0;active[2]|=block.cb!=0;
             }
+            if(direct&&!block.type&&!active[0]&&!active[1]&&!active[2]){
+                const unsigned left=(ox+x)*8,top=(oy+y)*8;
+                const unsigned width=std::min(8u,f.w-left),height=std::min(8u,f.h-top);
+                uint8_t row[32];
+                ycc(row,low[i][1],low[i][0],low[i][2]);
+                for(unsigned k=1;k<8;++k)std::memcpy(row+4*k,row,4);
+                for(unsigned dy=0;dy<height;++dy)
+                    std::memcpy(raster.pixels.data()+4*(size_t(top+dy)*f.w+left),row,4*width);
+                continue;
+            }
             for(unsigned c=0;c<3;c++)if(all||c==1){
                 if(!active[c]&&!block.type&&!decode_policy.scalar)
                     std::fill_n(coeff[c].data(),64,low[i][c]);

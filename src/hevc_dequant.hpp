@@ -16,6 +16,8 @@ struct HevcDequantBlock {
     unsigned component{},x{},y{},log2_size{},effective_qp{};
     int luma_qp{};
     std::vector<int> coefficients;
+    // Reconstruction alone can consume a single DC level directly.
+    std::optional<int> dc{};
 };
 using HevcDequantConsumer=std::function<void(HevcDequantBlock&&)>;
 using HevcCuQpConsumer=std::function<void(unsigned,unsigned,unsigned,int)>;
@@ -23,7 +25,7 @@ class HevcQpState {
 public:
     explicit HevcQpState(HevcQpConfig cfg);
     // Raster CTUs, local CU/TU geometry. Carry final QG QP across CTU boundaries.
-    void consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback,const HevcCuQpConsumer& cu_qp={});
+    void consume(unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu,const HevcDequantConsumer& callback,const HevcCuQpConsumer& cu_qp={},bool compact_dc=false);
 private:
     HevcQpConfig cfg_;
     int previous_{};

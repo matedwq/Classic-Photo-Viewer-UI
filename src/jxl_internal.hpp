@@ -165,7 +165,7 @@ struct Modular {
     List<Transform> transforms;
     std::array<int,11> weights{16,10,7,7,7,0,0,13,12,12,12};
     unsigned meta{},decoded{};
-    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned,unsigned pass=0);
+    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned,unsigned pass=0,Image* packed=nullptr);
     void squeeze(Bits&,Planes&);
     void read(Bits&,Planes&,const Tree*,unsigned stream,unsigned group=0);
     void invert(Planes&,unsigned);
