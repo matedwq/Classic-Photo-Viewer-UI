@@ -601,6 +601,8 @@ The [development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree
 
 [Windows and portable regression](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52299633929) · [Standalone Windows kits](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52299634045) · [macOS 15](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52299633873) · [macOS 26](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52299633980) · [AppKit presentation, public images and folders](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52304701930) · [Windows folder navigation](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52299633893)
 
+The first standalone macOS 26 file and folder jobs could not obtain a hosted runner. Both checks subsequently completed on macOS 15.8.3 and 26.7.3 in the [combined AppKit run](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52304701930). Use [the presentation workflow](../history/workflows/stage55-presentation.yml) for the direct clock measurements. The archived mac15 and mac26 jobs reference the earlier polling probe at their pinned test revision.
+
 ### How to repeat the checks
 
 1. In the development tree use the [build instructions](RELEASE_1.5.0_README.md#build-the-self-contained-source) with testing enabled. The exact toolchain, baseline commits, invocations and alternating orders are preserved in [the Stage 55 jobs](../history/workflows). Run the complete registered suite in a Release build with `ctest --test-dir build -C Release --output-on-failure --no-tests=error`. For single-configuration builds choose Release during configuration.
@@ -608,3 +610,18 @@ The [development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree
 3. For the Apple timing runs, use the unmodified application builds for package and performance checks first. The clock and paint tests then replace only the entry point in two disposable copies. Never ship the instrumented app. Verify installer payloads, architectures and versions and compare the production export against the tag.
 
 Windows installers are unsigned. The macOS application and Quick Look extension are ad hoc signed. The installer is unsigned and has no Apple notarisation. System policy can restrict installation or extension activation. Hosted checks do not cover physical Snapdragon hardware, panel latency, cold boot, manual Explorer or Finder interaction or an in-place macOS upgrade. Finder routing for specialised formats depends on its content-type classification. Known codec and document limitations are listed in the [product overview](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/1.5.0/README.md#supported-files) and [Stage 54 report](STAGE_54.md).
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.5.0) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52311452279)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.4.9 and skipped the update from 1.5.0.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.5.0-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.0/ClassicPhotoViewer-1.5.0-Windows-ARM64-source.zip) | 1808880 | `97616c141204ccc5006a6135f76dde9f79767ab244ac82b7dc68c358250b85a6` |
+| [ClassicPhotoViewer-1.5.0-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.0/ClassicPhotoViewer-1.5.0-Windows-x64-AMD64-source.zip) | 1810491 | `0060c933462c4935f167e1b022f30baa85912935b1428dd803ef3152f7e9ba46` |
+| [ClassicPhotoViewer-1.5.0-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.0/ClassicPhotoViewer-1.5.0-macOS-Apple-silicon-arm64-source.zip) | 1657632 | `b3b3e39acd1936fae777262539b3f4aa76661a04bb3542a581ae02170f77493a` |
+| [ClassicPhotoViewer-1.5.0-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.0/ClassicPhotoViewer-1.5.0-macOS-Apple-silicon-arm64.pkg) | 5857704 | `18d231ac984ad4f0b8dc0cf652bf034453c5ede69706c6557a065091b6c820aa` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.0/ClassicPhotoViewerSetup-arm64.exe) | 12807168 | `413ee508657be93272a8fb44c27c50b62f0ff7d24e49319592c0be948c81f815` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.0/ClassicPhotoViewerSetup.exe) | 13477376 | `888c4b776fc913dc08e979dc3bafe92920a4ec8b3c059183f3ff01d34e73bd96` |
