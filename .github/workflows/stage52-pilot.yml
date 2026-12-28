@@ -1,0 +1,63 @@
+name: Stage 52 deferred launch pilot
+on:
+  push:
+    branches: ['stage52-1.4.7']
+    paths: ['.github/workflows/stage52-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  paint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Build native viewers with timing entry point
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          for tree in new old; do
+            ref="$GITHUB_SHA"
+            if [ "$tree" = old ]; then ref=e02fb5bc1e70b437cdc06eff747ed0bc438d8266e39c6ef4fe59c225d0576392; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$ref"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            dir="$tree/ports/macos-arm64"
+            mv "$dir/main.cpp" "$dir/viewer.cpp"
+            cp new/tools/stage51_paint.cpp "$dir/main.cpp"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target ClassicPhotoViewer
+          done
+      - name: Measure both launch orders through first AppKit display
+        run: |
+          set -euo pipefail
+          exe=out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          "new/$exe" --prepare
+          for tree in old new; do
+            "$tree/$exe" sample-0
+          done
+          for id in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 16 17; do
+            for tree in old new new old new old old new; do
+              "$tree/$exe" "sample-$id" > result.txt
+              grep '^paint ' result.txt | sed "s/^/$tree /" >> times.txt
+            done
+          done
+          test "$(wc -l < times.txt)" -eq 128
+          cat times.txt
+          for id in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 16 17; do
+            for tree in new old old new old new new old; do
+              CPV_CLI=1 "$tree/$exe" "sample-$id" > result.txt
+              grep '^paint ' result.txt | sed "s/^/$tree /" >> launch.txt
+            done
+          done
+          test "$(wc -l < launch.txt)" -eq 128
+          cat launch.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paint-${{ matrix.os }}
+          path: |
+            times.txt
+            launch.txt
+          retention-days: 7

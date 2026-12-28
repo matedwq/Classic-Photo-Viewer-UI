@@ -36,7 +36,7 @@ struct Frame{
     std::string title;
 };
 struct State{
-    bool suspended{};
+    bool suspended{},presented{};
     id app{},window{},view{},delegate{},timer{},status{},context{};
     dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
@@ -133,8 +133,8 @@ void draw(id,SEL,CGRect){
         CGContextDrawImage(ctx,patch.clip,patch.pixels.get());
     }
 }
-Picture raster(Image im){
-    const bool alpha=has_transparency(im);
+Picture raster(Image im,bool opaque=false){
+    const bool alpha=!opaque&&has_transparency(im);
     if(alpha)pixel_ops::convert(im.pixels.data(),im.pixels.data(),im.pixels.size()/4,pixel_ops::Op::premultiply);
     return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
@@ -176,7 +176,7 @@ Frame prepare(Media& m,bool advancing=false){
             catch(const std::exception&){m.linear.clear();}
         }
         if(m.sharedStill){
-            if(has_transparency(im)){
+            if(!m.knownOpaque&&has_transparency(im)){
                 // The immutable cache holds straight pixels. Write every
                 // output byte once and transfer the premultiplied allocation.
                 auto pixels=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
@@ -189,16 +189,30 @@ Frame prepare(Media& m,bool advancing=false){
                 auto owner=std::make_unique<std::shared_ptr<const Image>>(m.sharedStill);
                 f.image=make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size(),true);
             }
-        }else if(!f.image)f.image=raster(std::move(m.still));
+        }else if(!f.image)f.image=raster(std::move(m.still),m.knownOpaque);
         m.still={};
     }
     return f;
+}
+void present_window(){
+    auto& s=ui();
+    if(s.presented||!s.window||!s.view)return;
+    s.presented=true;
+    send(s.window,"makeKeyAndOrderFront:",id{});
+    send(s.app,"activateIgnoringOtherApps:",BOOL(true));
+}
+void did_launch(id,SEL,id){
+    // Allow Finder to deliver its first open event before AppKit performs
+    // initial layout and orders the window. A plain launch still presents
+    // on the next main queue turn without waiting for a file.
+    main_thread([]{present_window();});
 }
 void show(Frame next,bool reset){
     auto& s=ui();
     const bool geometryChanged=next.width!=s.front.width||next.height!=s.front.height||next.hdr!=s.front.hdr;
     if(!reset)next.title=std::move(s.front.title);
     s.front=std::move(next);
+    present_window();
     if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
     auto now=Clock::now();
     auto duration=std::chrono::nanoseconds(s.front.delayNS);
@@ -241,7 +255,7 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
     const bool launching=!s.window;
     const float edr=headroom(launching?send<id>(type("NSScreen"),"mainScreen"):send<id>(s.window,"screen"));
-    s.busy=true;s.advancing=false;if(s.status)status("Opening…");++s.revision;s.refinement.request_stop();
+    s.busy=true;s.advancing=false;++s.revision;s.refinement.request_stop();
     s.opening.request_stop();s.opening=std::stop_source{};
     post(s.worker,[path=std::move(path),step,pageStep,page,edr,launching,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
         try{
@@ -273,6 +287,7 @@ void open_file(fs::path path,int step=0,int pageStep=0){
             });
         }
     });
+    if(s.status)status("Opening…");
 }
 void refine(){
     auto& s=ui();
@@ -684,6 +699,7 @@ void build(fs::path initial={}){
     if(!initial.empty())open_file(std::move(initial));
     send<BOOL>(s.app,"setActivationPolicy:",0L);
     auto cls=objc_allocateClassPair(objc_getClass("NSObject"),"CPVApplicationDelegate",0);
+    method(cls,"applicationDidFinishLaunching:",did_launch,"v@:@");
     method(cls,"application:openFile:",receive_file,"B@:@@");
     method(cls,"applicationShouldTerminateAfterLastWindowClosed:",close_last,"B@:@");
     method(cls,"perform:",perform,"v@:@");
@@ -729,9 +745,7 @@ void build(fs::path initial={}){
     button(root,"Details",Properties,CGRectMake(905,8,85,31),1ul);
     menus();
     send<BOOL>(s.window,"makeFirstResponder:",s.view);
-    send(s.window,"makeKeyAndOrderFront:",id{});
-    send(s.app,"activateIgnoringOtherApps:",BOOL(true));
-
+    if(s.busy)present_window();
 }
 }
 int main(int argc,char** argv)try{
