@@ -1,0 +1,59 @@
+name: Stage 56 compare AppKit display link with precise scheduling
+on:
+  push:
+    branches: ['stage56-1.5.1']
+    paths: ['.github/workflows/stage56-refresh.yml','tools/stage56_refresh.inc']
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Build a single instrumented comparison executable
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion > os.txt
+          sysctl machdep.cpu.brand_string >> os.txt
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          python3 - <<'PY'
+          from pathlib import Path
+          d=Path('ports/macos-arm64')
+          viewer=(d/'main.cpp').read_text()
+          marker='    if(playing&&due!=Clock::time_point::max()){'
+          hook='s.front=std::move(next);'
+          assert viewer.count(marker)==viewer.count(hook)==1
+          switch=Path('tools/stage56_refresh.inc').read_text()
+          viewer=viewer.replace(marker,switch+'\n'+marker).replace(hook,hook+'record_presentation(reset);')
+          (d/'viewer.cpp').write_text('#include <cstdlib>\n'+viewer)
+          source=Path('tools/stage55_clock.cpp').read_text()
+          (d/'main.cpp').write_text(source.replace('s.media->animation->index()','s.front.index'))
+          PY
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCPV_BUILD_TESTS=OFF
+          cmake --build build --parallel 4 --target ClassicPhotoViewer
+      - name: Compare two loops with identical presentation checks in both modes
+        run: |
+          set -euo pipefail
+          exe=build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          for mode in precise link link precise; do
+            if [ "$mode" = link ]; then
+              CPV_TEST_REFRESH=1 "$exe" >> link.txt
+            else
+              "$exe" >> precise.txt
+            fi
+          done
+          for log in precise.txt link.txt; do
+            test "$(grep -c '^present ' "$log")" -eq 144
+          done
+          diff <(grep '^present ' precise.txt | cut -d' ' -f1-4) <(grep '^present ' link.txt | cut -d' ' -f1-4)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refresh-apple
+          path: |
+            os.txt
+            precise.txt
+            link.txt
+          if-no-files-found: error
