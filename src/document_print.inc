@@ -1131,6 +1131,22 @@ struct Paint {
         page.add(std::move(xml));
         page.add("<path d=\""+shape+"Z\" fill-rule=\"evenodd\" fill=\"url(#"+id+")\" opacity=\""+fmt(st.ca)+"\""+m.svg()+"/>");
     }
+    B jbig2Stream(const Object& obj,B input,Bytes& combined){
+        charge(budget, input.size());
+        auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
+        if (params.starts_with('[')) {
+            auto list = array(params);
+            for (S next=value(list);!next.empty();next=value(list)) params=file->get(next);
+        }
+        if (auto globals = ref(fieldOf(params,"/JBIG2Globals"))) {
+            check(file->objects.contains(globals));
+            combined = File::data(file->objects.at(globals),budget);
+            check(combined.size()+input.size() <= (32u<<20));
+            combined.insert(combined.end(),input.begin(),input.end());
+            input = combined;
+        }
+        return input;
+    }
     void object(S name, S res, State st, U depth) {
         charge(budget, res.size());
         auto group = file->get(fieldOf(res, "/XObject"));
@@ -1190,22 +1206,9 @@ struct Paint {
                 charge(budget, size_t(w) * h);
                 im = raster(jpeg, page.edge);
             } else if (filter.find("/JBIG2Decode")!=S::npos) {
-                auto input=payload();
-                charge(budget, input.size());
-                charge(budget, size_t(w)*h);
-                auto params = file->get(fieldOf(obj.dict, "/DecodeParms"));
-                if (params.starts_with('[')) {
-                    auto list = array(params);
-                    for (S next=value(list);!next.empty();next=value(list)) params=file->get(next);
-                }
+                charge(budget,size_t(w)*h);
                 Bytes combined;
-                if (auto globals = ref(fieldOf(params,"/JBIG2Globals"))) {
-                    check(file->objects.contains(globals));
-                    combined = File::data(file->objects.at(globals),budget);
-                    check(combined.size()+input.size() <= (32u<<20));
-                    combined.insert(combined.end(),input.begin(),input.end());
-                    input = combined;
-                }
+                auto input=jbig2Stream(obj,payload(),combined);
                 im = decode_pdf_jbig2(input,w,h,page.edge);
                 auto range = values(array(fieldOf(obj.dict,"/Decode")));
                 if (range.size()==2 && range[0]>range[1])
@@ -1470,7 +1473,29 @@ struct Paint {
                     try {
                         Bytes alpha;
                         auto maskFilter=fieldOf(o.dict,"/Filter");
-                        if(soft && bits==8 && (maskFilter=="/DCTDecode"||maskFilter=="/DCT")){
+                        const bool jbigMask=!soft && maskFilter.find("/JBIG2Decode")!=S::npos;
+                        if(jbigMask){
+                            charge(budget,size_t(mw)*mh);
+                            Bytes temp,combined;
+                            B data;
+                            if(maskFilter=="/JBIG2Decode")data=o.plain(temp);
+                            else {
+                                temp=File::data(o,budget,true);
+                                data=temp;
+                            }
+                            auto input=jbig2Stream(o,data,combined);
+                            U factor=1;
+                            if(mw==w&&mh==h){
+                                for(U k:{2u,4u,8u})if((mw+k-1)/k==im.width && (mh+k-1)/k==im.height){
+                                    factor=k;
+                                    break;
+                                }
+                            }
+                            alpha=pdf_jbig2_mask(input,mw,mh,factor);
+                            mw=(mw+factor-1)/factor;
+                            mh=(mh+factor-1)/factor;
+                            bits=8;
+                        }else if(soft && bits==8 && (maskFilter=="/DCTDecode"||maskFilter=="/DCT")){
                             Bytes temp;
                             auto jpeg=o.plain(temp);
                             auto size=rasterSize(jpeg);
@@ -1483,9 +1508,11 @@ struct Paint {
                         }else alpha=File::data(o,budget);
                         auto decode=values(array(fieldOf(o.dict,"/Decode")));
                         auto matte=values(array(fieldOf(o.dict,"/Matte")));
-                        bool reverse=(decode.size()==2 && decode[0]>decode[1])!=(!soft);
+                        // JBIG2 already supplied black coverage. Packed PDF
+                        // stencils instead paint sample 0 by default.
+                        bool reverse=(decode.size()==2 && decode[0]>decode[1])!=(!soft&&!jbigMask);
                         size_t stride=(size_t(mw)*bits+7)/8;
-                        check(samples(alpha,o.dict,mw,mh,1,bits) && alpha.size()==stride*mh);
+                        check((jbigMask||samples(alpha,o.dict,mw,mh,1,bits)) && alpha.size()==stride*mh);
                         U limit=(1u<<bits)-1;
                         auto at=[&](U x,U y) {return (sample(alpha,stride,bits,x,y)*255+limit/2)/limit;};
                         bool smooth=fieldOf(o.dict,"/Interpolate")=="true" && (mw!=im.width || mh!=im.height);

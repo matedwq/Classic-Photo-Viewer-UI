@@ -379,7 +379,7 @@
   },
   "1dfa587e4977057cc80256df7d7c1093172f430126a60c57c7e26897e4bb4e15": {
     "result": [
-      "1x1",
+      "partial 1x1",
       "WebP:webp-partial"
     ]
   },
@@ -1186,7 +1186,7 @@
   },
   "5b9557b7f3798bb9b511f2edad5dad330d7346f5f13440a70627488f9a53ec81": {
     "result": [
-      "512x95",
+      "partial 512x95",
       "WebP:webp-partial"
     ]
   },

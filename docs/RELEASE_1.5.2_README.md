@@ -50,6 +50,8 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 AVIF playback supports reference pictures and hidden frames, including separate alpha tracks. The viewer can retain the last visible mask during a reference-only interval. JPEG 2000 supports component quantization tables, including large grayscale and RGB scans within the memory budget. A damaged standalone JPEG, WebP or JPEG 2000 file may display complete rows or a lower resolution with a partial-image label. Original files remain unchanged.
 
+For PDF scans that store text and the background as separate images, the viewer applies explicit JBIG2 image masks. It retains the coverage of fine strokes when reducing masks for thumbnails.
+
 The viewer can show the first still in a chain of complete AVIF resources. Some damaged single-tile AVIF images, truncated 24-bit BMPs and PNGs with interrupted data open as partial images. Recognisable indexed resource fragments with a missing palette can show a greyscale index preview. These views do not restore lost pixels or colours. Arbitrary files renamed with an image extension remain unsupported.
 
 Capture One EIP packages can open a supported camera RAW identified by the manifest. The viewer develops the original capture without applying Capture One adjustments.

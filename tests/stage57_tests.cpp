@@ -5,6 +5,8 @@
 #include "jpeg.hpp"
 #include "avif_container.hpp"
 #include "heif_parallel.hpp"
+#include "scene.hpp"
+#include <string>
 #include <atomic>
 #include <algorithm>
 #include <stdexcept>
@@ -110,6 +112,53 @@ void wavelet(){
     image=decode_j2k(input,0,&partial);
     check(partial&&image.width==8&&image.height==8&&image.pixels[0]==128);
 }
+void explicitMask(){
+    // A sequential PDF JBIG2 stream. The MMR row has one white and
+    // four black samples. The final, odd-width coverage cell is solid.
+    using Bytes=std::vector<std::uint8_t>;
+    Bytes stream;
+    auto segment=[&](unsigned number,unsigned type,const Bytes& body){
+        stream.insert(stream.end(),{0,0,0,std::uint8_t(number),std::uint8_t(type),0,1,
+                                    0,0,0,std::uint8_t(body.size())});
+        stream.insert(stream.end(),body.begin(),body.end());
+    };
+    Bytes page{0,0,0,5,0,0,0,1};
+    page.resize(19);
+    segment(0,48,page);
+    page.resize(17);
+    page.insert(page.end(),{1,0x23,0xb0,0x01,0x00,0x10});
+    segment(1,38,page);
+    segment(2,49,{});
+    check(pdf_jbig2_mask(stream,5,1,1)==Bytes({0,255,255,255,255}));
+    check(pdf_jbig2_mask(stream,5,1,2)==Bytes({128,255,255}));
+    check(pdf_jbig2_mask(stream,5,1,8)==Bytes({204}));
+    bool rejected=false;
+    try{(void)pdf_jbig2_mask(stream,4,1,1);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected);
+    for(bool inverse:{false,true}){
+        std::string pdf=R"(%PDF-1.5
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/MediaBox[0 0 10 2]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>>>>>endobj
+4 0 obj <<>>stream
+q 10 0 0 2 0 0 cm /Im Do Q
+endstream
+endobj
+5 0 obj <</Subtype/Image/Width 5/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode/Mask 6 0 R>>stream
+0000000000>
+endstream
+endobj
+6 0 obj <</Subtype/Image/Width 5/Height 1/ImageMask true/Filter)";
+        pdf+=inverse?"/JBIG2Decode/Decode[1 0]":"[/JBIG2Decode]";
+        pdf+="/Length "+std::to_string(stream.size())+">>stream\n";
+        pdf.append(reinterpret_cast<const char*>(stream.data()),stream.size());
+        pdf+="\nendstream\nendobj\n%%EOF";
+        ScenePlayback book(Bytes(pdf.begin(),pdf.end()));
+        const auto& im=book.image();
+        check(im.width>=5 && im.height && im.pixels[0]==(inverse?0:255));
+        check(im.pixels[4*(im.width-1)]==(inverse?255:0));
+    }
+}
 void bands(){
     std::vector<std::atomic<unsigned>> visits(4111);
     heif_parallel_for(3,4107,4,[&](std::size_t row){++visits.at(row);});
@@ -128,5 +177,6 @@ int main(){
     boundaries();
     damagedStills();
     wavelet();
+    explicitMask();
     bands();
 }
