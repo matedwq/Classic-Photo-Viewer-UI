@@ -88,8 +88,18 @@ std::vector<std::uint8_t> read_image_bytes(const std::filesystem::path& path,std
     if(before.size>image_input_limit){
         result.resize(8);
         DWORD got=0;
-        if(!ReadFile(file.value,result.data(),8,&got,nullptr)||got!=8||!science::xisf_header(result))
+        if(!ReadFile(file.value,result.data(),8,&got,nullptr)||got!=8)
             throw std::runtime_error("image input size");
+        if(!science::xisf_header(result)){
+            std::uint8_t tail[40];
+            LARGE_INTEGER pos{};pos.QuadPart=before.size-40;
+            if(!SetFilePointerEx(file.value,pos,nullptr,FILE_BEGIN)||
+               !ReadFile(file.value,tail,40,&got,nullptr)||got!=40||
+               !science::nd_footer(tail,science::nd_legacy_head(result)))
+                throw std::runtime_error("image input size");
+            pos.QuadPart=8;
+            if(!SetFilePointerEx(file.value,pos,nullptr,FILE_BEGIN))throw std::runtime_error("read image bytes");
+        }
     }
     std::size_t offset=result.size();
     result.resize(static_cast<std::size_t>(before.size));
@@ -100,6 +110,7 @@ std::vector<std::uint8_t> read_image_bytes(const std::filesystem::path& path,std
             throw std::runtime_error("read image bytes");
         offset+=got;
     }
+    if(!science::within_viewer_limit(result))throw std::runtime_error("image input size");
     if(detail::file_snapshot(file.value)!=before||!detail::path_matches(path,before))
         throw std::runtime_error("image changed during read");
     if(snapshot)*snapshot=before;

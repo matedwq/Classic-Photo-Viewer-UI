@@ -4,6 +4,8 @@
 #include "build_architecture.hpp"
 #ifdef CPV_AMD64
 #include <emmintrin.h>
+#elif defined(CPV_ARM64)
+#include "arch/arm64/neon.hpp"
 #endif
 #include <stdexcept>
 #include <utility>
@@ -90,8 +92,26 @@ const Image& ApngCanvas::show(const ApngFrame& f){
             for(;x+16<=w;x+=16){
                 auto chunk=vld4q_u8(src+4*x);
                 if(vminvq_u8(chunk.val[3])==255)vst4q_u8(dst+4*x,chunk);
-                else if(vmaxvq_u8(chunk.val[3])!=0)
-                    for(unsigned j=x;j<x+16;++j)over(dst+4*j,src+4*j);
+                else if(vmaxvq_u8(chunk.val[3])!=0){
+                    auto under=vld4q_u8(dst+4*x);
+                    if(vminvq_u8(under.val[3])!=255){
+                        for(unsigned j=x;j<x+16;++j)over(dst+4*j,src+4*j);
+                        continue;
+                    }
+                    // Straight alpha over an opaque canvas. For 0..65025
+                    // this rounded division by 255 is exact, even at ties.
+                    auto mix=[](uint8x8_t a,uint8x8_t b,uint8x8_t alpha){
+                        auto t=vmlal_u8(vmull_u8(a,alpha),b,vmvn_u8(alpha));
+                        t=vaddq_u16(t,vdupq_n_u16(128));
+                        return vshrn_n_u16(vaddq_u16(t,vshrq_n_u16(t,8)),8);
+                    };
+                    for(unsigned k=0;k<3;++k){
+                        const auto a=chunk.val[k],b=under.val[k],alpha=chunk.val[3];
+                        under.val[k]=vcombine_u8(mix(vget_low_u8(a),vget_low_u8(b),vget_low_u8(alpha)),
+                                                mix(vget_high_u8(a),vget_high_u8(b),vget_high_u8(alpha)));
+                    }
+                    vst4q_u8(dst+4*x,under);
+                }
             }
 #elif defined(CPV_AMD64)
             for(;x+4<=w;x+=4){

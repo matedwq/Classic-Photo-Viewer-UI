@@ -115,7 +115,7 @@ uint8x8_t composite(uint8x8_t channel,uint8x8_t alpha,unsigned background){
 // Preserve the native RGB(A) row for the next filter, but emit its BGRA
 // surface in the same pass. For RGB each vector consumes 12 of 16 bytes.
 // The four lookahead bytes are inside the row and are overwritten below.
-template<unsigned step>
+template<unsigned step,bool keep=true>
 static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,std::size_t n){
     constexpr unsigned stride=step*4;
     constexpr auto repeat=[]{
@@ -153,8 +153,10 @@ static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,
             a=vaddq_u8(a,carry);
             c=vaddq_u8(c,half);
             carry=vaddq_u8(half,cd);
-            vst1q_u8(row+x,a);vst1q_u8(row+x+16,b);
-            vst1q_u8(row+x+32,c);vst1q_u8(row+x+48,d);
+            if constexpr(keep){
+                vst1q_u8(row+x,a);vst1q_u8(row+x+16,b);
+                vst1q_u8(row+x+32,c);vst1q_u8(row+x+48,d);
+            }
             vst1q_u8(dst,vqtbl1q_u8(a,order));vst1q_u8(dst+16,vqtbl1q_u8(b,order));
             vst1q_u8(dst+32,vqtbl1q_u8(c,order));vst1q_u8(dst+48,vqtbl1q_u8(d,order));
         }
@@ -165,10 +167,20 @@ static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,
         a=vaddq_u8(a,vextq_u8(zero,a,16-2*step));
         a=vaddq_u8(a,carry);
         carry=vqtbl1q_u8(a,lanes);
-        vst1q_u8(row+x,a);
+        if constexpr(keep)vst1q_u8(row+x,a);
         auto pixels=vqtbl1q_u8(a,order);
         if constexpr(step==3)pixels=vorrq_u8(pixels,vreinterpretq_u8_u32(vdupq_n_u32(0xff000000u)));
         vst1q_u8(dst,pixels);
+    }
+    if constexpr(!keep){
+        // The final one to three pixels may follow an unaligned row.
+        std::uint8_t tail[16];
+        vst1q_u8(tail,carry);
+        for(;x<n;x+=4,dst+=4){
+            for(unsigned c=0;c<4;++c)tail[c]+=src[x+c];
+            dst[0]=tail[2];dst[1]=tail[1];dst[2]=tail[0];dst[3]=tail[3];
+        }
+        return;
     }
     for(;x<n;x+=step,dst+=4){
         for(unsigned c=0;c<step;++c)row[x+c]=std::uint8_t(src[x+c]+(x?row[x+c-step]:0));
@@ -176,7 +188,8 @@ static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,
     }
 }
 void png_sub_bgra(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,std::size_t n,unsigned step) noexcept{
-    if(step==4)png_sub<4>(src,row,dst,n);
+    if(step==4&&!row)png_sub<4,false>(src,row,dst,n);
+    else if(step==4)png_sub<4>(src,row,dst,n);
     else png_sub<3>(src,row,dst,n);
 }
 void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,unsigned step) noexcept{

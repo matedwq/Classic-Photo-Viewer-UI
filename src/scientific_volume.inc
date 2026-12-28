@@ -556,15 +556,88 @@ V riceSamples(B data, U samples, U blockSize, U word,U bytes) {
     check((pos+7)/8==data.size());
     return out;
 }
+// FITS tiled image convention, IRAF PLIO run instructions. The VM can
+// only append to the current tile, and its line list is big-endian int16.
+V maskTile(B data,U count,U bytes){
+    check(data.size()>=6&&!(data.size()&1));
+    auto word=[&](U i){return U(bits(data,size_t(i)*2,2,true));};
+    U first=3,n=word(2);
+    if(n&32768){
+        first=word(1);
+        n=word(3)+32768u*word(4);
+        check(first>=5);
+    }
+    check(first<=n&&n==data.size()/2);
+    V out(size_t(count)*bytes);
+    U pos=0,value=1;
+    auto emit=[&](U run){
+        check(run<=count-pos);
+        for(U end=pos+run;pos<end;++pos)
+            for(U j=0;j<bytes;++j)out[size_t(pos)*bytes+bytes-1-j]=uint8_t(value>>(8*j));
+    };
+    for(U i=first;i<n;++i){
+        auto op=word(i)>>12,arg=word(i)&4095;
+        switch(op){
+        case 0:check(arg<=count-pos);pos+=arg;break;
+        case 1:check(++i<n);value=arg+4096*word(i);break;
+        case 2:case 6:value+=arg;if(op==6)emit(1);break;
+        case 3:case 7:check(value>=arg);value-=arg;if(op==7)emit(1);break;
+        case 4:emit(arg);break;
+        case 5:check(arg&&arg<=count-pos);pos+=arg-1;emit(1);break;
+        default:check(false);
+        }
+        check(value<=0xffffff);
+    }
+    check(pos==count);
+    return out;
+}
+// FITS subtractive dithering specifies this exact 10,000-element sequence.
+// The tile index, not the page traversal order, chooses the initial offset.
+V unquantize(B tile,U bytes,double scale,double zero,U row,U dither,int64_t blank,bool keepZero){
+    static const auto noise=[]{
+        std::array<float,10000> result{};
+        Size state=1;
+        for(auto& x:result){state=(state*16807)%2147483647;x=float(double(state)/2147483647.);}
+        return result;
+    }();
+    check(std::isfinite(scale)&&std::isfinite(zero)&&scale!=0);
+    U seed=(row+dither-1)%10000,at=U(noise[seed]*500);
+    V out(tile.size()/4*bytes);
+    for(U i=0;i<tile.size()/4;++i){
+        auto code=std::bit_cast<int32_t>(U(bits(tile,4*i,4,true)));
+        double value=code==blank?nanValue:keepZero&&code==-2147483646?0:
+            (double(code)-noise[at]+.5)*scale+zero;
+        Size u=bytes==4?Size(std::bit_cast<U>(float(value))):std::bit_cast<Size>(value);
+        for(U j=0;j<bytes;++j)out[size_t(i)*bytes+bytes-1-j]=uint8_t(u>>(8*j));
+        if(++at==10000){seed=(seed+1)%10000;at=U(noise[seed]*500);}
+    }
+    return out;
+}
 struct FitsTable {
-    bool compressed{},bytes{},column{};
+    bool compressed{},bytes{},column{},shorts{},wide{},scaleColumn{},zeroColumn{},scaleDouble{},zeroDouble{},keepZero{},subtractive{};
+    int64_t blank=INT64_MIN;
+    U dither=1;
     int depth{};
-    U axes{},w{},h{},z{},tw{},th=1,tz=1,block=32,word=4;
+    U axes{},w{},h=1,z{},tw{},th=1,tz=1,block=32,word=4;
     Size heap=0;
     S codec;
     void card(S key,S value) {
         if (key=="ZIMAGE") compressed=value=="T";
-        else if (key=="TFORM1") bytes=value.starts_with("'1PB")||value.starts_with("'PB");
+        else if (key=="TFORM1"){
+            wide=value.starts_with("'1QB")||value.starts_with("'QB");
+            bytes=wide||value.starts_with("'1PB")||value.starts_with("'PB");
+            shorts=value.starts_with("'1PI")||value.starts_with("'PI");
+        }
+        else if(key=="TFORM2")scaleDouble=value.starts_with("'1D")||value.starts_with("'D");
+        else if(key=="TFORM3")zeroDouble=value.starts_with("'1D")||value.starts_with("'D");
+        else if(key=="TTYPE2")scaleColumn=value.starts_with("'ZSCALE");
+        else if(key=="TTYPE3")zeroColumn=value.starts_with("'ZZERO");
+        else if(key=="ZBLANK")blank=number<int64_t>(value);
+        else if(key=="ZDITHER0")dither=number<U>(value);
+        else if(key=="ZQUANTIZ"){
+            keepZero=value.starts_with("'SUBTRACTIVE_DITHER_2");
+            subtractive=keepZero||value.starts_with("'SUBTRACTIVE_DITHER_1");
+        }
         else if (key=="TTYPE1") column=value.starts_with("'COMPRESSED_DATA");
         else if (key=="ZCMPTYPE") codec=trim(value.substr(1,value.size()-2));
         else if (key=="ZBITPIX") depth=number<int>(value);
@@ -581,6 +654,9 @@ struct FitsTable {
     }
     Scene open(TiffInput input, Plane p, U stride, U rows, Size size) const {
         check(tz==1);
+        bool quantized=codec=="RICE_1"&&depth<0;
+        if(quantized)check(!wide&&scaleColumn&&zeroColumn&&scaleDouble&&zeroDouble&&subtractive&&stride==24&&word==4&&dither&&dither<=10000);
+        if(wide)check(stride>=16);
         p.count=axes==3?z:1;
         p.w=w;p.h=h;p.bytes=U(std::abs(depth))/8;
         p.kind=depth<0?Kind::floating:depth==8?Kind::uint:Kind::sint;
@@ -595,7 +671,8 @@ struct FitsTable {
         result.pages=p.count;
         // Never retain string views into the temporary header buffer.
         result.draw=[input,p,width,height=th,nx,perPlane=nx*ny,stride,size,first,rice=codec=="RICE_1",
-                     shuffle=codec=="GZIP_2",group=block,wordSize=word](U page,U edge) {
+                     shuffle=codec=="GZIP_2",group=block,wordSize=word,descriptor=wide?8u:4u,
+                     plio=codec=="PLIO_1",quantized,seed=dither,missing=blank,keep=keepZero](U page,U edge) {
             check(page<p.count);
             V storage,packed;
             auto table=fetch(input,p.offset+Size(page)*perPlane*stride,Size(perPlane)*stride,storage);
@@ -603,14 +680,22 @@ struct FitsTable {
             Size work=0;
             for(U i=0;i<perPlane;++i) {
                 Size off=Size(i)*stride;
-                Size n=bits(table,off,4,true),start=first+bits(table,off+4,4,true);
+                Size n=bits(table,off,descriptor,true),relative=bits(table,off+descriptor,descriptor,true);
+                if(plio)n=mul(n,2);
+                check(relative<=size-first);
+                Size start=first+relative;
                 check(n && start<=size && n<=size-start && (work+=n)<=size);
                 auto data=fetch(input,p.offset+start,n,packed);
                 U x=(i%nx)*width,y=(i/nx)*height;
                 U columns=std::min(width,p.w-x),lines=std::min(height,p.h-y),count=columns*lines;
                 U bytes=p.bytes;
-                auto tile=rice?riceSamples(data,count,group,wordSize,bytes):
+                auto tile=plio?maskTile(data,count,bytes):
+                          rice?riceSamples(data,count,group,wordSize,quantized?4:bytes):
                      deflate::inflate_gzip(data,(!shuffle && bytes==2?4:bytes)*count);
+                if(quantized){
+                    Header row{table,true};
+                    tile=unquantize(tile,bytes,row.wide(off+8),row.wide(off+16),page*perPlane+i,seed,missing,keep);
+                }
                 if (shuffle && bytes>1) {
                     check(tile.size()==bytes*count);
                     for (U j=0;j<lines;++j) {
@@ -714,12 +799,13 @@ Scene fits(TiffInput input) {
             check(count <= 65536);
             p.count = U(count);
             images.push_back(volume("FITS",input,{p}));
-        } else if (!image && table.compressed && table.column && table.bytes && (table.axes==2||table.axes==3) &&
+        } else if (!image && table.compressed && table.column && (table.axes>=1&&table.axes<=3) &&
                    depth==8 && axes==2 && groups==1 &&
                    (table.depth==8 || table.depth==16 || table.depth==32 || table.depth==-32 || table.depth==-64) &&
-                   ((table.codec=="RICE_1" && table.depth>0 && table.word>=U(table.depth)/8 &&
+                   ((table.shorts&&table.codec=="PLIO_1"&&table.depth>0)||
+                    (table.bytes&&((table.codec=="RICE_1" && (table.depth<0||table.word>=U(table.depth)/8) &&
                       (table.word==1||table.word==2||table.word==4))||
-                      table.codec=="GZIP_1" || table.codec=="GZIP_2")) {
+                      table.codec=="GZIP_1" || table.codec=="GZIP_2")))) {
             images.push_back(table.open(input,p,dims[1],dims[2],size));
         }
         if (input.read && !images.empty()) break;

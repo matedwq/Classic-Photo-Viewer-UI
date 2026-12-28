@@ -58,7 +58,8 @@ enum Format : U {
     RGB9,
     RGB10,
     F11,
-    S8, RG16, RG16F, RG32F, RG8S, RGBA8S, R16S, RG16S, RGBA16S
+    S8, RG16, RG16F, RG32F, RG8S, RGBA8S, R16S, RG16S, RGBA16S,
+    RGB8S, BGR8S, BGRA8S, RGB16S, RGB16
 };
 byte clamp8(int n) { return byte(std::clamp(n, 0, 255)); }
 byte srgb(float x) {
@@ -209,7 +210,7 @@ struct Codec {
     U bytes() const {
         if (type >= RGBA) {
             constexpr U sizes[] = {4, 4, 3, 3, 4,  4, 4, 4, 1, 2, 2,  1, 2, 2, 2,
-                                   2, 2, 2, 8, 16, 2, 4, 2, 8, 6, 12, 4, 4, 4, 1, 4, 4, 8, 2, 4, 2, 4, 8};
+                                   2, 2, 2, 8, 16, 2, 4, 2, 8, 6, 12, 4, 4, 4, 1, 4, 4, 8, 2, 4, 2, 4, 8, 3, 3, 4, 6, 6};
             check(type - RGBA < std::size(sizes));
             return sizes[type - RGBA];
         }
@@ -264,11 +265,12 @@ P raw(B b, U t) {
         return {b[1], b[2], b[3], b[0]};
     case ARGB:
         return {b[3], b[2], b[1], b[0]};
+    case BGR8S: case BGRA8S: case RGB8S: case RGB16S:
     case RG8S: case RGBA8S: case R16S: case RG16S: case RGBA16S: {
         // Visualize signed-normalized channels in [-1,1]. The most
         // negative two codes both represent -1 (DXGI and Vulkan).
         auto channel=[&](U i){
-            bool wide=t>=R16S;
+            bool wide=(t>=R16S&&t<=RGBA16S)||t==RGB16S;
             int v=wide?int(std::bit_cast<int16_t>(uint16_t(le(b,2*i,2)))):int(std::bit_cast<int8_t>(b[i]));
             int m=wide?32767:127;
             return byte(((std::max(v,-m)+m)*255+m)/(2*m));
@@ -276,7 +278,8 @@ P raw(B b, U t) {
         auto r=channel(0);
         if(t==R16S)return {r,r,r,255};
         if(t==RG8S||t==RG16S)return {0,channel(1),r,255};
-        return {channel(2),channel(1),r,channel(3)};
+        if(t==BGR8S||t==BGRA8S)return {r,channel(1),channel(2),t==BGR8S?byte(255):channel(3)};
+        return {channel(2),channel(1),r,t==RGB8S||t==RGB16S?byte(255):channel(3)};
     }
     case S8: {
         byte c = b[0] ^ 128;
@@ -316,6 +319,8 @@ P raw(B b, U t) {
         return {0,halfCode(le(b,2,2)),halfCode(le(b,0,2)),255};
     case RG32F:
         return {0,srgb(std::bit_cast<float>(le(b,4))),srgb(std::bit_cast<float>(le(b,0))),255};
+    case RGB16:
+        return {byte((le(b,4,2)+128)/257),byte((le(b,2,2)+128)/257),byte((le(b,0,2)+128)/257),255};
     case U16x4:
         return {b[5], b[3], b[1], b[7]};
     case RGB9: {
@@ -426,7 +431,13 @@ Codec vk(U t) {
     switch(t){
     case 10:return {S8};
     case 17:return {RG8S};
-    case 38:return {RGBA8S};
+    case 24:return {RGB8S};
+    case 31:return {BGR8S};
+    case 38:case 52:return {RGBA8S};
+    case 45:return {BGRA8S};
+    case 51:case 57:return {RGBA};
+    case 84:return {RGB16};
+    case 85:return {RGB16S};
     case 71:return {R16S};
     case 78:return {RG16S};
     case 92:return {RGBA16S};
@@ -577,6 +588,22 @@ Codec gl(U t, U layout, U pixel) {
         return {R4444};
     if (pixel == 0x8034)
         return {R5551};
+    if (pixel==0x1400){
+        if(layout==0x1907)return {RGB8S};
+        if(layout==0x80e0)return {BGR8S};
+        if(layout==0x1908)return {RGBA8S};
+        if(layout==0x80e1)return {BGRA8S};
+        if(layout==0x8227)return {RG8S};
+        if(layout==0x1903)return {S8};
+    }
+    if (pixel==0x1402){
+        if(layout==0x1903)return {R16S};
+        if(layout==0x8227)return {RG16S};
+        if(layout==0x1907)return {RGB16S};
+        if(layout==0x1908)return {RGBA16S};
+    }
+    if (pixel==0x1403 && layout==0x1907)return {RGB16};
+    if (pixel==0x1403 && layout==0x1908)return {U16x4};
     if (pixel == 0x140b)
         return {layout == 33319 ? RG16F : layout == 6408 ? F16 : layout == 6407 ? RGB16F : H16};
     if (pixel == 0x1406)

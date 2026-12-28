@@ -682,6 +682,12 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format=pi?"RAW":"JPEG";const auto header=jpeg_header(bytes,limits,true);
         info.source_width=header.width;info.source_height=header.height;
         cancellation.check();image=jpeg_image(bytes,header,edge,limits,info,true);
+    }else if(science::nd_stack(bytes)){
+        auto volume=science::parse(TiffInput(bytes));
+        info.format="ND2";info.path="scientific-plane";
+        info.source_width=volume.info.width;info.source_height=volume.info.height;
+        work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,limits.jpeg_coded_pixels,limits),limits);
+        cancellation.check();image=volume.poster(edge);
     }else if(has_j2k_signature(bytes)){
         info.format="JPEG 2000";info.path="j2k-wavelet";
         auto [w,h]=j2k_size(bytes);
@@ -1422,7 +1428,13 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             }
             // Identify scientific containers without adding a second read for
             // ordinary images. A seekable volume needs only its selected plane.
-            if(science::signature(b)||starts(b,{92,1,0,0})||starts(b,{0,0,1,92})||
+            bool ndBoxes=false;
+            if(science::nd_legacy_head(b)){
+                std::array<std::uint8_t,40> footer{};
+                Source::read(&src,length-40,footer);
+                ndBoxes=science::nd_footer(footer,true);
+            }
+            if(ndBoxes||science::signature(b)||starts(b,{0xda,0xce,0xbe,0x0a})||starts(b,{92,1,0,0})||starts(b,{0,0,1,92})||
                starts(b,{28,2,0,0})||starts(b,{0,0,2,28})||
                std::all_of(b.begin(),b.end(),[](auto v){return !v;})||
                ((b[0]||b[1])&&(b[4]||b[5])&&(b[8]||b[9])&&!b[2]&&!b[3]&&!b[6]&&!b[7]&&!b[10]&&!b[11])||
@@ -1430,7 +1442,7 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
                 TiffInput input{length,&src,Source::read};
                 std::array<std::uint8_t,540> header{};
                 Source::read(&src,0,header);
-                if(science::signature(header)){
+                if(ndBoxes||science::signature(header)){
                     bool flat16=false;
                     auto volume=science::parse(input,&flat16);
                     if(flat16&&limits.large_flat_stream&&limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels)

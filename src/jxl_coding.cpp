@@ -239,10 +239,7 @@ unsigned Stream::token(unsigned idx){
     const auto& c=model.codes[idx];
     if(c.constant>=0)return unsigned(c.constant);
     if(model.prefix)return c.huff(b);
-    const auto entry=c.lookup[state&4095];
-    state=entry.frequency*(state>>12)+entry.offset;
-    if(state<65536)state=state*65536+b.get(16);
-    return entry.symbol;
+    return c.lookup[state&4095].decode(state,b);
 }
 unsigned Stream::take(unsigned context,unsigned width){
     unsigned x=0;

@@ -86,7 +86,10 @@ inline Bytes read_image(const fs::path& path,std::stop_token stop){
     if(!length||length>science::xisf_limit)throw std::runtime_error("File outside the viewer input limit");
     if(length>(256ull<<20)){
         std::uint8_t head[8];
-        if(stream.read(head).bytes!=8||!science::xisf_header(head))
+        std::uint8_t footer[40];
+        if(stream.read(head).bytes!=8||(!science::xisf_header(head)&&
+           (!stream.seek(length-40)||stream.read(footer).bytes!=40||
+            !science::nd_footer(footer,science::nd_legacy_head(head)))))
             throw std::runtime_error("File outside the viewer input limit");
         stream.rewind();
     }
@@ -103,6 +106,7 @@ inline Bytes read_image(const fs::path& path,std::stop_token stop){
     }
     std::uint8_t extra;
     if(stream.read({&extra,1}).bytes)throw std::runtime_error("File changed");
+    if(!science::within_viewer_limit(data))throw std::runtime_error("File outside the viewer input limit");
     return data;
 }
 inline Bytes read_file(const fs::path& path){return read_image(path,{});}
@@ -278,6 +282,7 @@ struct Media {
     std::optional<FlatRaster> flat;
     std::shared_ptr<const PhotoDetail> photoSource;
     std::unique_ptr<FileRaster> source;
+    std::shared_ptr<FileRaster> stack;
     TiffInput raster_input(){return source?source->input():TiffInput{std::span<const std::uint8_t>(tiff)};}
     unsigned page=0,pages=1;
     bool partial=false,preview=false,savedComposite=false,knownOpaque=false;
@@ -303,12 +308,14 @@ struct Media {
         std::shared_ptr<SvgPage> prepared;
         if(book){
             if(still.width && n==page)return;
+            if(stack){stack->stop=stop;stack->verify();}
             auto entry=history.take(n);
             Image next;
             if(entry.overview.width){
                 next=std::move(entry.overview);
                 prepared=std::move(entry.page);
             } else next=book->page(n,&prepared);
+            if(stack)stack->verify();
             if(stop.stop_requested())throw std::runtime_error("Page request cancelled");
             history.remember({page,std::move(still),std::move(vector),{},0,0,0});
             still=std::move(next);
@@ -426,6 +433,16 @@ struct Media {
         {
             auto suffix=path.extension().string();
             for(auto& c:suffix)if(c>='A'&&c<='Z')c+=32;
+            if(suffix==".nd2"&&fs::is_regular_file(path)){
+                auto fileSource=std::make_shared<FileRaster>(path);
+                fileSource->stop=stop;
+                if(auto volume=ScenePlayback::microscopy(fileSource->input(),fileSource)){
+                    fileSource->verify();
+                    still=volume->take_still();pages=volume->pages();page=volume->index();
+                    if(pages>1){book=std::move(volume);stack=std::move(fileSource);}
+                    return;
+                }
+            }
             bool tif=false;
             for(auto ext:{".tif",".tiff",".btf",".tf8",".bigtiff",".svs",".lsm",".geotiff",".geotif"})
                 if(suffix==ext)tif=true;

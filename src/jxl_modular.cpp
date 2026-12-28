@@ -58,6 +58,13 @@ struct Around {
         }
     }
 };
+// The predictor normalises a sum to at most six bits. Precompute
+// exactly the integer divisions, including truncation, used by the weighted predictor.
+constexpr auto reciprocal=[]{
+    std::array<unsigned,65> a{};
+    for(unsigned i=1;i<a.size();++i)a[i]=(1u<<24)/i;
+    return a;
+}();
 struct Adaptive {
     using Errors=std::array<unsigned,4>;
     struct State {i64 residual{};Errors costs{};};
@@ -83,14 +90,14 @@ struct Adaptive {
             if(x>=2)e+=row[x-2].costs[i];
             if(x&&x+1==row.size())e+=row[x-1].costs[i];
             int s=std::max(0,int(std::bit_width(u64(e)+1))-6);
-            weight[i]=4+((unsigned(p[7+i])*((1u<<24)/((e>>s)+1)))>>s);
+            weight[i]=4+((unsigned(p[7+i])*reciprocal[(e>>s)+1])>>s);
             sum+=weight[i];
         }
         int shift=int(std::bit_width(sum))-5;
         i64 dot=0;sum=0;
         for(int i=0;i<4;i++){weight[i]>>=shift;sum+=weight[i];dot+=est[i]*weight[i];}
         dot+=int(sum/2)-1;
-        output=(dot*((1<<24)/int(sum)))>>24;
+        output=(dot*reciprocal[sum])>>24;
         if(((n^w)|(n^l))<=0)output=std::clamp(output,8*std::min({a.n,a.w,a.ne}),8*std::max({a.n,a.w,a.ne}));
     }
     void record(unsigned x,i64 value){
@@ -163,20 +170,49 @@ bool prefixPlane(Plane& dst,const Node& leaf,Stream& in){
 }
 void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,unsigned width,const std::array<int,11>& weights){
     auto& dst=p[c];dst.allocate();
+    const bool fast=!decode_policy.scalar;
+    const bool plain=fast&&!input.model.prefix&&!input.model.minimum;
+    auto residual=[&](unsigned context){
+        return sign(plain?input.plain(context):input.take(context,width));
+    };
+    // Channel and stream tests have the same outcome over the entire
+    // plane. Preserve their depth contribution for the general traversal.
+    unsigned root=0,depth=0;
+    if(fast)while(tree.nodes[root].property==0||tree.nodes[root].property==1){
+        require(++depth<=128,"JPEG XL MA tree depth");
+        const auto& node=tree.nodes[root];
+        root=node.next+(narrow(node.property?sid:c)<=node.split);
+    }
+    const auto& fixed=tree.nodes[root];
     // A leaf-only MA tree with zero or west prediction has no dependency
     // on the adaptive predictor, other channels or the property vector.
     // West starts each row at the first reconstructed value of the last row.
-    if(!decode_policy.scalar&&tree.nodes.size()==1&&tree.nodes[0].predictor<=1&&dst.w){
-        const auto& leaf=tree.nodes[0];
+    if(fast&&fixed.property<0&&fixed.predictor<=1&&dst.w){
+        const auto& leaf=fixed;
         if(prefixPlane(dst,leaf,input))return;
         const bool west=leaf.predictor==1;
         for(unsigned y=0;y<dst.h;++y){
             auto* row=dst.data.data()+size_t(y)*dst.w;
             i64 last=west&&y?*(row-dst.w):0;
             for(unsigned x=0;x<dst.w;++x){
-                const i64 v=sign(input.take(leaf.context,width));
+                const i64 v=residual(leaf.context);
                 row[x]=narrow(leaf.bias+v*leaf.multiplier+last);
                 if(west)last=row[x];
+            }
+        }
+        return;
+    }
+    if(fast&&fixed.property<0&&fixed.predictor!=6){
+        for(unsigned y=0;y<dst.h;++y){
+            auto* row=dst.data.data()+size_t(y)*dst.w;
+            for(unsigned x=0;x<dst.w;++x){
+                i64 prediction;
+                if(fixed.predictor==5&&x&&y){
+                    const int* up=row+x-dst.w;
+                    const i64 w=row[x-1],n=*up;
+                    prediction=std::clamp(n+w-up[-1],std::min(n,w),std::max(n,w));
+                }else prediction=Around(dst,x,y).predict(fixed.predictor,0);
+                row[x]=narrow(prediction+fixed.bias+i64(residual(fixed.context))*fixed.multiplier);
             }
         }
         return;
@@ -201,14 +237,14 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
                 if(id&2)v-=Around(ref,x,y).gradient();
                 return (id&1)?v:std::abs(v);
             };
-            const auto* leaf=tree.nodes.data();
-            for(unsigned step=0;leaf->property>=0;++step){
+            const auto* leaf=tree.nodes.data()+root;
+            for(unsigned step=depth;leaf->property>=0;++step){
                 require(step<128,"JPEG XL MA tree depth");
                 // MA properties are signed 32-bit samples, even across the
                 // sign transition of a floating-point bit pattern.
                 leaf=&tree.nodes[leaf->next+(narrow(property(leaf->property))<=leaf->split)];
             }
-            i64 v=sign(input.take(leaf->context,width));
+            i64 v=residual(leaf->context);
             v=leaf->bias+v*leaf->multiplier+a.predict(leaf->predictor,wp.output);
             const int stored=narrow(v);
             dst.data[size_t(y)*dst.w+x]=stored;

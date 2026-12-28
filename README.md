@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewer-1.4.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.9/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.9/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.9/ClassicPhotoViewer-1.4.9-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,7 +39,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **247 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
+The [format registry](src/format_registry.hpp) lists **248 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
 
 ### What to expect
 
@@ -150,11 +150,13 @@ The document renderer supports selected embedded fonts, axial and nested radial 
 | DICOM and ACR-NEMA | `.dcm` `.dicom` `.ima` `.acr` |
 | NIfTI, Analyze, PDS and NRRD | `.nii` `.img` `.nrrd` |
 | MRC volumes and stacks | `.mrc` `.mrcs` `.map` |
-| Zeiss microscopy and Aperio slides | `.czi` `.lsm` `.svs` |
+| Nikon and Zeiss microscopy, Aperio slides | `.nd2` `.czi` `.lsm` `.svs` |
 | FITS, XISF and GeoTIFF | `.fits` `.fit` `.fts` `.xisf` `.geotiff` `.geotif` |
 | Netpbm, portable float maps and PGX | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` `.pgx` |
 
-Use **Page Up** and **Page Down** to browse slices in supported volumes, including spectral FITS cubes and XISF arrays. XISF support covers monolithic grayscale and RGB files with inline, embedded or attached pixels. The viewer handles selected DICOM transfer syntaxes, including grayscale JPEG-LS with windowing. Medical images are for visual reference only.
+Use **Page Up** and **Page Down** to browse slices in supported volumes, including spectral FITS cubes and XISF arrays. The viewer reads large Nikon ND2 stacks one plane at a time from disk. Nikon ND2 supports legacy JPEG 2000 stacks, XML and binary attributes, and selected uncompressed or lossless zlib planes. Colour camera images and separate grayscale acquisition channels are shown as pages. Instrument overlays and acquisition settings remain outside the image.
+
+FITS support includes selected tiled Rice spectra, PLIO masks and quantized floating-point data. XISF supports monolithic grayscale and RGB images, complex sample magnitudes, and inline, embedded or attached pixels. Selected DICOM transfer syntaxes include JPEG-LS with windowing, JPEG XL, per-frame Deflate and RLE. Medical images are for visual reference only.
 
 ### Other raster and legacy formats
 
@@ -173,6 +175,8 @@ Use **Page Up** and **Page Down** to browse slices in supported volumes, includi
 
 Kodak DC25 K25 files use the sensor samples for display. A valid camera preview can guide a global colour correction. Supported Sigma Quattro layouts use sensor margins to estimate black levels and local gradients to reconstruct masked sites. Camera colour remains approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reconstructs supported predicted stills and single-reference bursts, including mixed intra and inter blocks. It respects clean apertures, rotations and reflections when zooming in on supported tiled images. Supported edits include reverse segments, leading holds and truncated repeats. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. DXF includes simple annotations, dimension blocks, hatch boundaries, solid fills with holes and multiple inserts. CAD fonts, patterned fills, Civil 3D objects and 3D projection are limited. Check drawings in their original design software before relying on measurements.
 
-Some incomplete PNG, BMP and AVIF files can display the surviving pixels and a thumbnail. Missing colour palettes can limit recovered bitmap fragments to a greyscale view. When independent AVIF files are joined together, the viewer opens the first image.\n\n## Resources
+Some incomplete PNG, BMP and AVIF files can display the surviving pixels and a thumbnail. Missing colour palettes can limit recovered bitmap fragments to a greyscale view. When independent AVIF files are joined together, the viewer opens the first image.
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage53-1.4.8/docs/STAGE_53.md) · [License](LICENSE)
+## Resources
+
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.9_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage54-1.4.9/docs/STAGE_54.md) · [License](LICENSE)

@@ -101,6 +101,7 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
 }
 static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base,bool* saved_composite,bool* incomplete){
     if(alternative_raster(b))return decode_extra(b);
+    if(science::nd_stack(b))return science::parse(TiffInput(b)).draw(0,0);
     if(has_j2k_signature(b))return decode_j2k(b);
     if(has_jxl_signature(b))return decode_jxl(b);
     if(b.size()>=2){

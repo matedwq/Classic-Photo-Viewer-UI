@@ -1,5 +1,6 @@
 #pragma once
 #include "gif.hpp"
+#include <memory>
 namespace cpv {
 class GifCanvas {
 public:
@@ -22,7 +23,10 @@ public:
     const Image& image() const noexcept{
         if(canvas_)return canvas_->image();
         const auto& f=gif_.frames[index_];
-        return f.indices.empty()?f.image:expanded_;
+        return f.indices.empty()?f.image:*expanded_;
+    }
+    std::shared_ptr<const Image> indexed_surface() const noexcept{
+        return !canvas_&&!gif_.frames[index_].indices.empty()?expanded_:nullptr;
     }
     bool opaque_sequence() const noexcept{return !canvas_;}
     bool retained_opaque() const noexcept{return !canvas_&&gif_.frames[index_].indices.empty();}
@@ -34,7 +38,12 @@ public:
 private:
     Gif gif_;
     std::optional<GifCanvas> canvas_;
-    Image expanded_;
+    std::shared_ptr<Image> expanded_;
+#ifdef __APPLE__
+    static constexpr std::size_t reuseLimit=16u*1024u*1024u;
+    std::shared_ptr<Image> spare_;
+    std::vector<std::shared_ptr<Image>> repeated_;
+#endif
     void present(std::size_t index);
     std::size_t index_{};
     std::uint64_t completed_{};

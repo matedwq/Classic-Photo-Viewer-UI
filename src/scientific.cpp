@@ -6,6 +6,7 @@
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "jxr.hpp"
+#include "jxl.hpp"
 #include "j2k.hpp"
 #include <algorithm>
 #include <array>
@@ -100,7 +101,7 @@ struct Plane {
     void validate() const {
         check(w && h && w <= 65536 && h <= 65536 && Size(w) * h <= (astroPlane?64u:32u) * 1024 * 1024 && count && count <= 65536);
         check((bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8) && precision + shift <= bytes * 8 &&
-              channels >= 1 && (channels <= 4 || (complex && channels==6 && !planar)));
+              channels >= 1 && (channels <= 4 || (complex && channels==6)));
         check(std::isfinite(gain) && gain && std::isfinite(bias) && bytesPerPlane() <= (astroPlane&&channels==3&&bytes==4?384u:256u) << 20);
     }
     double value(const uint8_t *src) const {
@@ -144,7 +145,7 @@ Image render(const Plane &p, B data, U edge) {
     check(data.size() == p.bytesPerPlane());
     const size_t pixels = size_t(p.w) * p.h;
     auto sample = [&](size_t i, U c) {
-        auto at = data.data() + p.bytes * (p.planar ? pixels * c + i : i * p.channels + (p.complex?2*c:c));
+        auto at = data.data() + p.bytes * (p.planar ? (pixels*c+i)*(p.complex?2u:1u) : i*p.channels+(p.complex?2*c:c));
         auto v = p.value(at);
         if (p.complex)
             v = std::hypot(v, p.value(at + p.bytes));
@@ -346,6 +347,7 @@ Scene volume(S format, TiffInput input, std::vector<Plane> planes, std::shared_p
 #include "scientific_dicom.inc"
 #include "scientific_microscopy.inc"
 #include "scientific_xisf.inc"
+#include "scientific_nd2.inc"
 } // namespace
 
 bool paired(B b) noexcept {
@@ -389,7 +391,7 @@ bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
     auto s = text(b);
-    if (s.starts_with("XISF0100") || s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
+    if (nd_stack(b) || nikon::matches(s) || s.starts_with("XISF0100") || s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
         s.starts_with("PDS_VERSION_ID"))
         return true;
     // ACR-NEMA and preamble-free data sets. Require a second group 8
@@ -410,7 +412,7 @@ bool signature(B b) noexcept {
                         6)))
         return true;
     if (s.starts_with(S("\x08\0\x05\0CS", 6)) || s.starts_with(S("\x08\0\x16\0UI", 6)) ||
-        s.starts_with(S("\x02\0\0\0UL", 6)))
+        s.starts_with(S("\x02\0\x10\0UI", 6)) || s.starts_with(S("\x02\0\0\0UL", 6)))
         return true;
     return nifti(b) || (s.size() > 348 && s.substr(344, 4) == S("ana\0", 4) && paired(b));
 }
@@ -420,6 +422,8 @@ Scene parse(TiffInput input,bool* flat16) {
     V tmp;
     auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
     auto s = text(head);
+    if (nd_legacy_head(head))return nikon::legacy(input,input.read!=nullptr);
+    if (nikon::matches(s))return nikon::open(input);
     if (s.starts_with("XISF0100"))
         return xisf(input,flat16);
     if (s.starts_with("SIMPLE  ="))
@@ -446,3 +450,26 @@ Scene parse(TiffInput input,bool* flat16) {
     return dicom(input,fetch(input,0,limit,tmp));
 }
 } // namespace cpv::science
+
+namespace cpv {
+std::unique_ptr<ScenePlayback> ScenePlayback::microscopy(TiffInput input,std::shared_ptr<void> owner){
+    if(!owner || !input.read || input.length<88 || input.length>(std::uint64_t(1)<<42))return {};
+    std::array<std::uint8_t,48> head;
+    input.read(input.context,0,head);
+    const bool legacy=science::nd_legacy_head(head);
+    if(legacy){
+        std::array<std::uint8_t,40> footer;
+        input.read(input.context,input.length-40,footer);
+        if(!science::nd_footer(footer,true))return {};
+    }else if(!science::nikon::matches(science::text(head)))return {};
+    auto book=std::unique_ptr<ScenePlayback>(new ScenePlayback);
+    auto& scene=book->scene_;
+    scene=legacy?science::nikon::legacy(input,false):science::nikon::open(input);
+    scene.draw=[draw=std::move(scene.draw),file=std::move(owner)](unsigned page,unsigned edge){
+        (void)file;
+        return draw(page,edge);
+    };
+    book->open_first_page();
+    return book;
+}
+} // namespace cpv

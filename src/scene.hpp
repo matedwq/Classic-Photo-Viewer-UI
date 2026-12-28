@@ -8,6 +8,7 @@ namespace cpv {
 using SceneBytes = std::span<const std::uint8_t>;
 bool scene_signature(SceneBytes) noexcept;
 struct SvgPage;
+struct TiffInput;
 struct Scene {
     Image poster(unsigned edge) const;
     ExtraImageInfo info{};
@@ -44,6 +45,8 @@ class ScenePlayback {
     ScenePlayback()=default;
 
   public:
+    // Keep the random-access file alive as long as its indexed pages.
+    static std::unique_ptr<ScenePlayback> microscopy(TiffInput,std::shared_ptr<void> owner);
     static std::unique_ptr<ScenePlayback> photo_views(std::vector<std::uint8_t>&,
         const Image&,std::string_view suffix,std::string_view& description);
     explicit ScenePlayback(SceneBytes);

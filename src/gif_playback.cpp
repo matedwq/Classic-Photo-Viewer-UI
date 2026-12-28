@@ -141,9 +141,29 @@ void GifPlayback::present(std::size_t i){
     const auto& f=gif_.frames[i];
     if(canvas_)canvas_->show(f);
     else if(!f.indices.empty()){
-        if(expanded_.pixels.empty()){
-            expanded_.width=gif_.width;expanded_.height=gif_.height;
-            expanded_.pixels.resize(f.indices.size()*4);
+#ifdef __APPLE__
+        if(!repeated_.empty() && repeated_[i]){
+            expanded_=repeated_[i];
+            index_=i;
+            return;
+        }
+#endif
+        // Never overwrite pixels retained by the window server. Recycle
+        // one spare buffer for the usual old/new pair of visible frames.
+        if(!expanded_||expanded_.use_count()!=1){
+#ifdef __APPLE__
+            if(spare_&&spare_.use_count()==1)expanded_.swap(spare_);
+            else
+#endif
+            {
+                auto next=std::make_shared<Image>();
+                next->width=gif_.width;next->height=gif_.height;
+                next->pixels.resize(f.indices.size()*4);
+#ifdef __APPLE__
+                if(repeated_.empty()&&next->pixels.size()<=reuseLimit)spare_=std::move(expanded_);
+#endif
+                expanded_=std::move(next);
+            }
         }
         const auto n=f.indices.size();
 #ifdef __APPLE__
@@ -154,11 +174,14 @@ void GifPlayback::present(std::size_t i){
             const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
             heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
                 const auto begin=n*part/chunks,end=n*(part+1)/chunks;
-                gif_detail::expand(f.indices.data()+begin,expanded_.pixels.data()+4*begin,end-begin,f.palette);
+                gif_detail::expand(f.indices.data()+begin,expanded_->pixels.data()+4*begin,end-begin,f.palette);
             });
         }else
 #endif
-        gif_detail::expand(f.indices.data(),expanded_.pixels.data(),n,f.palette);
+        gif_detail::expand(f.indices.data(),expanded_->pixels.data(),n,f.palette);
+#ifdef __APPLE__
+        if(!repeated_.empty())repeated_[i]=expanded_;
+#endif
     }
     index_=i;
 }
@@ -185,6 +208,20 @@ bool GifPlayback::advance(){
     if(!count||(*count&&completed_>=std::uint64_t(*count)+1)){
         finished_=true;return false;
     }
+#ifdef __APPLE__
+    // Cache only independent full-canvas replacements and only from the
+    // second pass, when there will be at least one further loop. Longer
+    // sequences retain the single spare instead of cycling through a cache.
+    if(completed_==1&&!canvas_&&(!*count||*count>1)&&!decode_policy.scalar){
+        const auto indexed=std::count_if(gif_.frames.begin(),gif_.frames.end(),
+            [](const GifFrame& f){return !f.indices.empty();});
+        const auto pixels=std::uint64_t(gif_.width)*gif_.height;
+        if(indexed&&pixels&&std::uint64_t(indexed)<=reuseLimit/4/pixels){
+            repeated_.resize(gif_.frames.size());
+            spare_.reset();
+        }
+    }
+#endif
     if(canvas_)canvas_->reset();
     present(0);return true;
 }
