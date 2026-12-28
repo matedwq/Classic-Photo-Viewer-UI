@@ -588,3 +588,18 @@ KiB, 1.4.7 → 1.4.8. The extension column measures the Explorer DLL or the exec
 * The hosted macOS 15 runner pool was temporarily full. Cancellations before assignment have no test results. The platform qualification and supplemental launch timing were retried, and the [public photo comparison](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52273729301) moved to macOS 26.
 * The [release build guide](RELEASE_1.4.8_README.md) describes the product sources. To run the tests use the development branch and follow its [native test instructions](../README.md). The [archived jobs](../history/workflows/) record the parameters used to generate inputs, run the platform probes, compare outputs and publish. Additional test drivers and reports on the development branch do not change the production code.
 * The previous Windows version in the installer rollback and upgrade tests is simulated with versioned fixtures. The separate release check uses the public update metadata. The folder, file and presentation tests have their own timing boundaries. They do not include a network drive, Finder or Explorer UI delays. The machines above expose only their available CPU features. There are no hardware performance counters for individual core schedules, unified memory traffic or display timing.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.4.8) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52276135592)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.4.7 and skipped the update from 1.4.8.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.4.8-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewer-1.4.8-Windows-ARM64-source.zip) | 1794163 | `c2ac41db990bf597b8a6fc61df2a5749117b467981c0a3eeed8b6477c6604cd4` |
+| [ClassicPhotoViewer-1.4.8-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewer-1.4.8-Windows-x64-AMD64-source.zip) | 1795897 | `773783f1b1510a070f0b0773d02b7f10f096a42a7cf23f44687051e7dc302ea8` |
+| [ClassicPhotoViewer-1.4.8-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewer-1.4.8-macOS-Apple-silicon-arm64-source.zip) | 1642842 | `8c10e39839b20011c867671892f77166865b9c98652a3c0959cd75126cd698d0` |
+| [ClassicPhotoViewer-1.4.8-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewer-1.4.8-macOS-Apple-silicon-arm64.pkg) | 6180194 | `f31b54ee94acc3f1cf930b82e6c29d58bffade54206145213401b584fe18d26a` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewerSetup-arm64.exe) | 13226496 | `8a1479fe7908f690c09ea85b363afe7b74f33b3feefe9f0f2ba9f7b8535922c2` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewerSetup.exe) | 14176768 | `677c9da9767e3921a149eb414d97ba11ac9326c94477ee471786225205704d79` |
