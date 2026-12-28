@@ -10,13 +10,13 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
     const auto* gif=playback->gif();
     if(gif&&gif->opaque_sequence()&&!gif->retained_opaque()){
         auto owner=std::make_unique<std::shared_ptr<const Image>>(gif->indexed_surface());
-        return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
+        return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size(),true);
     }
     // Only a retained, immutable opaque frame can outlive the next advance
     // without a copy. Keep the owner alive until Core Graphics releases it.
     if(playback->immutable_frame()&&(gif||gif_detail::opaque(im.pixels))){
         auto owner=std::make_unique<std::shared_ptr<const ViewerPlayback>>(playback);
-        return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size());
+        return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size(),true);
     }
     auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
     auto* bytes=surface.get();

@@ -370,9 +370,9 @@ struct Media {
                 if(pages>1||s->levels())book=std::move(s);
             }
         }else if(has_svg_signature(data)){
-            bool active=false;
-            read_svg(data,&still,0,0,&active);
-            if(active)play(SvgPlayback(data,std::move(still)));
+            bool active=false;SvgAssets assets;
+            read_svg(data,&still,0,0,&active,&assets);
+            if(active)play(SvgPlayback(data,std::move(still),std::move(assets)));
             else{
                 vector=std::make_shared<SvgPage>();
                 vector->markup.assign(reinterpret_cast<const char*>(data.data()),data.size());
@@ -398,8 +398,8 @@ struct Media {
             catch(const std::runtime_error&){still=decode_apng_default(data);preview=true;}
         }else if(has_png_signature(data)){
             auto png=decode_png_for_display(data);
-            partial=png.partial;preview=png.embedded;still=std::move(png.image);
-        }else if(has_gif_signature(data))play(decode_gif_for_display(data,partial));
+            knownOpaque=png.knownOpaque;partial=png.partial;preview=png.embedded;still=std::move(png.image);
+        }else if(has_gif_signature(data))play(prepare_gif_viewer(data,partial));
         else if(has_webp_signature(data)){
             auto webp=parse_webp_for_display(data,true);
             if(webp.animated){

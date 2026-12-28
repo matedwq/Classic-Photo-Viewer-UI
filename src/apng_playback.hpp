@@ -27,6 +27,7 @@ public:
     }
     bool advance();
 private:
+    void show(std::size_t index);
     Apng animation_;
     std::optional<ApngCanvas> canvas_;
     Image expanded_;

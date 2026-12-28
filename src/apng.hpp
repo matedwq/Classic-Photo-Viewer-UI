@@ -3,15 +3,18 @@
 #include "bmp.hpp"
 #include <cstdint>
 #include <vector>
+#include <memory>
 namespace cpv {
 enum class ApngDispose : std::uint8_t {none=0,background=1,previous=2};
 enum class ApngBlend : std::uint8_t {source=0,over=1};
+struct ApngStream;
 struct ApngFrame {
     Image image; // Straight BGRA8 rectangle; not a composited canvas.
     std::uint32_t x{},y{};
     std::uint16_t delay_num{},delay_den{}; // Zero denominator normalized to 100.
     ApngDispose dispose{};
     ApngBlend blend{};
+    std::shared_ptr<const ApngStream> stream{};
     AnimationRows rows{}; // Only prepare_*_viewer may compact full replacements.
 };
 struct Apng {
@@ -29,5 +32,6 @@ Apng decode_apng(std::span<const std::uint8_t> bytes);
 // compressed rectangles agree. Validation remains strict in decode_apng.
 Apng decode_apng_for_display(std::span<const std::uint8_t> bytes,bool& recovered);
 Image apng_first_rectangle(std::span<const std::uint8_t> bytes);
+Image expand_apng_rectangle(const ApngFrame& frame);
 Apng prepare_apng_viewer(std::span<const std::uint8_t> bytes,bool& recovered);
 }

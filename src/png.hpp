@@ -10,7 +10,7 @@ bool has_png_signature(std::span<const std::uint8_t> bytes) noexcept;
 // For an invalid height only accept a correction authenticated by the IHDR CRC.
 unsigned png_display_height(std::span<const std::uint8_t> bytes);
 // Recovered images contain complete rows, or complete Adam7 scanlines.
-struct PngDisplay{Image image;bool partial;bool embedded=false;};
+struct PngDisplay{Image image;bool partial;bool embedded=false;bool knownOpaque=false;};
 PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
 // APNG validates the source chunks and supplies the concatenated frame
 // stream separately. The small PNG envelope contains a single empty IDAT.

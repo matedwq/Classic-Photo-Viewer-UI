@@ -14,6 +14,7 @@
 #include <chrono>
 #include <atomic>
 #include <optional>
+#include <deque>
 #include <iostream>
 #include <cmath>
 #include <dlfcn.h>
@@ -32,6 +33,7 @@ struct Frame{
     Picture image;
     unsigned width{},height{},overviewEdge{},page{},pages{};
     std::uint64_t delayNS{};
+    std::size_t index{};
     bool animated{},refinable{},hdr{};
     std::string title;
 };
@@ -45,8 +47,10 @@ struct State{
     fs::path path,launchFile;
     std::string windowTitle;
     Frame front;
-    // The worker may prepare one successor. Only the UI clock publishes it.
-    std::optional<Frame> ready;
+    // The worker owns the player. Only the UI clock publishes its snapshots.
+    std::deque<Frame> ready;
+    dispatch_source_t alarm{};
+    id activity{};
     unsigned turns{};
     double zoom{};
     z::Point pan{};
@@ -76,23 +80,56 @@ void message(const std::string& title,const std::string& body){
 }
 void status(std::string s){send(ui().status,"setStringValue:",string(s));}
 void redraw(){send(ui().view,"setNeedsDisplay:",BOOL(true));}
-// No display polling while a still photo is idle. A one-shot timer wakes
-// only for the next frame or after a short pause in zoom/pan activity.
+void tick(id,SEL,id);
 void prepare_next();
+void playback_activity(bool active){
+    auto& s=ui();
+    if(active==bool(s.activity))return;
+    auto info=send<id>(type("NSProcessInfo"),"processInfo");
+    if(active){
+        // NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical.
+        // Do not disable display or system sleep. Release when the window is hidden.
+        constexpr unsigned long options=0x00effffful|0xff00000000ul;
+        auto token=send<id>(info,"beginActivityWithOptions:reason:",options,string("Playing animated picture"));
+        s.activity=send<id>(token,"retain");
+    }else{
+        send(info,"endActivity:",s.activity);
+        send(s.activity,"release");
+        s.activity=nullptr;
+    }
+}
 void schedule(){
     auto& s=ui();
     if(s.timer){send(s.timer,"invalidate");s.timer=nullptr;}
-    if(!s.media||s.busy||s.suspended)return;
+    const bool visible=s.media&&!s.busy&&!s.suspended;
+    const bool playing=visible&&s.front.animated&&s.playing;
+    playback_activity(playing);
     auto due=Clock::time_point::max();
-    if(s.front.animated&&s.playing&&!s.advancing){
-        // Avoid holding an extra large surface or working far ahead of a
-        // long still. Only independent, non-refinable timelines run ahead.
-        if(!s.ready&&!s.front.refinable&&s.front.delayNS<=500000000&&
-           std::uint64_t(s.front.width)*s.front.height<=8u*1024*1024)
+    if(playing){
+        const auto limit=s.front.refinable?0u:lookahead_frames(s.front.width,s.front.height,s.front.delayNS);
+        if(!s.advancing&&s.ready.size()<limit&&
+           (s.ready.empty()||(s.ready.back().animated&&s.ready.back().delayNS<=500000000)))
             prepare_next();
-        if(!s.advancing)due=s.deadline;
+        if(!s.ready.empty()||!s.advancing)due=s.deadline;
     }
-    if(s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
+    if(visible&&s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
+    if(playing&&due!=Clock::time_point::max()){
+        // Strict one-shot on the UI queue. Recheck the absolute deadline in
+        // tick even after pause, navigation or an early dispatch wakeup.
+        if(!s.alarm){
+            s.alarm=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,dispatch_get_main_queue());
+            if(s.alarm){
+                dispatch_source_set_event_handler_f(s.alarm,[](void*){tick(nil,nullptr,nil);});
+                dispatch_activate(s.alarm);
+            }
+        }
+        if(s.alarm){
+            auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(due-Clock::now()).count();
+            dispatch_source_set_timer(s.alarm,dispatch_time(DISPATCH_TIME_NOW,std::max<std::int64_t>(1,ns)),DISPATCH_TIME_FOREVER,0);
+            return;
+        }
+    }
+    if(s.alarm)dispatch_source_set_timer(s.alarm,DISPATCH_TIME_FOREVER,DISPATCH_TIME_FOREVER,0);
     if(due==Clock::time_point::max())return;
     double seconds=std::max(.001,std::chrono::duration<double>(due-Clock::now()).count());
     s.timer=send<id>(type("NSTimer"),"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
@@ -168,7 +205,7 @@ Picture raster(Image im,bool opaque=false){
     if(alpha)premultiply_photo(im,im.pixels.data());
     return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
-Frame prepare(Media& m,bool advancing=false){
+Frame prepare(Media& m,bool advancing=false,Picture previous={}){
     const auto& im=m.frame();
     Frame f;
     f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
@@ -198,8 +235,9 @@ Frame prepare(Media& m,bool advancing=false){
     }
     if(m.animation){
         f.animated=!m.animation->finished();
+        f.index=m.animation->index();
         f.delayNS=m.animation->presentation_ns();
-        f.image=animation_surface(m.animation);
+        f.image=previous&&m.animation->unchanged()?std::move(previous):animation_surface(m.animation);
     }else{
         if(!m.linear.empty()){
             try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}
@@ -238,15 +276,16 @@ void did_launch(id,SEL,id){
 void show(Frame next,bool reset){
     auto& s=ui();
     const bool geometryChanged=next.width!=s.front.width||next.height!=s.front.height||next.hdr!=s.front.hdr;
+    const bool held=!reset&&!geometryChanged&&next.image==s.front.image;
     if(!reset)next.title=std::move(s.front.title);
     s.front=std::move(next);
-    if(reset){s.ready.reset();s.advancing=false;s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
+    if(reset){s.ready.clear();s.advancing=false;s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
     auto now=Clock::now();
     auto duration=std::chrono::nanoseconds(s.front.delayNS);
     s.deadline=reset?now+duration:frame_deadline(s.deadline,now,duration);
     if(reset)title(s.front.title);
     if(reset||geometryChanged)status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
-    invalidate();
+    if(held)schedule();else invalidate();
 }
 // Advisory read only. Avoid external volumes, placeholders and symlinks.
 void hint_next(const fs::path& p,std::stop_token stop){
@@ -283,7 +322,7 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const bool launching=!s.window;
     const auto firstName=!s.media&&!step&&!pageStep?path.filename().string():std::string{};
     const float edr=headroom(launching?send<id>(type("NSScreen"),"mainScreen"):send<id>(s.window,"screen"));
-    s.busy=true;++s.revision;s.refinement.request_stop();
+    s.busy=true;if(s.activity)schedule();++s.revision;s.refinement.request_stop();
     s.opening.request_stop();s.opening=std::stop_source{};
     post(s.worker,[path=std::move(path),step,pageStep,page,edr,launching,ticket,old=s.media,stop=s.opening.get_token()]()mutable{
         try{
@@ -361,9 +400,9 @@ void refine(){
 // open retains the prepared successor without stepping over a frame.
 void present_ready(){
     auto& s=ui();
-    if(s.ready&&s.playing&&!s.suspended&&!s.busy&&Clock::now()>=s.deadline){
-        auto next=std::move(*s.ready);
-        s.ready.reset();
+    if(!s.ready.empty()&&s.playing&&!s.suspended&&!s.busy&&Clock::now()>=s.deadline){
+        auto next=std::move(s.ready.front());
+        s.ready.pop_front();
         if(next.image)show(std::move(next),false);
         else {s.playing=false;s.front.animated=false;schedule();}
     }else schedule();
@@ -371,26 +410,28 @@ void present_ready(){
 void prepare_next(){
     auto& s=ui();
     s.advancing=true;
-    post(s.worker,[m=s.media,ticket=s.request.load()]{
+    auto previous=s.ready.empty()?s.front.image:s.ready.back().image;
+    post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous)]()mutable{
         Frame next;
         const bool start=ticket==ui().request;
-        try{if(start&&m->animation->advance())next=prepare(*m,true);}catch(...){}
+        try{if(start&&m->animation->advance())next=prepare(*m,true,std::move(previous));}catch(...){}
         main_thread([m,start,next=std::move(next)]()mutable{
             auto& s=ui();
             if(m!=s.media)return;
             s.advancing=false;
-            if(start)s.ready.emplace(std::move(next));
+            if(start)s.ready.emplace_back(std::move(next));
             present_ready();
         });
     });
 }
 void tick(id,SEL,id){
-    auto& s=ui();s.timer=nullptr;
+    auto& s=ui();
+    if(s.timer){send(s.timer,"invalidate");s.timer=nullptr;}
     if(s.busy||!s.media||s.suspended)return;
     if(!s.rendering&&Clock::now()>=s.refine)refine();
-    if(!s.front.animated||!s.playing||s.advancing||Clock::now()<s.deadline){schedule();return;}
-    if(s.ready)present_ready();
-    else prepare_next();
+    if(!s.front.animated||!s.playing||Clock::now()<s.deadline){schedule();return;}
+    if(!s.ready.empty())present_ready();
+    else if(!s.advancing)prepare_next();
 }
 id window(const std::string& title,double w,double h){
     auto win=send<id>(allocate("NSWindow"),"initWithContentRect:styleMask:backing:defer:",

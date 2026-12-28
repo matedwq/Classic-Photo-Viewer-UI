@@ -15,15 +15,28 @@ ApngPlayback::ApngPlayback(Apng animation):animation_(std::move(animation)){
     if(w&&h&&std::uint64_t(w)*h<=pack::limit/4 &&
        std::all_of(animation_.frames.begin(),animation_.frames.end(),[=](const ApngFrame& f){
            return f.blend==ApngBlend::source && !f.x && !f.y &&
-               f.image.width==w && f.image.height==h && (f.image.pixels.size()==std::size_t(w)*h*4||f.rows.matches(f.image)) &&
+               f.image.width==w && f.image.height==h && (f.image.pixels.size()==std::size_t(w)*h*4||f.stream||f.rows.matches(f.image)) &&
                unsigned(f.dispose)<=2;
        })){
-        const auto& first=animation_.frames.front();
-        if(first.image.pixels.empty())first.rows.expand(expanded_);
+        show(0);
         return;
     }
     canvas_.emplace(w,h);
-    canvas_->show(animation_.frames.front());
+    show(0);
+}
+void ApngPlayback::show(std::size_t i){
+    const auto& f=animation_.frames[i];
+    if(f.stream){
+        // Inflate into a temporary before applying pending disposal. Late
+        // entropy failure leaves the previous displayed picture intact.
+        auto image=expand_apng_rectangle(f);
+        if(canvas_){
+            auto rectangle=f;
+            rectangle.image=std::move(image);
+            canvas_->show(rectangle);
+        }else expanded_=std::move(image);
+    }else if(canvas_)canvas_->show(f);
+    else if(f.image.pixels.empty())f.rows.expand(expanded_);
 }
 std::uint32_t ApngPlayback::delay_ms() const noexcept{
     const auto& f=animation_.frames[index_];
@@ -35,14 +48,13 @@ std::uint32_t ApngPlayback::delay_ms() const noexcept{
 bool ApngPlayback::advance(){
     if(finished_)return false;
     if(index_+1<animation_.frames.size()){
-        if(canvas_)canvas_->show(animation_.frames[index_+1]);
-        else if(const auto& f=animation_.frames[index_+1];f.image.pixels.empty())f.rows.expand(expanded_);
+        show(index_+1);
         ++index_;return true;
     }
     if(completed_!=std::numeric_limits<std::uint64_t>::max())++completed_;
     if(animation_.plays&&completed_>=animation_.plays){finished_=true;return false;}
-    if(canvas_){canvas_->reset();canvas_->show(animation_.frames.front());}
-    else if(const auto& f=animation_.frames.front();f.image.pixels.empty())f.rows.expand(expanded_);
+    if(canvas_)canvas_->reset();
+    show(0);
     index_=0;return true;
 }
 }

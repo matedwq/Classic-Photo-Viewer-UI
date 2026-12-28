@@ -2,8 +2,10 @@
 #include "bmp.hpp"
 #include <array>
 #include <optional>
+#include <memory>
 namespace cpv {
 enum class GifDispose : std::uint8_t {unspecified=0,keep=1,background=2,previous=3};
+struct GifStream;
 struct GifFrame {
     Image image; // Rectangle dimensions, with straight BGRA8 pixels for small animations.
     // Large animations retain indexed rectangles instead of expanding every pixel.
@@ -14,6 +16,7 @@ struct GifFrame {
     GifDispose dispose{};
     bool user_input{};
     std::optional<std::uint8_t> transparent_index;
+    std::shared_ptr<const GifStream> stream{}; // Only the viewer defers large tails.
 };
 struct Gif {
     std::uint32_t width{},height{};
@@ -24,6 +27,8 @@ struct Gif {
     std::vector<GifFrame> frames;
 };
 std::vector<std::uint8_t> decode_gif_lzw(std::span<const std::uint8_t> bytes,unsigned minimum_code_size,std::size_t expected);
+Gif prepare_gif_viewer(std::span<const std::uint8_t> bytes,bool& partial);
+GifFrame expand_gif_rectangle(const GifFrame& frame);
 Gif decode_gif_for_display(std::span<const std::uint8_t> bytes,bool& partial);
 Image recover_gif_frame(std::span<const std::uint8_t> bytes,std::uint64_t pixels,unsigned axis,unsigned blocks,unsigned frames);
 Gif decode_gif(std::span<const std::uint8_t> bytes);

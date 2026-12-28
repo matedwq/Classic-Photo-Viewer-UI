@@ -121,15 +121,10 @@ public:
         constexpr unsigned maxStrip=2u<<20;
         const auto stride=width*Step;
         const auto capacity=(height+out.height-1)/out.height+1;
-#ifdef __APPLE__
         // Each of the two interior sums receives at most ceil(n/2)
         // columns. Widen both before combining colour times alpha.
         constexpr unsigned ratio=2;
         const unsigned group=Alpha?(width/out.width+1)/2:width/out.width;
-#else
-        constexpr unsigned ratio=4;
-        const unsigned group=width/out.width;
-#endif
         if(!decode_policy.scalar && width>=ratio*out.width && height>=ratio*out.height &&
            height<=256*out.height && Wide(capacity)*stride<=maxStrip &&
            Wide(group)*height<=(Alpha?65536u:16777216u) && height<=65536){
@@ -264,6 +259,13 @@ private:
 #ifdef CPV_ARM64
         if constexpr(Alpha){
             static_assert(Step==4&&!CheckAlpha);
+            // Many RGBA exports have long opaque strips. The samples only
+            // select a strategy. The fast path verifies *every* alpha byte
+            // before writing any pixels and uses the same area weights.
+            if(Wide(width/out.width)*height<=16777216u&&rows[3]==255&&
+               rows[4*(width/2)+3]==255&&rows[(last-first)*stride+4*width-1]==255&&
+               vertical<4,true,false>(rows,stride,first,last,target,scratch))
+                return true;
             pixel_ops::vertical_alpha(rows,stride,width,last-first,top,bottom,out.height,scratch.data());
         }else if constexpr(CheckAlpha){
             static_assert(Step==4);
@@ -287,10 +289,8 @@ private:
             if(x<c.last)interior=vaddq_u32(interior,vld1q_u32(scratch.data()+4*x));
             auto finish=[&](uint32x2_t l,uint32x2_t r,uint32x2_t mid,uint32x2_t second){
                 auto pair=vmlal_n_u32(vmull_n_u32(l,c.left),r,c.right);
-#ifdef __APPLE__
                 if constexpr(Alpha)
                     return vmlal_n_u32(vmlal_n_u32(pair,mid,out.width),second,out.width);
-#endif
                 return vmlal_n_u32(pair,vadd_u32(mid,second),out.width);
             };
             auto lo=finish(vget_low_u32(a),vget_low_u32(b),vget_low_u32(interior),vget_low_u32(other));

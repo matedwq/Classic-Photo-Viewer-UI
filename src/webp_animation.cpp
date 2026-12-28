@@ -20,7 +20,9 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
     // large frames, and avoid thread startup for short animations.
     out.partial=parsed.partial;
     out.frames.resize(parsed.frames.size());
-    if(retained>budget){
+    // For long viewer timelines, transfer the original source before
+    // expanding dozens of rectangles. Keep damaged-prefix recovery eager.
+    if(retained>budget||(compact&&!parsed.partial&&parsed.frames.size()>12&&retained>(32u<<20))){
         if(owned)out.source=std::make_shared<const std::vector<std::uint8_t>>(std::move(*owned));
         else out.source=std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),bytes.end());
         out.ranges=std::move(parsed.frames);

@@ -3269,7 +3269,8 @@ Image SvgPage::draw(unsigned edge,const SvgViewport* region){
 bool SvgPlayback::advance(){
     Image next;
     if(!active_)return false;
-    if(double((index_+1)*40)<assets_.unchangedUntil){++index_;return true;}
+    unchanged_=double((index_+1)*40)<assets_.unchangedUntil;
+    if(unchanged_){++index_;return true;}
     read_svg(bytes_,&next,0,(index_+1)*40,&active_,&assets_);
     image_=std::move(next);
     ++index_;

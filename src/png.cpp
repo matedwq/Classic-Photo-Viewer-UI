@@ -199,7 +199,7 @@ struct PngColor {
     }
 };
 #endif
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr,bool* opaque=nullptr){
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -386,6 +386,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     auto scaleAxis=[&](std::size_t n){return unsigned(edge?std::max<std::size_t>(1,(n*edge+maxAxis/2)/maxAxis):n);};
     Image image{scaleAxis(w),scaleAxis(h),{}};
     if(!sink)image.pixels.resize(std::size_t(image.width)*image.height*4);
+    // An intact RGB or grayscale PNG without a transparency key writes
+    // alpha 255 throughout. Only expose this hint after a successful parse.
+    if(opaque)*opaque=!transparent&&(color==0||color==2);
     bool wide=false;
 #ifdef CPV_PIXEL_OPS
     std::unique_ptr<PngColor> converter;
@@ -661,7 +664,11 @@ static Image embedded_strip(View b){
     bad();
 }
 PngDisplay decode_png_for_display(View b){
-    try{return {parse_png(b,false,true),false};}
+    try{
+        bool opaque=false;
+        auto image=parse_png(b,false,true,0,false,nullptr,nullptr,{},nullptr,&opaque);
+        return {std::move(image),false,false,opaque};
+    }
     catch(const std::runtime_error&){
         try{return {parse_png(b,true),true};}
         catch(const std::runtime_error&){return {embedded_strip(b),true,true};}

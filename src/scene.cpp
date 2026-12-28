@@ -1,6 +1,7 @@
 #include "scientific.hpp"
 #include "j2k.hpp"
 #include "scene.hpp"
+#include "decode_policy.hpp"
 #include "documents.hpp"
 #include "layers.hpp"
 #include "deflate.hpp"
@@ -555,11 +556,12 @@ Scene parse_scene(SceneBytes b) {
             s.frames = 0xffffffffu;
         if(s.frames>1)
             s.present=[xml,active=s.svgActive,assets=SvgAssets{},last=0u](unsigned i,Image& im)mutable{
-                if(i>last&&double(i)*40<assets.unchangedUntil)return;
+                if(i>last&&double(i)*40<assets.unchangedUntil)return false;
                 Image frame;
                 read_svg(*xml,&frame,0,uint64_t(i)*40,active.get(),&assets);
                 im=std::move(frame);
                 last=i;
+                return true;
             };
         s.delay = [](unsigned) { return 40u; };
         return s;
@@ -583,9 +585,28 @@ static Image first_readable(const Scene &s,unsigned &page, Render render) {
         }
     }
 }
+// Lottie (including the TGS and dotLottie containers) samples immutable
+// commands by frame number. Cache only a whole short loop. A held sample
+// shares the previous pixels, and a failed allocation just disables reuse.
+void ScenePlayback::remember_sample(){
+    if(!index_){
+        if(scene_.framesPerSecond<=0||scene_.plays==1||scene_.frames<2||
+           scene_.frames>256||decode_policy.scalar)return;
+    }else if(loop_.empty())return;
+    if(image_.pixels.empty()||image_.pixels.size()>(24u<<20)/scene_.frames){
+        loop_.clear();
+        return;
+    }
+    try{
+        if(!index_)loop_.reserve(scene_.frames);
+        if(unchanged_)loop_.push_back(loop_.back());
+        else loop_.push_back(std::make_shared<const Image>(image_));
+    }catch(const std::bad_alloc&){loop_.clear();}
+}
 void ScenePlayback::open_first_page() {
     if(scene_.present){
         scene_.present(0,image_);
+        remember_sample();
         done_=scene_.frames==1;
         return;
     }
@@ -660,9 +681,13 @@ bool ScenePlayback::advance() {
         }
         next = 0;
     }
-    if(scene_.present)scene_.present(next,image_);
+    if(loops_&&loop_.size()==scene_.frames){
+        unchanged_=loop_[next]==loop_[index_];
+        image_={};
+    }else if(scene_.present)unchanged_=!scene_.present(next,image_);
     else image_=scene_.draw(next,0);
     index_ = next;
+    if(!loops_&&scene_.present)remember_sample();
     return true;
 }
 } // namespace cpv

@@ -762,22 +762,23 @@ Scene lottie(B b, S kind) {
                    previous=std::ptrdiff_t(-1)](unsigned i, Image& output) mutable {
             if(holds){
                 auto interval=std::upper_bound(changes.begin(),changes.end(),start+i)-changes.begin();
-                if(interval==previous && !output.pixels.empty())return;
+                if(interval==previous && !output.pixels.empty())return false;
                 Renderer frame{*doc,*resources};
                 frame.commands(start+i);
                 output=frame.raster(0);
                 previous=interval;
-                return;
+                return true;
             }
             Renderer frame{*doc,*resources};
             frame.commands(start+i);
             // Embedded resources are immutable for this composition. Compare
             // the exact commands (no digest collisions), commit only after
-            // successful rasterisation and never keep a second bitmap.
-            if(!output.pixels.empty() && frame.svg==last)return;
+            // successful rasterisation and signal held frames to the viewer.
+            if(!output.pixels.empty() && frame.svg==last)return false;
             output=frame.raster(0);
             if(frame.svg.capacity()<=256u*1024)last=std::move(frame.svg);
             else last.clear();
+            return true;
         };
     }
     return s;
