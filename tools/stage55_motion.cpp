@@ -36,7 +36,7 @@ int main(int argc,char** argv)try{
             bool recovered=false;
             if(id==14)trial(WebpPlayback(prepare_webp_viewer(std::vector<std::uint8_t>(bytes))),start);
             else if(id==15)trial(ApngPlayback(prepare_apng_viewer(bytes,recovered)),start);
-            else trial(GifPlayback(decode_gif(bytes)),start);
+            else trial(GifPlayback(prepare_gif_viewer(bytes,recovered)),start);
             if(recovered)return 2;
 #else
             if(id==13)trial(GifPlayback(decode_gif(bytes)),start);

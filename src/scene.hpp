@@ -27,7 +27,8 @@ struct Scene {
     std::shared_ptr<bool> svgActive;
     // Sequential playback may keep an unchanged surface. Random-access
     // drawing and thumbnail extraction remain independent.
-    std::function<void(unsigned, Image&)> present;
+    // A false result guarantees the previous pixels remain valid.
+    std::function<bool(unsigned, Image&)> present;
 };
 // Raster frames borrow the caller’s immutable input until the scene is discarded.
 Scene parse_scene(SceneBytes);
@@ -38,6 +39,9 @@ class ScenePlayback {
     Scene scene_;
     std::shared_ptr<SvgPage> prepared_;
     Image image_;
+    std::vector<std::shared_ptr<const Image>> loop_;
+    bool unchanged_{};
+    void remember_sample();
     unsigned index_{};
     std::uint64_t loops_{};
     bool done_{};
@@ -65,7 +69,10 @@ class ScenePlayback {
     bool preview() const noexcept { return scene_.projection?
         *scene_.projection==Scene::Projection::thumbnail:scene_.preview; }
     Image take_still() { return std::move(image_); }
-    const Image &image() const noexcept { return image_; }
+    bool unchanged() const noexcept {return unchanged_;}
+    const Image &image() const noexcept {
+        return loops_&&!loop_.empty()?*loop_[index_]:image_;
+    }
     std::size_t index() const noexcept { return index_; }
     std::uint64_t completed_plays() const noexcept { return loops_; }
     bool finished() const noexcept { return done_; }

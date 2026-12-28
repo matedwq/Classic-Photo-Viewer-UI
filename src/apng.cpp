@@ -41,6 +41,15 @@ bool has_apng_control(View b) noexcept{
     }
     return false;
 }
+struct ApngStream {
+    Bytes header,data;
+};
+Image expand_apng_rectangle(const ApngFrame& f){
+    if(!f.stream)bad();
+    auto image=decode_png_frame(f.stream->header,f.stream->data);
+    if(image.width!=f.image.width||image.height!=f.image.height)bad();
+    return image;
+}
 static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batch=true,bool compact=false){
     if(b.size()<sig.size()||b.size()>pack::limit||!std::equal(sig.begin(),sig.end(),b.begin()))bad();
     Apng result;
@@ -76,6 +85,15 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         out.materialize();
         out.joined.insert(out.joined.end(),data.begin(),data.end());
     };
+    auto frame_header=[&](std::uint32_t w,std::uint32_t h){
+        Bytes png(sig.begin(),sig.end()),ihdr=header;
+        set32(ihdr,0,w);set32(ihdr,4,h);
+        chunk(png,IHDR,ihdr);
+        if(havePalette)chunk(png,PLTE,palette);
+        if(haveTransparency)chunk(png,TRNS,transparency);
+        chunk(png,IDAT,{});chunk(png,IEND,{});
+        return png;
+    };
     // The original IDAT and fdAT CRCs were checked on input. Let PNG
     // borrow the compressed frame, avoiding a second copy and two more
     // CRC passes. The zlib checksum and scanline validation are unchanged.
@@ -83,12 +101,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         if(!w||!h||compressed.empty())bad();
         const auto count=std::uint64_t(w)*h;
         if(count>pack::limit/4||count>retainedLimit/4)bad();
-        Bytes png(sig.begin(),sig.end()),ihdr=header;
-        set32(ihdr,0,w);set32(ihdr,4,h);
-        chunk(png,IHDR,ihdr);
-        if(havePalette)chunk(png,PLTE,palette);
-        if(haveTransparency)chunk(png,TRNS,transparency);
-        chunk(png,IDAT,{});chunk(png,IEND,{});
+        auto png=frame_header(w,h);
         auto im=rows&&header[12]==0&&count>=131072&&w>=64&&h>=32&&h<=65536
             ?rows->collect(w,h,[&](const PngRow& sink){decode_png_frame(png,compressed.view(),&sink);})
             :decode_png_frame(png,compressed.view());
@@ -126,6 +139,19 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         // Charge the full retained size before starting any worker. Leave
         // exceptional frame layouts and prefix recovery on the serial path.
         const auto pixels=std::uint64_t(w)*h;
+        // Keep the normal batch for short loops. Own the checked IDAT/fdAT
+        // payloads for long timelines instead of dropping frames at 128 MiB.
+        // A single rectangle is still subject to the normal PNG limits.
+        if(compact&&batch&&!firstOnly&&!result.frames.empty()&&
+           (pixels>(retainedLimit-retained)/4||
+            ((declared>12||result.frames.size()>=12)&&retained+4*pixels>(32u<<20)))){
+            if(compressed.empty()||pixels>pack::limit/4)bad();
+            compressed.materialize();
+            frame.stream=std::make_shared<ApngStream>(ApngStream{frame_header(w,h),std::move(compressed.joined)});
+            compressed={};
+            result.frames.push_back(std::move(frame));active=false;
+            return true;
+        }
         if(batch&&!firstOnly&&pixels>=65536&&pixels<=2097152&&compressed.size()<=8u<<20){
             if(pixels>(retainedLimit-retained)/4)bad();
             if(buffered+compressed.size()>12u<<20)flush();

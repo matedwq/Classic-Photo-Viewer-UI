@@ -49,13 +49,15 @@ class SvgPlayback {
     Image image_;
     std::uint64_t index_{};
     SvgAssets assets_;
-    bool active_=true;
+    bool active_=true,unchanged_{};
 public:
-    SvgPlayback(std::span<const std::uint8_t> bytes,Image&& first):bytes_(bytes.begin(),bytes.end()),image_(std::move(first)){}
+    SvgPlayback(std::span<const std::uint8_t> bytes,Image&& first,SvgAssets assets={}):
+        bytes_(bytes.begin(),bytes.end()),image_(std::move(first)),assets_(std::move(assets)){}
     const Image& image()const noexcept{return image_;}
     std::size_t index()const noexcept{return index_;}
     std::uint64_t completed_plays()const noexcept{return 0;}
     bool finished()const noexcept{return !active_;}
+    bool unchanged()const noexcept{return unchanged_;}
     std::uint32_t delay_ms()const noexcept{return 40;}
     bool advance();
 };

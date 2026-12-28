@@ -43,6 +43,11 @@ public:
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
     explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
     const cpv::GifPlayback* gif() const noexcept{return std::get_if<cpv::GifPlayback>(&model_);}
+    bool unchanged() const noexcept{
+        if(auto* p=std::get_if<SvgPlayback>(&model_))return p->unchanged();
+        if(auto* p=std::get_if<ScenePlayback>(&model_))return p->unchanged();
+        return false;
+    }
     bool immutable_frame() const noexcept{
         if(auto* p=std::get_if<ApngPlayback>(&model_))return p->immutable_frame();
         if(auto* p=std::get_if<WebpPlayback>(&model_))return p->immutable_frame();

@@ -205,7 +205,7 @@ Picture raster(Image im,bool opaque=false){
     if(alpha)premultiply_photo(im,im.pixels.data());
     return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
-Frame prepare(Media& m,bool advancing=false){
+Frame prepare(Media& m,bool advancing=false,Picture previous={}){
     const auto& im=m.frame();
     Frame f;
     f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
@@ -237,7 +237,7 @@ Frame prepare(Media& m,bool advancing=false){
         f.animated=!m.animation->finished();
         f.index=m.animation->index();
         f.delayNS=m.animation->presentation_ns();
-        f.image=animation_surface(m.animation);
+        f.image=previous&&m.animation->unchanged()?std::move(previous):animation_surface(m.animation);
     }else{
         if(!m.linear.empty()){
             try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}
@@ -276,6 +276,7 @@ void did_launch(id,SEL,id){
 void show(Frame next,bool reset){
     auto& s=ui();
     const bool geometryChanged=next.width!=s.front.width||next.height!=s.front.height||next.hdr!=s.front.hdr;
+    const bool held=!reset&&!geometryChanged&&next.image==s.front.image;
     if(!reset)next.title=std::move(s.front.title);
     s.front=std::move(next);
     if(reset){s.ready.clear();s.advancing=false;s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
@@ -284,7 +285,7 @@ void show(Frame next,bool reset){
     s.deadline=reset?now+duration:frame_deadline(s.deadline,now,duration);
     if(reset)title(s.front.title);
     if(reset||geometryChanged)status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
-    invalidate();
+    if(held)schedule();else invalidate();
 }
 // Advisory read only. Avoid external volumes, placeholders and symlinks.
 void hint_next(const fs::path& p,std::stop_token stop){
@@ -409,10 +410,11 @@ void present_ready(){
 void prepare_next(){
     auto& s=ui();
     s.advancing=true;
-    post(s.worker,[m=s.media,ticket=s.request.load()]{
+    auto previous=s.ready.empty()?s.front.image:s.ready.back().image;
+    post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous)]()mutable{
         Frame next;
         const bool start=ticket==ui().request;
-        try{if(start&&m->animation->advance())next=prepare(*m,true);}catch(...){}
+        try{if(start&&m->animation->advance())next=prepare(*m,true,std::move(previous));}catch(...){}
         main_thread([m,start,next=std::move(next)]()mutable{
             auto& s=ui();
             if(m!=s.media)return;

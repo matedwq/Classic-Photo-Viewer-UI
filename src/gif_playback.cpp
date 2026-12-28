@@ -126,7 +126,7 @@ bool independent(const Gif& g){
     const auto pixels=std::uint64_t(g.width)*g.height;
     if(!pixels||pixels>pack::limit/4||g.frames.empty())return false;
     return std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
-        if(f.x||f.y||f.image.width!=g.width||f.image.height!=g.height||
+        if(f.stream||f.x||f.y||f.image.width!=g.width||f.image.height!=g.height||
            static_cast<unsigned>(f.dispose)>3)return false;
         if(f.indices.empty())return f.image.pixels.size()==pixels*4&&gif_detail::opaque(f.image.pixels);
         if(!f.image.pixels.empty()||f.indices.size()!=pixels||f.palette.empty()||f.palette.size()>256)
@@ -139,7 +139,8 @@ bool independent(const Gif& g){
 }
 void GifPlayback::present(std::size_t i){
     const auto& f=gif_.frames[i];
-    if(canvas_)canvas_->show(f);
+    if(f.stream)canvas_->show(expand_gif_rectangle(f));
+    else if(canvas_)canvas_->show(f);
     else if(!f.indices.empty()){
 #ifdef __APPLE__
         if(!repeated_.empty() && repeated_[i]){

@@ -525,23 +525,26 @@ void advanceAnimation(HWND hwnd){
     if(!animation)return;
     try{
         if(!animation->advance())return;
-        const auto& frame=animation->image();
-        if(animationTurns)image=oriented(frame,animationTurns);
-        else if(animation->immutable_frame())image={frame.width,frame.height,{}};
-        else{
-            // Keep a snapshot when the next decode may mutate its canvas.
-            image.pixels=frame.pixels;
-            image.width=frame.width;image.height=frame.height;
+        const bool changed=!animation->unchanged();
+        if(changed){
+            const auto& frame=animation->image();
+            if(animationTurns)image=oriented(frame,animationTurns);
+            else if(animation->immutable_frame())image={frame.width,frame.height,{}};
+            else{
+                // Keep a snapshot when the next decode may mutate its canvas.
+                image.pixels=frame.pixels;
+                image.width=frame.width;image.height=frame.height;
+            }
+            imageHasAlpha=hasTransparency(frame);
+            if(!imageHasAlpha||alphaDisplay.capacity()>(16u<<20))resetAlphaDisplay();
+            else alphaDisplay.clear();
         }
-        imageHasAlpha=hasTransparency(frame);
-        if(!imageHasAlpha||alphaDisplay.capacity()>(16u<<20))resetAlphaDisplay();
-        else alphaDisplay.clear();
         using namespace std::chrono;
         const auto now=AnimationClock::now();
         animationDeadline=cpv::frame_deadline(animationDeadline,now,nanoseconds(animation->presentation_ns()));
         const auto wait=ceil<milliseconds>(animationDeadline-now).count();
         animationTimer=newViewerTimer(hwnd,wait>10?UINT(wait):10u);
-        invalidateView(hwnd);
+        if(changed)invalidateView(hwnd);
     }catch(const std::exception&){
         // Retain last displayed pixels if allocation or composition fails.
         stopAnimationTimer(hwnd);
@@ -861,10 +864,10 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                     if(scene.pages()>1||scene.levels())nextDocument.book=std::make_unique<cpv::ScenePlayback>(std::move(scene));
                 }
             }else if(cpv::has_svg_signature(data)){
-                bool active=false;
-                cpv::read_svg(data,&next,0,0,&active);
+                bool active=false;cpv::SvgAssets assets;
+                cpv::read_svg(data,&next,0,0,&active,&assets);
                 if(active){
-                    pending=std::make_unique<ViewerPlayback>(cpv::SvgPlayback(data,std::move(next)));
+                    pending=std::make_unique<ViewerPlayback>(cpv::SvgPlayback(data,std::move(next),std::move(assets)));
                     next=pending->image();
                 }else{
                     nextDocument.vector=std::make_shared<cpv::SvgPage>();
@@ -904,7 +907,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 nextHdr.enabled=!partialPng&&!embeddedPng&&cpv::hdr_signature(data);
             }else if(cpv::has_gif_signature(data)){
                 try{
-                    auto gif=cpv::decode_gif_for_display(data,partialGif);
+                    auto gif=cpv::prepare_gif_viewer(data,partialGif);
                     pending=std::make_unique<ViewerPlayback>(std::move(gif));next=initialFrame(*pending,pending->finished());
                     if(pending->finished())pending.reset();
                 }catch(const std::runtime_error&){

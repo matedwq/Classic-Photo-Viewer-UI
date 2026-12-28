@@ -54,7 +54,7 @@ int main()try{
         bytes.insert(bytes.end(),part.begin(),part.begin()+n);
     }
     if(bytes.empty()||std::ferror(stdin))return 2;
-    if(bytes[0]=='G')verify([&]{return GifPlayback(decode_gif(bytes));});
+    if(bytes[0]=='G')verify([&]{bool partial=false;return GifPlayback(decode_policy.scalar?decode_gif(bytes):prepare_gif_viewer(bytes,partial));});
     else if(bytes[0]==137)verify([&]{
         bool recovered=false;
         auto png=decode_policy.scalar?decode_apng_for_display(bytes,recovered):prepare_apng_viewer(bytes,recovered);

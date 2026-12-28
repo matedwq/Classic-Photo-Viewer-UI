@@ -38,6 +38,9 @@ Bytes fixture(unsigned channels,bool trns=false,bool badfilter=false,bool interl
 }
 template<class F>void rejects(F f){try{f();}catch(const std::runtime_error&){return;}throw std::runtime_error("malformed PNG accepted");}
 int main(){try{
+    check(cpv::decode_png_for_display(fixture(3)).knownOpaque);
+    check(!cpv::decode_png_for_display(fixture(3,true)).knownOpaque);
+    check(!cpv::decode_png_for_display(fixture(4)).knownOpaque);
     for(unsigned channels:{3u,4u}){
         auto png=fixture(channels,channels==3);auto image=cpv::decode_png(png);
         check(image.width==3&&image.height==5&&image.pixels.size()==60);
