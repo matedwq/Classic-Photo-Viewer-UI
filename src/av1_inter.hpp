@@ -28,9 +28,14 @@ class Av1Video {
     std::weak_ptr<const Av1Picture> shownKey_;
     std::vector<std::uint8_t> header_;
     std::uint64_t work_{};
+    std::shared_ptr<const Av1Picture> decode_sample(std::span<const std::uint8_t>,bool,unsigned,bool);
 
   public:
     std::shared_ptr<const Av1Picture> decode(std::span<const std::uint8_t>, bool layered = false,unsigned point=0);
+    // A reference-only alpha sample updates the slots but has no new display.
+    std::shared_ptr<const Av1Picture> decode_mask(std::span<const std::uint8_t> bytes){
+        return decode_sample(bytes,true,0,true);
+    }
 };
 struct Av1VideoFrame {
     // Shared still-image pipeline receives geometry only. Display order,

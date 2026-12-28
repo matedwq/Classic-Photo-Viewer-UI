@@ -318,8 +318,11 @@ void Av1VideoFrame::save_field(Av1Picture &pic, unsigned bits) const {
             auto save = [&](unsigned ref, Av1Displacement mv) {
                 if (!ref || std::abs(mv.row) > 4095 || std::abs(mv.col) > 4095)
                     return;
-                int delta = distance(f.order_hint, pic.hints[ref - 1], bits);
-                if (delta > 0 && delta <= 31)
+                int delta = -distance(pic.hints[ref - 1], f.order_hint, bits);
+                // AV1 7.19 stores the last eligible past-facing vector, even
+                // when it is too distant for projection (7.9.2). Clipping here
+                // would incorrectly restore the first vector of a compound.
+                if (delta > 0)
                     pic.field[size_t(y / 2) * (f.mi_cols / 2) + x / 2] = {mv, delta};
             };
             save(neighbors[i], motion[i].mv);
@@ -340,7 +343,7 @@ void Av1VideoFrame::project_field(unsigned bits) {
         for (int y = 0; y < rows; ++y)
             for (int x = 0; x < cols; ++x) {
                 auto sample = r.field[size_t(y) * cols + x];
-                if (!sample.denominator)
+                if (!sample.denominator || sample.denominator > 31)
                     continue;
                 auto offset = project(sample, delta * sign);
                 int row = y + sign * (offset.row / 64), col = x + sign * (offset.col / 64);
@@ -1223,8 +1226,10 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
     static_assert(std::size(masks) == 64);
     const auto tx = av1_coeff_geometry(t.size);
     const auto x0 = 4 * t.col, y0 = 4 * t.row;
+    // AV1 7.11.3.9 compares the plane block size enum with BLOCK_8X8.
+    // 4x16 and 16x4 join the above pass, unlike 4x4, 4x8 and 8x4.
     for (bool left : {false, true}) {
-        if (left ? g.col==v.tile.mi_x0 : (g.row==v.tile.mi_y0 || width < 8 || height < 8))
+        if (left ? g.col==v.tile.mi_x0 : (g.row==v.tile.mi_y0 || width * height < 64))
             continue;
         unsigned len = left ? g.height : g.width;
         unsigned limit = std::min(4u, unsigned(std::countr_zero(len)));
@@ -1261,7 +1266,11 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
     }
 }
 std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered,unsigned point) {
+    return decode_sample(bytes,layered,point,false);
+}
+std::shared_ptr<const Av1Picture> Av1Video::decode_sample(Bytes bytes,bool layered,unsigned point,bool mask) {
     std::shared_ptr<const Av1Picture> output;
+    bool hiddenMask=false;
     bool need_key = false;
     unsigned spatial = 0, temporal = 0;
     auto units = parse_av1_obus(bytes);
@@ -1497,6 +1506,10 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered,uns
         if (frame.temporal)
             frame.project_field(s.order_hint_bits);
         result->raster = decode_av1_video_frame(data, frame);
+        if(mask){
+            require(result->raster.sequence.mono,"AV1 invalid opacity plane");
+            hiddenMask|=!frame.show;
+        }
         result->entropy = std::move(frame.saved);
         require(bool(result->entropy),"AV1 absent context tile");
         result->grain=std::move(frame.grain);
@@ -1521,7 +1534,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered,uns
             output = result;
         }
     }
-    require(output && !need_key, "AV1 missing display frame");
+    require((output || hiddenMask) && !need_key, "AV1 missing display frame");
     return output;
 }
 } // namespace cpv

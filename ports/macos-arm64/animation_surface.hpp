@@ -3,6 +3,7 @@
 #include "viewer_playback.hpp"
 #include "gif_palette.hpp"
 #include "pixel_ops.hpp"
+#include "heif_parallel.hpp"
 
 namespace cpv::mac {
 inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback){
@@ -20,7 +21,13 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
     }
     auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
     auto* bytes=surface.get();
-    pixel_ops::convert(im.pixels.data(),bytes,im.pixels.size()/4,pixel_ops::Op::premultiply);
+    constexpr std::size_t band=256*1024;
+    const auto pixels=im.pixels.size()/4;
+    heif_parallel_for(0,(pixels+band-1)/band,pixels>=4*band?3:1,[&](std::size_t i){
+        const auto base=band*i;
+        pixel_ops::convert(im.pixels.data()+4*base,bytes+4*base,std::min(pixels-base,band),
+                           pixel_ops::Op::premultiply);
+    });
     return make_picture(im.width,im.height,std::move(surface),bytes,im.pixels.size());
 }
 }

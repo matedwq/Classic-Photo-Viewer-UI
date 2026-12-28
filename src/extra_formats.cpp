@@ -1328,6 +1328,30 @@ Image decode_pdf_jbig2(B b, unsigned width, unsigned height, unsigned edge) {
     check(scene.pages == 1 && scene.info.width == width && scene.info.height == height);
     return scene.draw(0,edge);
 }
+std::vector<std::uint8_t> pdf_jbig2_mask(B b, unsigned w, unsigned h, unsigned factor) {
+    auto doc=legacy::jb2::parse(b,true);
+    check(doc.pages.size()==1 && doc.pages[0].w==w && doc.pages[0].h==h);
+    check(factor==1 || factor==2 || factor==4 || factor==8);
+    auto bits=doc.render(0).bits;
+    // Consume the full footprint of each reduced pixel. Centre sampling
+    // drops hairlines in small text. Reuse the one-byte canvas in place.
+    if(factor==1){
+        for(auto& bit:bits)bit=bit?255:0;
+    }else{
+        size_t dst=0;
+        for(unsigned y=0;y<h;y+=factor)for(unsigned x=0;x<w;x+=factor){
+            unsigned count=0,rows=std::min(factor,h-y),cols=std::min(factor,w-x);
+            for(unsigned j=0;j<rows;++j){
+                auto row=bits.data()+size_t(y+j)*w+x;
+                for(unsigned i=0;i<cols;++i)count+=row[i];
+            }
+            const unsigned area=rows*cols;
+            bits[dst++]=byte((255*count+area/2)/area);
+        }
+        bits.resize(dst);
+    }
+    return bits;
+}
 bool collection_signature(B b) noexcept {return legacy::flif::animated(b)||is(b,"Sfff")||is(b,"PCD_OPA")||(b.size()>=6&&is(b,"BPG\373")&&(b[5]&1))||texture::indexed(b)||is(b,"\227JB2\r\n\032\n")||legacy::brushSignature(b);}
 Scene parse_collection(B b) {if(legacy::flif::animated(b))return legacy::flif::sequence(b);if(is(b,"Sfff"))return faxPages(b);if(is(b,"PCD_OPA"))return legacy::contactSheet(b);if(is(b,"BPG\373"))return legacy::bpgSequence(b);if(texture::indexed(b))return texture::pages(b);return is(b,"\227JB2\r\n\032\n")?legacy::jb2::document(b):legacy::brushes(b);}
 ExtraImageInfo texture_thumbnail(TextureStream source, unsigned edge, Image &image) {

@@ -98,10 +98,21 @@ struct Parser {
         const bool shortFile=declared>b.size()-8;
         const bool shortLossless=shortFile&&display&&b.size()>=26&&tag(b,12,"VP8L")&&
             12ull+le(b,16,4)+(le(b,16,4)&1)==declared;
+        // A still VP8 payload may end inside its coefficient partition.
+        // Only use the exact simple/extended image offset. The first
+        // partition, dimensions and every retained scanline must validate.
+        const std::size_t vp8=b.size()>=38&&tag(b,12,"VP8X")&&le(b,16,4)==10&&
+                              !(b[20]&0x32)?30:12;
+        const bool shortStill=display&&allowPartialAnimation&&shortFile&&declared<=limit-8&&
+            b.size()>=vp8+19&&tag(b,vp8,"VP8 ")&&
+            (le(b,vp8+4,4)>b.size()-vp8-8||
+             (vp8==30&&le(b,vp8+4,4)==b.size()-vp8-8))&&
+            vp8+std::uint64_t(le(b,vp8+4,4))+(le(b,vp8+4,4)&1)<=declared;
         const bool shortAnimation=display&&allowPartialAnimation&&shortFile&&declared<=limit-8&&
             b.size()>=30&&tag(b,12,"VP8X")&&le(b,16,4)==10&&(b[20]&2);
-        if(shortFile&&!unpadded&&!shortAnimation&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
+        if(shortFile&&!unpadded&&!shortAnimation&&!shortStill&&!shortLossless&&(!display||declared!=b.size()-7||!tag(b,12,"VP8 ")))
             fail("WebP RIFF size/signature");
+        const bool trailing=b.size()>8ull+declared;
         if(!shortFile)b=b.first(8+declared);
         WebpContainer out;WebpFrame still;bool anim=false,seen_image=false;
         std::uint8_t flags=0;std::size_t p=12;
@@ -119,6 +130,8 @@ struct Parser {
                 // A 10-byte extended header mislabeled as 8. Require the
                 // alpha chunk at its exact boundary and verify canvas below.
                 ++chunks;c={12,{20,10}};p=30;
+            }else if(shortStill&&p==vp8){
+                ++chunks;c={p,{p+8,b.size()-p-8}};p=b.size();
             }else if((shortLossless||unpadded)&&p==12){
                 // Pass only physically present bytes to the entropy decoder.
                 ++chunks;c={12,{20,b.size()-20}};p=b.size();
@@ -137,6 +150,11 @@ struct Parser {
                 // Never dereference a broken trailing metadata range.
                 if(out.extended&&tag(b,p,"EXIF")&&!out.exif&&(flags&8))flags^=8;
                 else if(out.extended&&tag(b,p,"XMP ")&&!out.xmp&&(flags&4))flags^=4;
+                // The image is complete but the EXIF tag itself was
+                // overwritten in a carved RIFF. Ignore this last corrupt
+                // trailer only. Never interpret bytes outside the RIFF.
+                else if(allowPartialAnimation&&trailing&&out.extended&&flags==8&&!out.exif&&
+                        !known({p,{}})&&still.codec==WebpCodec::vp8)flags=0;
                 else fail("WebP chunk bounds");
                 break;
             }else c=next(p,b.size());
@@ -169,7 +187,7 @@ struct Parser {
             // Unknown chunks are skipped only after checked size and padding.
         }
         if(!seen_image)fail("WebP missing image");
-        if(shortAnimation){
+        if(shortAnimation||shortStill){
             out.partial=true;out.loop_count=1;
             if(!out.exif)flags&=0xf7;
             if(!out.xmp)flags&=0xfb;

@@ -4,6 +4,9 @@
 #include <bit>
 #include <stdexcept>
 namespace cpv {
+struct Vp8EndOfPartition final:std::runtime_error {
+    Vp8EndOfPartition():std::runtime_error("VP8 truncated boolean partition"){}
+};
 // RFC 6386 boolean arithmetic decoder, bounded to one partition.
 class Vp8Bool {
     std::span<const std::uint8_t> bytes_;
@@ -81,7 +84,7 @@ struct Vp8ResidualFrame {
 };
 Vp8QuantMatrix vp8_quant_matrix(const Vp8Header& h,unsigned segment);
 std::array<std::int32_t,16> vp8_dequantize(const Vp8Coefficients& block,unsigned dc,unsigned ac);
-Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload);
+Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload,bool* partial=nullptr);
 using Vp8TransformBlock=std::array<std::int32_t,16>;
 Vp8TransformBlock vp8_inverse_dct(const Vp8TransformBlock& block);
 Vp8TransformBlock vp8_inverse_wht(const Vp8TransformBlock& block);

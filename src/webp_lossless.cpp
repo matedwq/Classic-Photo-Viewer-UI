@@ -26,6 +26,16 @@ bool equal_bits(Bytes data,std::size_t a,std::size_t b,std::size_t n){
         if constexpr(std::endian::native==std::endian::big)word=std::byteswap(word);
         return word>>(bit&7);
     };
+    // Equal byte phase is common for repeated literal/run rows. Check
+    // the interior in one pass without including bits of adjacent rows.
+    if(((a^b)&7)==0&&n>=128){
+        const auto head=(8-(a&7))&7;
+        if(head&&((read(a)^read(b))&((1ull<<head)-1)))return false;
+        const auto bytes=(n-head)/8;
+        if(std::memcmp(data.data()+((a+head)>>3),data.data()+((b+head)>>3),bytes))return false;
+        a+=head+8*bytes;b+=head+8*bytes;n-=head+8*bytes;
+        if(!n)return true;
+    }
     while(n>56){
         if((read(a)^read(b))&0x00ffffffffffffffull)return false;
         n-=56;a+=56;b+=56;

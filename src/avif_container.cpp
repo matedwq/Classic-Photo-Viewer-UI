@@ -139,6 +139,17 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     }
     if(out.data.size()!=item->total_size)bad("AVIF assembled size");
     out.obus=parse_av1_obus(out.data);
+    if(graph_scope && !opacity && !preview && file.sequence_brand && id==graph.items.primary_id){
+        // Some movie posters alias the whole first sample, including part
+        // of the following picture. The first picture must still pass all
+        // header, geometry, tile coverage and entropy checks by itself.
+        if(auto end=avif_split_boundary(out.obus);end&&item->extents.size()==1&&
+           item->extents.front().offset+item->total_size<b.size()&&
+           (b[item->extents.front().offset+item->total_size]>>3)==4){
+            out.data.resize(end);
+            out.obus=parse_av1_obus(out.data);
+        }
+    }
     if(preview){
         // a1lx lengths are cumulative boundaries between complete OBUs.
         // Reject inconsistent indices before selecting or decoding a layer.
@@ -208,6 +219,25 @@ static AvifPrimary parse_coded_item(Bytes b,const HeifProperties& graph,std::uin
     return out;
 }
 
+std::size_t avif_split_boundary(std::span<const Av1Obu> units){
+    bool header=false,tiles=false,padded=false;
+    for(std::size_t i=0;i<units.size();++i){
+        const auto& u=units[i];
+        if(u.temporal_id||u.spatial_id)return 0;
+        if(u.type==3){
+            if(header){
+                if(!padded||!u.payload_size||i+1==units.size())return 0;
+                for(const auto& tail:units.subspan(i+1))
+                    if(tail.type!=4||tail.temporal_id||tail.spatial_id||!tail.payload_size)return 0;
+                return u.offset;
+            }
+            header=true;
+        }else if(u.type==4 && header && !padded)tiles=true;
+        else if(u.type==15 && tiles)padded=true;
+        else if(header || u.type==6)return 0;
+    }
+    return 0;
+}
 AvifPrimary parse_avif_item(Bytes b,const HeifProperties& graph,std::uint32_t id,bool opacity,bool preview){
     return parse_coded_item(b,graph,id,true,opacity,preview);
 }

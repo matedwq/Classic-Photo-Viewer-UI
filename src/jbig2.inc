@@ -362,7 +362,12 @@ struct Segment {
 struct Page {
     U id,w,h,options;
 };
-Scene document(B b,bool embedded=false){
+struct Pages {
+    std::vector<Segment> list;
+    std::vector<Page> pages;
+    Bitmap render(U index) const;
+};
+Pages parse(B b,bool embedded){
     // PDF contains sequential segments without a standalone header.
     Cursor r{b,embedded?0u:8u};
     U flags=embedded?3:r.word(1);
@@ -403,81 +408,89 @@ Scene document(B b,bool embedded=false){
             check(last<65536);p.h=std::max(p.h,last+1);
         }
     }
-    Scene result{{"JBIG2",pages[0].w,pages[0].h}};
-    result.pages=U(pages.size());
-    result.draw=[list=std::move(list),pages=std::move(pages)](U index,U edge){
-        auto p=pages.at(index);
-        Bitmap canvas(p.w,p.h,p.options&4);
-        Budget budget;
-        std::map<U,Dictionary> dicts;
-        std::map<U,Patterns> grids;
-        std::map<U,Bitmap> buffers;
-        bool painted=false;
-        for(auto& seg:list){
-            if(seg.page&&seg.page!=p.id)continue;
-            U t=seg.type;
-            if(t==48||t==49||t==50||t==51||t==62)continue;
-            Dictionary dict;
-            for(U id:seg.refs){
-                auto it=dicts.find(id);
-                if(it!=dicts.end()){
-                    budget.charge(it->second.size()*16);
-                    dict.insert(dict.end(),it->second.begin(),it->second.end());
-                }
+    return {std::move(list),std::move(pages)};
+}
+Bitmap Pages::render(U index) const {
+    auto p=pages.at(index);
+    Bitmap canvas(p.w,p.h,p.options&4);
+    Budget budget;
+    std::map<U,Dictionary> dicts;
+    std::map<U,Patterns> grids;
+    std::map<U,Bitmap> buffers;
+    bool painted=false;
+    for(auto& seg:list){
+        if(seg.page&&seg.page!=p.id)continue;
+        U t=seg.type;
+        if(t==48||t==49||t==50||t==51||t==62)continue;
+        Dictionary dict;
+        for(U id:seg.refs){
+            auto it=dicts.find(id);
+            if(it!=dicts.end()){
+                budget.charge(it->second.size()*16);
+                dict.insert(dict.end(),it->second.begin(),it->second.end());
             }
-            auto data=seg.payload;
-            if(!t){
-                dicts.emplace(seg.number,symbols(data,std::move(dict),budget));
-                continue;
-            }
-            if(t==16){
-                check(grids.emplace(seg.number,patterns(data,budget)).second);
-                continue;
-            }
-            bool grid=t==20||t==22||t==23;
-            check(grid||t==36||t==38||t==39||t==4||t==6||t==7||t==40||t==42||t==43);
-            check(data.size()>=18);
-            U w=be(data,0),h=be(data,4);
-            check(w && h && w<=65536 && h<=65536);
-            budget.charge(size_t(w)*h);
-            U op=p.options&64?data[16]&7:(p.options>>3)&3;
-            // A first page-sized OR onto white or a replacement can be
-            // decoded directly into the canvas, including large scans.
-            bool direct=!painted && (t&3) && t<40 && w==p.w && h==p.h &&
-                        !be(data,8) && !be(data,12) && !(p.options&4) && (op==0 || op==4);
-            std::optional<Bitmap> tile;
-            if(!direct)tile.emplace(w,h);
-            Bitmap &region=direct?canvas:*tile;
-            if(grid){
-                check(seg.refs.size()==1 && grids.contains(seg.refs.front()));
-                halftone(data.subspan(17),region,grids.at(seg.refs.front()),budget);
-            }else if(t>=40){
-                Cursor r{data,17};
-                U flags=r.word(1);
-                check(flags<=3 && seg.refs.size()<=1);
-                Refinement refinement(r,true,flags&1);
-                Arithmetic decoder(data.subspan(r.pos));
-                if(seg.refs.empty()){
-                    check(be(data,8)<=65536 && be(data,12)<=65536);
-                    refinement.apply(decoder,region,canvas,-int(be(data,8)),-int(be(data,12)),flags&2);
-                }else{
-                    auto it=buffers.find(seg.refs[0]);
-                    check(it!=buffers.end());
-                    refinement.apply(decoder,region,it->second,0,0,flags&2);
-                }
-            }else if(t>=36)generic(data.subspan(17),region);
-            else textRegion(data.subspan(17),region,dict,budget);
-            if((t&3)==0){
-                check(buffers.emplace(seg.number,std::move(region)).second);
-                continue;
-            }
-            if(!direct)canvas.paint(region,int32_t(be(data,8)),int32_t(be(data,12)),op);
-            painted=true;
         }
-        check(painted);
+        auto data=seg.payload;
+        if(!t){
+            dicts.emplace(seg.number,symbols(data,std::move(dict),budget));
+            continue;
+        }
+        if(t==16){
+            check(grids.emplace(seg.number,patterns(data,budget)).second);
+            continue;
+        }
+        bool grid=t==20||t==22||t==23;
+        check(grid||t==36||t==38||t==39||t==4||t==6||t==7||t==40||t==42||t==43);
+        check(data.size()>=18);
+        U w=be(data,0),h=be(data,4);
+        check(w && h && w<=65536 && h<=65536);
+        budget.charge(size_t(w)*h);
+        U op=p.options&64?data[16]&7:(p.options>>3)&3;
+        // A first page-sized OR onto white or a replacement can be
+        // decoded directly into the canvas, including large scans.
+        bool direct=!painted && (t&3) && t<40 && w==p.w && h==p.h &&
+                    !be(data,8) && !be(data,12) && !(p.options&4) && (op==0 || op==4);
+        std::optional<Bitmap> tile;
+        if(!direct)tile.emplace(w,h);
+        Bitmap &region=direct?canvas:*tile;
+        if(grid){
+            check(seg.refs.size()==1 && grids.contains(seg.refs.front()));
+            halftone(data.subspan(17),region,grids.at(seg.refs.front()),budget);
+        }else if(t>=40){
+            Cursor r{data,17};
+            U flags=r.word(1);
+            check(flags<=3 && seg.refs.size()<=1);
+            Refinement refinement(r,true,flags&1);
+            Arithmetic decoder(data.subspan(r.pos));
+            if(seg.refs.empty()){
+                check(be(data,8)<=65536 && be(data,12)<=65536);
+                refinement.apply(decoder,region,canvas,-int(be(data,8)),-int(be(data,12)),flags&2);
+            }else{
+                auto it=buffers.find(seg.refs[0]);
+                check(it!=buffers.end());
+                refinement.apply(decoder,region,it->second,0,0,flags&2);
+            }
+        }else if(t>=36)generic(data.subspan(17),region);
+        else textRegion(data.subspan(17),region,dict,budget);
+        if((t&3)==0){
+            check(buffers.emplace(seg.number,std::move(region)).second);
+            continue;
+        }
+        if(!direct)canvas.paint(region,int32_t(be(data,8)),int32_t(be(data,12)),op);
+        painted=true;
+    }
+    check(painted);
+    return canvas;
+}
+Scene document(B b,bool embedded=false){
+    auto doc=parse(b,embedded);
+    Scene result{{"JBIG2",doc.pages[0].w,doc.pages[0].h}};
+    result.pages=U(doc.pages.size());
+    result.draw=[doc=std::move(doc)](U index,U edge){
+        auto canvas=doc.render(index);
+        const U w=canvas.w,h=canvas.h,n=std::max(w,h);
         Output o{{},{},true,edge};
-        o.init("JBIG2",p.w,p.h);
-        const U w=p.w,h=p.h,n=std::max(w,h);
+        o.init("JBIG2",w,h);
         if(!edge||edge>1024||n<=edge){
             o.allocate();
             for(size_t i=0;i<canvas.bits.size();++i){

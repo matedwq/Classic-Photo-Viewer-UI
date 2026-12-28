@@ -391,7 +391,7 @@ struct Media {
             if(descriptor.gray)flat=std::move(descriptor);
         }
         else if(has_jxl_signature(data)){
-            JxlPlayback p(data,false,true);
+            JxlPlayback p(std::move(data),false,true);
             if(p.finished())still=p.release_image();else play(std::move(p));
         }else if(has_apng_control(data)){
             try{play(prepare_apng_viewer(data,partial));}

@@ -62,7 +62,7 @@ std::array<std::int32_t,16> vp8_dequantize(const Vp8Coefficients& b,unsigned dc,
     for(unsigned i=0;i<16;++i)out[i]=std::int32_t(b[i])*static_cast<std::int32_t>(i?ac:dc);
     return out;
 }
-Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload){
+Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload,bool* partial){
     Vp8ResidualFrame f;
     f.modes=read_vp8_modes(payload);
     const auto count=f.modes.macroblocks.size();
@@ -76,7 +76,9 @@ Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload){
         else parts.emplace_back(std::nullopt);
     }
     std::vector<Context> above(f.modes.mb_width);
-    for(unsigned my=0;my<f.modes.mb_height;++my){
+    unsigned my=0;
+    try{
+      for(;my<f.modes.mb_height;++my){
         Context left;
         auto& partition=parts[my%parts.size()];
         for(unsigned mx=0;mx<f.modes.mb_width;++mx){
@@ -105,6 +107,18 @@ Vp8ResidualFrame read_vp8_residuals(std::span<const std::uint8_t> payload){
             plane(left.u,top.u,2,0,17);
             plane(left.v,top.v,2,0,21);
         }
+      }
+    }catch(const Vp8EndOfPartition&){
+        // A still poster can keep complete macroblock rows. The control
+        // partition must have decoded in full. Do not pad coefficients,
+        // attempt to skip a row or reuse a broken ANMF rectangle.
+        if(!partial||!my)throw;
+        *partial=true;
+        f.modes.mb_height=my;
+        f.modes.header.height=16*my;
+        const auto complete=std::size_t(my)*f.modes.mb_width;
+        f.residuals.resize(complete);
+        f.modes.macroblocks.resize(complete);
     }
     return f;
 }

@@ -762,7 +762,10 @@ struct JxlPlayback::Stream {
     std::vector<uint8_t> input;
     std::unique_ptr<jxl::Reader> reader;
     std::future<Image> pending; // joined before the reader and input are destroyed
-    explicit Stream(std::span<const uint8_t> bytes):input(bytes.begin(),bytes.end()){}
+    Stream(std::span<const uint8_t> bytes,std::vector<uint8_t>* owned){
+        if(owned)input.swap(*owned);
+        else input.assign(bytes.begin(),bytes.end());
+    }
     Image next(bool rewind){
         if(rewind||!reader){
             reader.reset();
@@ -784,7 +787,11 @@ struct JxlPlayback::Stream {
 JxlPlayback::~JxlPlayback()=default;
 JxlPlayback::JxlPlayback(JxlPlayback&&) noexcept=default;
 JxlPlayback& JxlPlayback::operator=(JxlPlayback&&) noexcept=default;
-JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progressive){
+JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progressive)
+    :JxlPlayback(bytes,poster,progressive,nullptr){}
+JxlPlayback::JxlPlayback(std::vector<uint8_t>&& bytes,bool poster,bool progressive)
+    :JxlPlayback(bytes,poster,progressive,&bytes){}
+JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progressive,std::vector<uint8_t>* owned){
     jxl::Reader r(bytes);
     const auto& j=r.info;loops_=j.loops;
     jxl::require(j.tps&&j.den,"Invalid JPEG XL timebase");
@@ -826,7 +833,9 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progres
     done_=delays_.size()==1&&!refining_;
     if((j.animated&&!frame_.width)||refining_){
         jxl::require(bytes.size()<=(256u<<20),"JPEG XL playback input limit");
-        stream_=std::make_unique<Stream>(bytes);
+        // Only a live stream needs ownership. Leave single-frame input
+        // available to the viewer for photo views and its recent cache.
+        stream_=std::make_unique<Stream>(bytes,owned);
         if(!refining_)frame_=stream_->next(true);
         if(done_)stream_.reset();
         else prepare();

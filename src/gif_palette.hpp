@@ -110,6 +110,9 @@ inline bool opaque(std::span<const std::uint8_t> pixels) noexcept{
     if(!decode_policy.scalar&&n>=64){
         auto all=vdupq_n_u8(255);
         for(;n>=64;n-=64,p+=64){
+            // Stop scanning transparent animations before allocating the
+            // presentation copy. Check small groups to keep opaque scans fast.
+            if((n&4095)<64&&vminvq_u32(vreinterpretq_u32_u8(all))<0xff000000u)return false;
             auto lo=vandq_u8(vld1q_u8(p),vld1q_u8(p+16));
             auto hi=vandq_u8(vld1q_u8(p+32),vld1q_u8(p+48));
             all=vandq_u8(all,vandq_u8(lo,hi));
