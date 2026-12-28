@@ -756,6 +756,16 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         TiffDocument nextDocument;
         HdrState nextHdr;
         const auto extension=std::filesystem::path(absolutePath).extension().wstring();
+        if(_wcsicmp(extension.c_str(),L".nd2")==0){
+            auto file=std::make_shared<TiffFile>(absolutePath);
+            if(auto stack=cpv::ScenePlayback::microscopy(file->input(),file)){
+                file->verify(absolutePath,file->snapshot);
+                nextSnapshot=file->snapshot;
+                next=stack->take_still();
+                nextDocument.index=stack->index();
+                if(stack->pages()>1)nextDocument.book=std::move(stack);
+            }
+        }
         for(auto ext:{L".bmp",L".ppm",L".pgm",L".pnm"}){
             if(_wcsicmp(extension.c_str(),ext)!=0)continue;
             TiffFile file(absolutePath);

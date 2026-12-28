@@ -282,6 +282,7 @@ struct Media {
     std::optional<FlatRaster> flat;
     std::shared_ptr<const PhotoDetail> photoSource;
     std::unique_ptr<FileRaster> source;
+    std::shared_ptr<FileRaster> stack;
     TiffInput raster_input(){return source?source->input():TiffInput{std::span<const std::uint8_t>(tiff)};}
     unsigned page=0,pages=1;
     bool partial=false,preview=false,savedComposite=false,knownOpaque=false;
@@ -307,12 +308,14 @@ struct Media {
         std::shared_ptr<SvgPage> prepared;
         if(book){
             if(still.width && n==page)return;
+            if(stack){stack->stop=stop;stack->verify();}
             auto entry=history.take(n);
             Image next;
             if(entry.overview.width){
                 next=std::move(entry.overview);
                 prepared=std::move(entry.page);
             } else next=book->page(n,&prepared);
+            if(stack)stack->verify();
             if(stop.stop_requested())throw std::runtime_error("Page request cancelled");
             history.remember({page,std::move(still),std::move(vector),{},0,0,0});
             still=std::move(next);
@@ -430,6 +433,16 @@ struct Media {
         {
             auto suffix=path.extension().string();
             for(auto& c:suffix)if(c>='A'&&c<='Z')c+=32;
+            if(suffix==".nd2"&&fs::is_regular_file(path)){
+                auto fileSource=std::make_shared<FileRaster>(path);
+                fileSource->stop=stop;
+                if(auto volume=ScenePlayback::microscopy(fileSource->input(),fileSource)){
+                    fileSource->verify();
+                    still=volume->take_still();pages=volume->pages();page=volume->index();
+                    if(pages>1){book=std::move(volume);stack=std::move(fileSource);}
+                    return;
+                }
+            }
             bool tif=false;
             for(auto ext:{".tif",".tiff",".btf",".tf8",".bigtiff",".svs",".lsm",".geotiff",".geotif"})
                 if(suffix==ext)tif=true;

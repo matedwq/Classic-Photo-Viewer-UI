@@ -422,7 +422,7 @@ Scene parse(TiffInput input,bool* flat16) {
     V tmp;
     auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
     auto s = text(head);
-    if (nd_legacy_head(head))return nikon::legacy(input);
+    if (nd_legacy_head(head))return nikon::legacy(input,input.read!=nullptr);
     if (nikon::matches(s))return nikon::open(input);
     if (s.starts_with("XISF0100"))
         return xisf(input,flat16);
@@ -450,3 +450,26 @@ Scene parse(TiffInput input,bool* flat16) {
     return dicom(input,fetch(input,0,limit,tmp));
 }
 } // namespace cpv::science
+
+namespace cpv {
+std::unique_ptr<ScenePlayback> ScenePlayback::microscopy(TiffInput input,std::shared_ptr<void> owner){
+    if(!owner || !input.read || input.length<88 || input.length>(std::uint64_t(1)<<42))return {};
+    std::array<std::uint8_t,48> head;
+    input.read(input.context,0,head);
+    const bool legacy=science::nd_legacy_head(head);
+    if(legacy){
+        std::array<std::uint8_t,40> footer;
+        input.read(input.context,input.length-40,footer);
+        if(!science::nd_footer(footer,true))return {};
+    }else if(!science::nikon::matches(science::text(head)))return {};
+    auto book=std::unique_ptr<ScenePlayback>(new ScenePlayback);
+    auto& scene=book->scene_;
+    scene=legacy?science::nikon::legacy(input,false):science::nikon::open(input);
+    scene.draw=[draw=std::move(scene.draw),file=std::move(owner)](unsigned page,unsigned edge){
+        (void)file;
+        return draw(page,edge);
+    };
+    book->open_first_page();
+    return book;
+}
+} // namespace cpv

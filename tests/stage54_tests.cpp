@@ -51,6 +51,18 @@ void nikon(){
     expect(volume.pages==4&&volume.draw(1,0).pixels[0]==255&&volume.draw(2,0).pixels[0]==255&&
            volume.draw(3,0).pixels==ramp,"ND2 numeric order and channel extraction");
     rejects([&]{volume.draw(4,0);});
+    auto owner=std::make_shared<Bytes>(b);
+    std::weak_ptr<Bytes> lifetime=owner;
+    TiffInput stream{owner->size(),owner.get(),[](void* ptr,std::uint64_t at,std::span<std::uint8_t> dest){
+        auto& src=*static_cast<Bytes*>(ptr);
+        expect(at<=src.size()&&dest.size()<=src.size()-at,"stack input range");
+        std::copy_n(src.data()+at,dest.size(),dest.begin());
+    }};
+    auto book=ScenePlayback::microscopy(stream,owner);
+    owner.reset();
+    expect(!lifetime.expired()&&book&&book->pages()==4&&book->page(3).pixels==ramp,"owned stack file");
+    book.reset();
+    expect(lifetime.expired(),"stack file released");
     b.back()=255;rejects([&]{parse_scene(b);});
     b.back()=0;b.resize(b.size()-11);rejects([&]{parse_scene(b);});
 }

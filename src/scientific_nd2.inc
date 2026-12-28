@@ -208,7 +208,7 @@ Scene open(TiffInput input){
 }
 // First-generation ND boxes contain repeated JPEG 2000 codestreams.
 // Index only full-size SIZ records. Avoid loading XML or other planes.
-Scene legacy(TiffInput input){
+Scene legacy(TiffInput input,bool posterOnly){
     V tmp;
     check(nd_footer(fetch(input,input.length-40,40,tmp),true));
     std::vector<Chunk> pages;
@@ -228,7 +228,7 @@ Scene legacy(TiffInput input){
                 check(w&&h&&w<=65536&&h<=65536&&Size(w)*h<=32u<<20);
             }
             if(w==x&&h==y)pages.push_back({at+8,n-8});
-            if(input.read)break;
+            if(posterOnly)break;
         }
         at+=n;
     }
