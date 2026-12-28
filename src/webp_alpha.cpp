@@ -44,7 +44,24 @@ std::vector<std::uint8_t> decode_webp_alpha(std::span<const std::uint8_t> payloa
 }
 Image decode_webp_still_for_display(std::span<const std::uint8_t> bytes,const WebpFrame& f,bool& partial){
     partial=false;
-    if(f.codec!=WebpCodec::vp8l)return decode_webp_frame(bytes,f);
+    if(f.codec==WebpCodec::vp8){
+        if(bytes.size()>budget)throw std::runtime_error("WebP still image");
+        auto frame=read_vp8_residuals(range(bytes,f.image),&partial);
+        const auto& header=frame.modes.header;
+        if(header.width!=f.width||header.height>f.height||(!partial&&header.height!=f.height))
+            throw std::runtime_error("WebP still dimensions");
+        auto planes=reconstruct_vp8(frame);
+        vp8_loop_filter(planes,frame);
+        auto im=vp8_to_bgra(planes);
+        if(f.alpha){
+            // The complete original mask must be valid, even if the last
+            // colour rows were lost. Never manufacture an opaque suffix.
+            auto mask=decode_webp_alpha(range(bytes,*f.alpha),f.width,f.height);
+            for(std::size_t i=0;i<im.pixels.size()/4;++i)im.pixels[4*i+3]=mask[i];
+        }
+        return im;
+    }
+    if(f.codec!=WebpCodec::vp8l)throw std::runtime_error("WebP frame codec");
     if(bytes.size()>budget||f.alpha)throw std::runtime_error("WebP still image");
     auto im=decode_webp_lossless_for_display(range(bytes,f.image),partial);
     if(im.width!=f.width||im.height>f.height)throw std::runtime_error("WebP still dimensions");

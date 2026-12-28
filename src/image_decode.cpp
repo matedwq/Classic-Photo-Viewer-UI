@@ -33,6 +33,12 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
     if(heif_base)*heif_base=false;
     camera_preview=false;
     if(incomplete)*incomplete=false;
+    if(has_j2k_signature(b)&&!alternative_raster(b)){
+        bool partial=false;
+        auto image=decode_j2k(b,0,&partial);
+        if(incomplete)*incomplete=partial;
+        return image;
+    }
     if(b.size()>=2&&b[0]=='B'&&(b[1]=='M'||b[1]=='A')){
         bool partial=false;
         auto out=decode_bmp_for_display(b,partial);
@@ -48,7 +54,9 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
         const auto c=parse_webp_for_display(b,true);
         if(!c.animated){
             bool partial=false;
-            return decode_webp_still_for_display(b,c.frames.front(),partial);
+            auto image=decode_webp_still_for_display(b,c.frames.front(),partial);
+            if(incomplete)*incomplete=partial;
+            return image;
         }
         WebpPlayback p(prepare_webp_playback(b));return p.image();
     }

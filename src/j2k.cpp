@@ -1,6 +1,7 @@
 #include "j2k.hpp"
 #include "heif_icc.hpp"
 #include "heif_direct.hpp"
+#include "heif_parallel.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -14,10 +15,13 @@ using Byte=std::uint8_t;
 using View=std::span<const Byte>;
 using Bytes=std::vector<Byte>;
 [[noreturn]] void bad(){throw std::runtime_error("Invalid or unsupported JPEG 2000");}
+struct ShortInput final:std::runtime_error {
+    ShortInput():std::runtime_error("Invalid or unsupported JPEG 2000"){}
+};
 struct Cursor{
     View data;
     View take(std::size_t n){
-        if(n>data.size())bad();
+        if(n>data.size())throw ShortInput{};
         auto v=data.first(n);data=data.subspan(n);return v;
     }
     unsigned byte(){return take(1)[0];}
@@ -622,18 +626,22 @@ void lift(float* data,unsigned n,unsigned stride,float* temp,bool reversible){
 unsigned down(unsigned n,unsigned levels){return (n+(1u<<levels)-1)>>levels;}
 struct Decoder{
     unsigned width=0,height=0,tw=0,th=0,components=0,levels=0,bw=0,bh=0,order=0,layers=0;
-    unsigned guard=0,reduce=0;
+    unsigned reduce=0;
     unsigned subX[4]{},subY[4]{},precision=0,opacity=0;
     View profile;
     bool sycc=false,separated=false;
     CmykIcc ink;
     std::array<unsigned,9> precinct{};
     bool reversible=false,mct=false,reset=false,ht=false,cap=false,sop=false,eph=false;
-    std::array<unsigned,25> exponent{};
-    std::array<float,25> step{};
+    struct Quantization {
+        unsigned guard{};
+        std::array<unsigned,25> exponent{};
+        std::array<float,25> step{};
+    };
+    std::array<Quantization,4> quant{};
     View palette;
     Image out;
-    void tile(Cursor src,unsigned x,unsigned y){
+    void tile(Cursor src,unsigned x,unsigned y,bool prefix=false){
         unsigned w=std::min(width-x,tw),h=std::min(height-y,th);
         using Bands=std::vector<Band>;
         std::array<std::array<std::vector<Bands>,9>,4> bands;
@@ -657,7 +665,7 @@ struct Decoder{
                 }
             }
         }
-        unsigned sequence=0;
+        unsigned sequence=0,lastDataLevel=0;
         auto packet=[&](unsigned c,unsigned r,unsigned l,std::size_t pos){
             auto& list=bands[c][r][pos];
             if(sop&&src.data.size()>=2&&src.data[0]==255&&src.data[1]==0x91){
@@ -675,11 +683,37 @@ struct Decoder{
             if(present){
                 for(auto& band:list)for(auto& block:band.blocks)if(block.bytes){
                     auto segment=src.take(block.bytes);
+                    if(prefix)lastDataLevel=r;
                     if(r<=levels-reduce)block.stream.insert(block.stream.end(),segment.begin(),segment.end());
                 }
             }
         };
-        if(order>=3||(order==2&&(subX[1]||subY[1]))){
+        if(prefix){
+            // In single-layer LRCP/RLCP, each fully received resolution
+            // is independent of all later packets. Keep the same level
+            // across every component. Never pass a short codeblock to MQ.
+            unsigned complete=0;
+            try{
+                for(;complete<=levels;++complete)
+                    for(unsigned c=0;c<components;++c)
+                        for(std::size_t pos=0;pos<bands[c][complete].size();++pos)
+                            packet(c,complete,0,pos);
+            }catch(const ShortInput&){
+                if(!complete)throw;
+                src.data={};
+            }
+            if(complete>levels){
+                // A damaged tail can decode as empty packet headers while
+                // leaving excess bytes. Drop the entire last data-bearing
+                // resolution too. All preceding blocks must pass MQ.
+                if(src.data.empty()||!lastDataLevel)bad();
+                complete=lastDataLevel;
+                src.data={};
+            }
+            reduce=std::max(reduce,levels+1-complete);
+            out.width=down(width,reduce);out.height=down(height,reduce);
+            out.pixels.resize(out.width*out.height*4);
+        }else if(order>=3||(order==2&&(subX[1]||subY[1]))){
             // Subsampled RPCL, PCRL and CPRL visit precinct origins on the reference grid.
             // Restrict multiple tiles to aligned origins.
             struct Position{unsigned x,y,c,r;std::size_t index;};
@@ -710,9 +744,10 @@ struct Decoder{
         }
         if(!src.data.empty())bad();
         const auto pitch=down(w,reduce),rows=down(h,reduce);
-        std::vector<float> temp(std::max(pitch,rows)+2);
         std::array<std::vector<float>,4> p;
-        for(unsigned c=0;c<components;++c){
+        heif_parallel_for(0,components,pitch*rows>=(512u<<10)?3:1,[&](std::size_t c){
+            std::vector<float> temp(std::max(pitch,rows)+2);
+            const auto& [guard,exponent,step]=quant[c];
             p[c].resize(pitch*rows);
             auto* base=p[c].data();
             for(unsigned r=0;r<=levels-reduce;++r){
@@ -740,7 +775,7 @@ struct Decoder{
                 for(unsigned j=0;j<b;++j)lift(base+j*pitch,a,1,temp.data(),reversible);
                 for(unsigned j=0;j<a;++j)lift(base+j,b,pitch,temp.data(),reversible);
             }
-        }
+        });
         const auto mid=1u<<(precision-1),maximum=2*mid-1;
         auto sample=[&](float a){
             const auto code=unsigned(int(std::nearbyint(std::clamp(a,-float(mid),float(mid-1))))+int(mid));
@@ -787,15 +822,37 @@ struct Decoder{
             }
         }
     }
-    void parse(Cursor src,unsigned edge,bool sizeOnly=false){
+    void parse(Cursor src,unsigned edge,bool sizeOnly=false,bool* partial=nullptr){
+        if(partial)*partial=false;
         unsigned alphaIndex=0;
         if(src.data[0]!=255){
             bool map=false;
+            auto readMap=[&](Cursor box){
+                if(map||box.data.size()!=12)bad();
+                for(unsigned i=0;i<3;++i)if(box.big()!=256+i)bad();
+                map=true;
+            };
             unsigned tag=0,count=0;
             while(!src.data.empty()){
                 if(++count>1024)bad();
                 auto body=src.box(tag);
                 if(tag==0x6a703263){src=body;break;}
+                // Some JPX writers place the component map directly after
+                // jp2h. Accept only the unambiguous three-column RGB map.
+                if(tag==0x636d6170&&!palette.empty()){
+                    // A few extracted JP2 files have an intact palette and
+                    // first mapping but uninitialised remaining descriptors.
+                    // Only a viewer may infer the two missing RGB columns.
+                    // Each decoded index must still point inside the palette.
+                    if(partial&&!map&&body.data.size()==12){
+                        Cursor entries=body;
+                        const auto first=entries.big(),second=entries.big(),third=entries.big();
+                        if(first==256&&((second&0xff00)!=256||(third&0xff00)!=256)){
+                            *partial=true;map=true;continue;
+                        }
+                    }
+                    readMap(body);continue;
+                }
                 if(tag!=0x6a703268)continue;
                 while(!body.data.empty()){
                     if(++count>1024)bad();
@@ -805,8 +862,7 @@ struct Decoder{
                         if(!n||n>256||box.big()!=0x03070707)bad();
                         palette=box.take(n*3);
                     }else if(tag==0x636d6170){
-                        for(unsigned i=0;i<3;++i)if(box.big()!=256+i)bad();
-                        map=true;
+                        readMap(box);
                     }else if(tag==0x63646566){
                         // Standard channel order, with optional trailing straight
                         // or premultiplied opacity for the entire image.
@@ -846,7 +902,9 @@ struct Decoder{
             if(tag!=0x6a703263||map!=!palette.empty())bad();
         }
         if(src.word()!=0xff4f)bad();
-        View quantization,coding;precinct.fill(255);
+        View quantization,coding;
+        std::array<View,4> componentQ{};
+        precinct.fill(255);
         auto marker=src.word();
         for(unsigned count=0;marker!=0xff90;marker=src.word()){
             if(++count>1024)bad();
@@ -875,7 +933,10 @@ struct Decoder{
                 }
                 if(subX[1]!=subX[2]||subY[1]!=subY[2]||subX[3]||subY[3])bad();
                 if(!width||!height||width>32768||height>32768||!tw||!th||tw>32768||th>32768||
-                   width*height>32u*1024*1024)bad();
+                   width*height>40u*1024*1024||
+                   // One BGRA output plus one float plane per component.
+                   // Preserve the former worst case of 32 Mi pixels x 5.
+                   std::uint64_t(width)*height*(components+1)>(160ull<<20))bad();
             }else if(marker==0xff50){
                 if(cap||s.big()!=0x00020000)bad();
                 s.word();cap=true;
@@ -901,11 +962,17 @@ struct Decoder{
                 if(!quantization.empty()||s.data.empty())bad();
                 quantization=s.data;continue;
             }else if(marker==0xff53 || marker==0xff5d){
-                // Some writers repeat COD/QCD for individual components.
-                if(s.byte()>=components)bad();
-                if(marker==0xff53 && (coding.size()<5 || s.byte()!=(coding.front()&1)))bad();
-                auto defaults=marker==0xff53?coding.subspan(5):quantization;
-                if(defaults.empty() || !std::equal(defaults.begin(),defaults.end(),s.data.begin(),s.data.end()))bad();
+                const auto c=s.byte();
+                if(c>=components)bad();
+                if(marker==0xff5d){
+                    // QCC overrides QCD even if the quantizers precede COD.
+                    if(s.data.empty()||!componentQ[c].empty())bad();
+                    componentQ[c]=s.data;
+                }else{
+                    if(coding.size()<5||s.byte()!=(coding.front()&1))bad();
+                    const auto defaults=coding.subspan(5);
+                    if(!std::ranges::equal(defaults,s.data))bad();
+                }
                 continue;
             }else if(marker==0xff64||marker==0xff55)continue;
             else bad();
@@ -917,22 +984,29 @@ struct Decoder{
         }
         if(sycc&&components<3)bad();
         if(!layers||quantization.empty()||((subX[1]||subY[1])&&(tw<width||th<height||mct)))bad();
-        {
-            Cursor s{quantization};
-                auto q=s.byte();guard=q>>5;
-                if((q&31)!=(reversible?0u:2u))bad();
-                for(unsigned i=0;i<=3*levels;++i){
-                    auto v=reversible?s.byte()<<8:s.word();
-                    exponent[i]=v>>11;
-                    // Single-resolution bilevel HT writers may signal
-                    // zero magnitude bits in QCD even for a nonempty
-                    // cleanup pass. There is just one possible plane.
-                    if(ht&&reversible&&precision==1&&!levels&&!exponent[i]&&guard==1)
-                        exponent[i]=1;
-                    if(exponent[i]+guard<2||exponent[i]+guard>(ht?25u:20u))bad();
-                    step[i]=reversible?1.0f:std::ldexp(1+(v&2047)/2048.0f,int(precision)-int(exponent[i]));
-                }
+        auto readQuant=[&](View bytes,Quantization& dest){
+            auto& [guard,exponent,step]=dest;
+            Cursor s{bytes};
+            auto q=s.byte();guard=q>>5;
+            if((q&31)!=(reversible?0u:2u))bad();
+            for(unsigned i=0;i<=3*levels;++i){
+                auto v=reversible?s.byte()<<8:s.word();
+                exponent[i]=v>>11;
+                // Single-resolution bilevel HT writers may signal
+                // zero magnitude bits in QCD even for a nonempty
+                // cleanup pass. There is just one possible plane.
+                if(ht&&reversible&&precision==1&&!levels&&!exponent[i]&&guard==1)
+                    exponent[i]=1;
+                if(exponent[i]+guard<2||exponent[i]+guard>(ht?25u:20u))bad();
+                step[i]=reversible?1.0f:std::ldexp(1+(v&2047)/2048.0f,int(precision)-int(exponent[i]));
+            }
             if(!s.data.empty())bad();
+        };
+        Quantization defaults;
+        readQuant(quantization,defaults);
+        for(unsigned c=0;c<components;++c){
+            if(componentQ[c].empty())quant[c]=defaults;
+            else readQuant(componentQ[c],quant[c]);
         }
         if((tw<width&&tw%(1u<<levels))||(th<height&&th%(1u<<levels)))bad();
         const auto nx=(width+tw-1)/tw,ny=(height+th-1)/th;
@@ -942,7 +1016,6 @@ struct Decoder{
         if(edge&&palette.empty())while(reduce<levels&&down(std::max(width,height),reduce+1)>=edge)++reduce;
         out.width=down(width,reduce);out.height=down(height,reduce);
         if(edge&&out.width*out.height>16u*1024*1024)bad();
-        out.pixels.resize(out.width*out.height*4);
         // Single-part tiles borrow the codestream. Only fragmented tiles
         // need contiguous scratch for packet parsing.
         std::vector<View> payload(nx*ny);
@@ -960,7 +1033,12 @@ struct Decoder{
             // Some encoders write the final zero-based part number in TNsot.
             // Require contiguous parts, the complete packet count and EOC.
             if(index>=payload.size()||size<14||parts[index]++!=part||(total&&part>total))bad();
-            Cursor partData{src.take(size-12)};
+            // Only a known-short sole tile can be reduced to its last
+            // complete resolution. Embedded and strict readers reject it.
+            const bool prefix=partial&&size-12>src.data.size()&&nx==1&&ny==1&&
+                              !part&&total<=1&&layers==1&&order<=1&&levels&&!ht&&
+                              palette.empty()&&!subX[1]&&!subY[1];
+            Cursor partData{src.take(prefix?src.data.size():size-12)};
             for(unsigned k=0;;++k){
                 auto code=partData.word();if(code==0xff93)break;
                 if(k>=32)bad();
@@ -970,12 +1048,19 @@ struct Decoder{
                 if(code==0xff58&&length>=3)continue; // PLT
                 if(code==0xff64&&length>=4)continue; // COM
                 if(code!=0xff53&&code!=0xff5d)bad();
-                if(body.byte()>=components)bad();
-                auto ref=code==0xff53?coding.subspan(5):quantization;
+                const auto c=body.byte();
+                if(c>=components)bad();
+                auto ref=code==0xff53?coding.subspan(5):
+                         componentQ[c].empty()?quantization:componentQ[c];
                 if(code==0xff53&&body.byte()!=coding.front())bad();
                 if(!std::equal(ref.begin(),ref.end(),body.data.begin(),body.data.end()))bad();
             }
             auto data=partData.data;
+            if(prefix){
+                tile({data},0,0,true);
+                *partial=true;
+                return;
+            }
             if(!part)payload[index]=data;
             else{
                 auto& bytes=joined[index];
@@ -985,6 +1070,7 @@ struct Decoder{
             }
         }
         if(marker!=0xffd9)bad();
+        out.pixels.resize(out.width*out.height*4);
         for(unsigned i=0;i<payload.size();++i)tile({payload[i]},i%nx*tw,i/nx*th);
     }
 };
@@ -995,18 +1081,18 @@ bool has_j2k_signature(View b)noexcept{
     return (b.size()>=4&&b[0]==255&&b[1]==79&&b[2]==255&&b[3]==81)||
            (b.size()>=sizeof(sig)&&std::equal(std::begin(sig),std::end(sig),b.begin()));
 }
-J2kInfo j2k_info(View b){
+J2kInfo j2k_info(View b,bool* partial){
     if(!has_j2k_signature(b)||b.size()>64u*1024*1024)bad();
-    Decoder d;d.parse({b},0,true);
+    Decoder d;d.parse({b},0,true,partial);
     return {d.width,d.height,d.precision,d.ht,d.opacity==2};
 }
 std::pair<unsigned,unsigned> j2k_size(View b){
     auto info=j2k_info(b);
     return {info.width,info.height};
 }
-Image decode_j2k(View b,unsigned edge){
+Image decode_j2k(View b,unsigned edge,bool* partial){
     if(!has_j2k_signature(b)||b.size()>64u*1024*1024)bad();
-    Decoder d;d.parse({b},edge);
+    Decoder d;d.parse({b},edge,false,partial);
     if(!d.separated&&!d.profile.empty()&&gray_icc(d.profile)==(d.components<3&&d.palette.empty())){
         HeifColor icc{};icc.profile={0,d.profile.size()};
         try{heif_icc_to_srgb(d.out,d.profile,&icc,2);}

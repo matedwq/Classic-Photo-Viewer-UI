@@ -1,7 +1,12 @@
 #include "av1_inter.hpp"
+#include "benchmark_encode.hpp"
+#include "webp_alpha.hpp"
+#include "j2k.hpp"
+#include "jpeg.hpp"
 #include "avif_container.hpp"
 #include "heif_parallel.hpp"
 #include <atomic>
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
@@ -58,6 +63,53 @@ void boundaries(){
     cut.pop_back();invalid(cut);
     units.erase(units.begin()+4);invalid(units);
 }
+void damagedStills(){
+    // Real entropy from the native generator. An incomplete coefficient
+    // partition can yield leading rows only for a standalone display.
+    const bench::encode::Source scene{320,256,bench::Scene::city,{}};
+    auto bytes=bench::encode::webp(scene,true,1);
+    const auto complete=parse_webp(bytes);
+    auto frame=complete.frames.front();
+    const auto im=decode_webp_frame(bytes,frame);
+    const auto tag=bytes[20]+256u*bytes[21]+65536u*bytes[22];
+    const auto start=30+(tag>>5);
+    check(start+8<bytes.size());
+    bytes.resize(start+(bytes.size()-start)*3/4);
+    bool rejected=false;
+    try{(void)parse_webp(bytes);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected);
+    auto shortFile=parse_webp_for_display(bytes,true);
+    bool partial=false;
+    const auto prefix=decode_webp_still_for_display(bytes,shortFile.frames.front(),partial);
+    check(partial&&prefix.width==im.width&&prefix.height&&prefix.height<im.height&&!(prefix.height%16));
+    // Filtering of the bottom edge may need the next macroblock row.
+    check(std::equal(prefix.pixels.begin(),prefix.pixels.end()-4*prefix.width*4,im.pixels.begin()));
+    auto jpeg=bench::encode::jpeg(scene,false);
+    check(jpeg.size()>=2&&jpeg[jpeg.size()-2]==255&&jpeg.back()==217);
+    jpeg[jpeg.size()-2]=0;
+    auto picture=decode_jpeg_for_display(jpeg);
+    check(picture.partial&&picture.image.width==320&&picture.image.height==256);
+}
+void wavelet(){
+    // Reversible 16 x 16, one component and one resolution step. The
+    // component table overrides the default. Both packets are empty.
+    std::vector<std::uint8_t> input{
+        255,79,255,81,0,41,0,0,0,0,0,16,0,0,0,16,0,0,0,0,0,0,0,0,
+        0,0,0,16,0,0,0,16,0,0,0,0,0,0,0,0,0,1,7,1,1,
+        255,82,0,12,0,0,0,1,0,1,4,4,0,1,
+        255,92,0,7,32,64,72,72,80,
+        255,93,0,8,0,64,64,72,72,80,
+        255,144,0,10,0,0,0,0,0,16,0,1,255,147,0,0,255,217};
+    auto image=decode_j2k(input);
+    check(image.width==16&&image.height==16&&image.pixels[0]==128);
+    input.resize(input.size()-3);
+    bool rejected=false;
+    try{(void)decode_j2k(input);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected);
+    bool partial=false;
+    image=decode_j2k(input,0,&partial);
+    check(partial&&image.width==8&&image.height==8&&image.pixels[0]==128);
+}
 void bands(){
     std::vector<std::atomic<unsigned>> visits(4111);
     heif_parallel_for(3,4107,4,[&](std::size_t row){++visits.at(row);});
@@ -74,5 +126,7 @@ void bands(){
 int main(){
     compound();
     boundaries();
+    damagedStills();
+    wavelet();
     bands();
 }

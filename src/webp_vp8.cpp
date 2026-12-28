@@ -21,7 +21,7 @@ void Vp8Bool::refill(){
         value_|=unsigned(bytes_[next_++])<<(24-available_);
         available_+=8;
     }
-    if(available_<8)fail("VP8 truncated boolean partition");
+    if(available_<8)throw Vp8EndOfPartition{};
 }
 unsigned Vp8Bool::literal(unsigned n){
     if(n>24)fail("VP8 literal width");

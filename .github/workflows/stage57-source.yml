@@ -1,4 +1,5 @@
 name: Check standalone 1.5.2 source packages
+# Include the standalone JPEG, JPEG 2000 and WebP checks in this build.
 on:
   push:
     branches: ['stage57-1.5.2']

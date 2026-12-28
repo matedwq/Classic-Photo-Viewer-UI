@@ -164,6 +164,9 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
     while(p<bytes.size()){
         if(++segments>limits.metadata_entries)budget("Thumbnail JPEG marker budget");
         if(standalone && !result.scans && !gaps.align(bytes,p))invalid("Thumbnail JPEG marker");
+        // A damaged standalone suffix cannot begin another scan here.
+        // The display decoder decides whether a complete prefix exists.
+        if(standalone&&result.scans&&bytes[p]!=255)break;
         if(bytes[p++]!=255)invalid("Thumbnail JPEG marker");
         while(p<bytes.size()&&bytes[p]==255)++p;
         if(p==bytes.size())invalid("Thumbnail JPEG marker end");
@@ -670,8 +673,12 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         auto d=extra_info(bytes);
         info.format=d.format;info.path="native-raster";
         info.source_width=d.width;info.source_height=d.height;
-        work(info.admitted_work_pixels,geometry(d.width,d.height,limits.source_pixels,limits),limits);
+        // JPX can use wavelet reduction just like a direct J2K stream.
+        // Charge the coded dimensions and enforce the output limit below.
+        const auto cap=d.format=="JPX"?limits.jpeg_coded_pixels:limits.source_pixels;
+        work(info.admitted_work_pixels,geometry(d.width,d.height,cap,limits),limits);
         cancellation.check();image=decode_extra(bytes,edge);
+        (void)geometry(image.width,image.height,limits.source_pixels,limits);
     }else if(starts(bytes,{255,216})){
         if(has_insta360_trailer(bytes))try{
             if(auto result=insp_preview(bytes.first(std::min(bytes.size(),inspPrefix)),edge,limits,cancellation))
@@ -690,10 +697,12 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         cancellation.check();image=volume.poster(edge);
     }else if(has_j2k_signature(bytes)){
         info.format="JPEG 2000";info.path="j2k-wavelet";
-        auto [w,h]=j2k_size(bytes);
-        info.source_width=w;info.source_height=h;
-        work(info.admitted_work_pixels,geometry(w,h,limits.jpeg_coded_pixels,limits),limits);
-        cancellation.check();image=decode_j2k(bytes,edge);
+        bool partial=false;
+        const auto header=j2k_info(bytes,&partial);
+        info.source_width=header.width;info.source_height=header.height;
+        work(info.admitted_work_pixels,geometry(header.width,header.height,limits.jpeg_coded_pixels,limits),limits);
+        cancellation.check();image=decode_j2k(bytes,edge,&partial);
+        if(partial)info.path="j2k-partial";
     }else if(has_jxl_signature(bytes)){
         JxlInfo j;bool preview=false;
         std::vector<int> gray;

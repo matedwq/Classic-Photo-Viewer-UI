@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.5.2
 
-Native C++23 photo viewer by **matedwq**. [Download 1.5.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.2) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage56-1.5.2/docs/STAGE_56.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.5.2 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.2) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage57-1.5.2/docs/STAGE_56.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -47,6 +47,8 @@ The viewer also reads X11 window dumps (.xwd) and GIMP projects compressed with 
 Kodak DC25 K25 files use the sensor samples for display. A valid camera preview can guide a global colour matrix. Sigma Quattro development accounts for masked columns and attenuated sensor sites on recognised layouts. Camera colours remain approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reconstructs supported predicted stills from the linked HEVC image. Single-reference HEVC sequences support mixed intra and inter blocks, fractional motion, residual transforms, deblocking and sample adaptive offsets. Supported edits include reverse segments, leading holds and truncated repeats. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. DXF includes simple annotations, dimension blocks, hatch boundaries, solid fills with holes and multiple inserts. CAD fonts, patterned fills, Civil 3D objects and 3D projection are limited. Check drawings in their original design software before relying on measurements.
 
 ## Photo compatibility and diagnostics
+
+AVIF playback supports reference pictures and hidden frames, including separate alpha tracks. The viewer can retain the last visible mask during a reference-only interval. JPEG 2000 supports component quantization tables, including large grayscale and RGB scans within the memory budget. A damaged standalone JPEG, WebP or JPEG 2000 file may display complete rows or a lower resolution with a partial-image label. Original files remain unchanged.
 
 The viewer can show the first still in a chain of complete AVIF resources. Some damaged single-tile AVIF images, truncated 24-bit BMPs and PNGs with interrupted data open as partial images. Recognisable indexed resource fragments with a missing palette can show a greyscale index preview. These views do not restore lost pixels or colours. Arbitrary files renamed with an image extension remain unsupported.
 
@@ -118,7 +120,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 55 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage56-1.5.2) retains the test suites, independent-oracle provenance,
+The [stage 57 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage57-1.5.2) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

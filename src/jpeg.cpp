@@ -765,7 +765,8 @@ struct Decoder {
             if(restart&&mcu&&mcu%restart==0){
                 if(eob)fail("JPEG EOB run crosses restart");
                 bits.align();
-                if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
+                if(c.missingMarker()||(display&&c.data[c.p]!=255))
+                    throw ScanDamage("JPEG truncated restart marker");
                 if(c.marker()!=0xd0+rst)fail("JPEG progressive restart sequence");
                 if(engine)engine->restart();
                 rst=(rst+1)&7;for(auto& p:comp)p.predictor=0;
@@ -789,6 +790,11 @@ struct Decoder {
             }
         }
         if(eob)fail("JPEG EOB run exceeds scan");
+        // If a refinement ends with invalid fill bits, preserve only a
+        // display that already had all DC components. Strict reads fail.
+        if(display&&completeDC&&bits.left&&
+           (bits.value&((1u<<bits.left)-1))!=((1u<<bits.left)-1))
+            throw ScanDamage("JPEG progressive scan interrupted");
         bits.align();
         completeDC=std::all_of(comp.begin(),comp.begin()+ncomp,[](const auto& p){return p.approximation[0]>=0;});
     }
@@ -1059,7 +1065,8 @@ struct Decoder {
                 if(((avi1&&display&&!extended)||phoneFill)&&c.data.size()-c.p>=4&&
                    c.data[c.p]==255&&!c.data[c.p+1]&&c.data[c.p+2]==255&&c.data[c.p+3]==0xd0+rst)
                     c.p+=2;
-                if(c.missingMarker())throw ScanDamage("JPEG truncated restart marker");
+                if(c.missingMarker()||(display&&c.data[c.p]!=255))
+                    throw ScanDamage("JPEG truncated restart marker");
                 if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
                 if(engine)engine->restart();
                 rst=(rst+1)&7;
@@ -1312,6 +1319,10 @@ struct Decoder {
         JpegHeaderGaps gaps;
         while(!c.done()){
             if(display && !scans && !gaps.align(c.data,c.p))fail("JPEG expected marker");
+            // A broken boundary after a complete scan cannot invalidate
+            // the already reconstructed rows. Never search the tail for data.
+            if(display&&scans&&c.data[c.p]!=255)
+                throw ScanDamage("JPEG missing marker after scan");
             auto m=c.marker();
             if(emptyDht&&m!=0xda)fail("JPEG empty DHT without scan");
             if(m==0xd9){
