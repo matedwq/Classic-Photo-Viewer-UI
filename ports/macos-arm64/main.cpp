@@ -36,13 +36,14 @@ struct Frame{
     std::string title;
 };
 struct State{
-    bool suspended{},presented{};
+    bool suspended{};
     id app{},window{},view{},delegate{},timer{},status{},context{};
     dispatch_queue_t worker=dispatch_queue_create("cpv.viewer",
-        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INTERACTIVE,0));
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
     fs::path path,launchFile;
+    std::string windowTitle;
     Frame front;
     unsigned turns{};
     double zoom{};
@@ -204,31 +205,27 @@ Frame prepare(Media& m,bool advancing=false){
     }
     return f;
 }
-void present_window(){
+void title(const std::string& file){
     auto& s=ui();
-    if(s.presented||!s.window||!s.view)return;
-    s.presented=true;
-    send(s.window,"makeKeyAndOrderFront:",id{});
-    send(s.app,"activateIgnoringOtherApps:",BOOL(true));
+    if(s.windowTitle==file)return;
+    s.windowTitle=file;
+    send(s.window,"setTitle:",string(file.empty()?"Classic Photo Viewer UI":file+" — Classic Photo Viewer UI"));
 }
 void did_launch(id,SEL,id){
-    // Finish ordering the empty window while the application is still
-    // launching. An open event handed to us by Finder can already be
-    // running on the decode queue at this point.
-    present_window();
-    ui().launchFile.clear();
+    // AppKit may finish delivering launch events after this notification.
+    // Retire the one-use command-line identity on the next main queue turn.
+    main_thread([]{ui().launchFile.clear();});
 }
 void show(Frame next,bool reset){
     auto& s=ui();
     const bool geometryChanged=next.width!=s.front.width||next.height!=s.front.height||next.hdr!=s.front.hdr;
     if(!reset)next.title=std::move(s.front.title);
     s.front=std::move(next);
-    present_window();
     if(reset){s.zoom=0;s.pan={};s.turns=0;s.playing=true;}
     auto now=Clock::now();
     auto duration=std::chrono::nanoseconds(s.front.delayNS);
     s.deadline=reset?now+duration:frame_deadline(s.deadline,now,duration);
-    if(reset)send(s.window,"setTitle:",string(s.front.title+" — Classic Photo Viewer UI"));
+    if(reset)title(s.front.title);
     if(reset||geometryChanged)status(std::to_string(s.front.width)+" × "+std::to_string(s.front.height)+(s.front.hdr?"    HDR":""));
     invalidate();
 }
@@ -265,6 +262,7 @@ void open_file(fs::path path,int step=0,int pageStep=0){
     const auto ticket=++s.request;
     const auto page=std::clamp(int(s.front.page)+pageStep,0,int(std::max(s.front.pages,1u))-1);
     const bool launching=!s.window;
+    const auto firstName=!s.media&&!step&&!pageStep?path.filename().string():std::string{};
     const float edr=headroom(launching?send<id>(type("NSScreen"),"mainScreen"):send<id>(s.window,"screen"));
     s.busy=true;s.advancing=false;++s.revision;s.refinement.request_stop();
     s.opening.request_stop();s.opening=std::stop_source{};
@@ -293,11 +291,15 @@ void open_file(fs::path path,int step=0,int pageStep=0){
         }catch(const std::exception& e){
             main_thread([ticket,path,why=std::string(e.what())]{
                 if(ticket!=ui().request)return;
-                ui().busy=false;schedule();status("Could not open "+path.filename().string());
+                ui().busy=false;if(!ui().media)title({});
+                schedule();status("Could not open "+path.filename().string());
                 message("Could not open "+path.filename().string(),why);
             });
         }
     });
+    // Prepare the title while the worker decodes. Keep the current file
+    // named during navigation, and update any page/preview suffix on success.
+    if(s.window&&!firstName.empty())title(firstName);
     if(s.status)status("Opening…");
 }
 void refine(){
@@ -677,7 +679,11 @@ BOOL receive_file(id,SEL,id,id path){
     auto& s=ui();
     fs::path file(utf8(path));
     if(!s.launchFile.empty()){
-        bool duplicate=file==s.launchFile&&s.request.load()==1&&(s.busy||s.front.image);
+        // Open-document events can use a relative or resolved file URL
+        // even when the command line contained an absolute symlink.
+        std::error_code error;
+        const bool duplicate=s.request.load()==1&&(s.busy||s.front.image)&&
+            (file==s.launchFile||fs::equivalent(file,s.launchFile,error));
         s.launchFile.clear();
         if(duplicate)return true;
     }
@@ -721,7 +727,7 @@ void build(fs::path initial={}){
         s.launchFile=initial;
         open_file(std::move(initial));
     }
-    else post(s.worker,[]{
+    else post(s.auxiliary,[]{
         // Pay the one-off colour space and CPU capability setup while
         // AppKit lays out its controls. No file I/O or benchmark work.
         (void)display_srgb();
@@ -775,7 +781,9 @@ void build(fs::path initial={}){
     button(root,"Details",Properties,CGRectMake(905,8,85,31),1ul);
     menus();
     send<BOOL>(s.window,"makeFirstResponder:",s.view);
-    if(s.busy)present_window();
+    if(!s.launchFile.empty()&&!s.front.image)title(s.launchFile.filename().string());
+    send(s.window,"makeKeyAndOrderFront:",id{});
+    send(s.app,"activateIgnoringOtherApps:",BOOL(true));
 }
 }
 int main(int argc,char** argv)try{
