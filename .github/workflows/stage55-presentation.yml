@@ -1,0 +1,125 @@
+name: Stage 55 AppKit frame publication and file checks
+on:
+  push:
+    branches: ['stage55-1.5.0']
+    paths: ['.github/workflows/stage55-presentation.yml','tools/stage55_clock.cpp']
+permissions:
+  contents: read
+jobs:
+  presentation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Build both native codecs for the same Apple CPU
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 7c9c1273128ee97c30c2e22ec3053aa62a70c3283eebedc54befe19fde3bfe7f
+          git -C baseline checkout --detach FETCH_HEAD
+          sw_vers -productVersion | tee apple-version.txt
+          for dir in old new; do
+            tree=.
+            test "$dir" = old && tree=baseline
+            cd "$tree/ports/macos-arm64"
+            mv main.cpp viewer.cpp
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path("viewer.cpp")
+          s=p.read_text()
+          point='s.front=std::move(next);'
+          assert s.count(point)==1
+          p.write_text(s.replace(point,point+'record_presentation(reset);'))
+          PY
+            cd - >/dev/null
+            cp tools/stage55_clock.cpp "$tree/ports/macos-arm64/main.cpp"
+            cmake -S "$tree" -B "$dir" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$dir" --parallel 4 --target ClassicPhotoViewer
+          done
+          cmake --build new --parallel 4 --target stage55_tests
+          new/stage55_tests
+      - name: Observe every publication at the current frame assignment
+        run: |
+          set -euo pipefail
+          exe=ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          for tree in old new new old; do
+            echo "$tree"
+            "$tree/$exe" | tee -a "clock-$tree.txt"
+          done
+          for log in clock-*.txt; do
+            test "$(grep -c '^present ' "$log")" -eq 144
+          done
+          diff <(grep '^present ' clock-old.txt | cut -d' ' -f1-4) <(grep '^present ' clock-new.txt | cut -d' ' -f1-4)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clock-${{ matrix.os }}
+          path: |
+            clock-*.txt
+            apple-version.txt
+
+      - name: Check the selector in the same environment
+        run: |
+          set -euo pipefail
+            test "$(uname -m)" = arm64
+            for pair in baseline:before .:after; do
+              path=${pair%:*}
+              xcrun clang++ -std=c++23 -fexperimental-library -O3 -arch arm64 -fblocks \
+                 -I"$path/src" -I"$path/ports/macos-arm64" tools/stage53_folder.cpp -o "${pair#*:}"
+            done
+            bin=.
+          for version in before after after before; do
+            "$bin/$version" > step.txt
+            test "$(wc -l < step.txt)" -eq 44
+            tail -1 step.txt | grep -q PASS
+            sed "s/^/$version /" step.txt >> folders.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folders-${{ matrix.os }}
+          path: folders.txt
+          if-no-files-found: error
+
+      - name: Compile the native photo probes
+        run: |
+          set -euo pipefail
+          for dir in old new; do
+            tree=.
+            test "$dir" = old && tree=baseline
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" -I"$tree/ports/macos-arm64" tools/stage53_files.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$dir/test-pair"
+          done
+      - name: Check verified public files and compare both versions in fresh processes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, subprocess, hashlib
+          rows=[r for r in map(json.loads,open('tests/compatibility_corpus.jsonl')) if r['group'] in ('heic','jxl')]
+          with open('pairs.txt','w') as f:
+              for i in [4,74,95,100,112,122,126,128,223,225,232,251,259,265,266,271]:
+                  r=rows[i]
+                  assert r['url'].startswith('https://raw.githubusercontent.com/')
+                  name=str(i)+'.'+r['group']
+                  subprocess.run(['curl','-fsSL','--proto','=https','--retry','3','--max-time','60','--max-filesize',str(r['bytes']),r['url'],'-o',name],check=True)
+                  assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==r['sha256']
+                  ref=None
+                  for version in ('old','new','new','old','new','old','old','new'):
+                      q=subprocess.check_output([version+'/test-pair',name],text=True,timeout=120).strip()
+                      identity=q.split()[:8]
+                      if ref is None:ref=identity
+                      assert identity==ref and len(q.split())==12
+                      print(version,q,file=f,flush=True)
+          PY
+          test "$(wc -l < pairs.txt)" -eq 128
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-${{ matrix.os }}
+          path: pairs.txt
+          if-no-files-found: error
