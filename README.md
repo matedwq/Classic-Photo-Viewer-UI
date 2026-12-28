@@ -1,6 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.5.0 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.5.1 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+
+## Roadmap after 1.5.0
+
+[Stages 56–65](docs/ROADMAP_AFTER_1.5.0.md) cover 1.5.1 through 1.6.0. Stage 56 starts with animation playback, bounded memory, first display and thumbnails.
 
 ## Roadmap after 1.4.0
 
@@ -12,8 +16,8 @@ This branch keeps the full development tree for 1.5.0 and the roadmap for subseq
 
 ## Continue development
 
-1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage55-1.5.0 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
-2. Read the [current roadmap](docs/ROADMAP_AFTER_1.4.0.md), [1.5.0 qualification report](docs/STAGE_55.md) and [build instructions](docs/RELEASE_1.5.0_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
+1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage56-1.5.1 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
+2. Read the [current roadmap](docs/ROADMAP_AFTER_1.5.0.md), [1.5.0 qualification report](docs/STAGE_55.md) and [build instructions](docs/RELEASE_1.5.1_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.
 
