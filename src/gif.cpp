@@ -202,7 +202,13 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         i=count;
     }else if(flags&64){
         constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
-        for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass])row(y);
+        for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass]){
+            if(colors.size()<256){row(y);continue;}
+            auto offset=std::size_t(y)*w;
+            if(indexed)std::memcpy(f.indices.data()+offset,indices.data()+i,w);
+            else gif_detail::expand(indices.data()+i,f.image.pixels.data()+4*offset,w,colors);
+            i+=w;
+        }
     }else if(direct){
         // LZW already produced display-order indices. Verify any
         // unaddressable palette entries before transferring ownership.
@@ -305,7 +311,15 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         const auto width=std::max(g.width,f.x+w),height=std::max(g.height,f.y+h);
         if(std::uint64_t(width)*height>pack::limit/4)bad();
         const auto count=std::size_t(w)*h;
-        const bool indexed=retained>=8u*1024u*1024u&&count>=1024;
+        bool indexed=retained>=8u*1024u*1024u&&count>=1024;
+#ifdef __APPLE__
+        // Expand short full-screen loops on the LZW workers while the
+        // indices are hot. The cost is charged before queueing a frame.
+        // Keep the compact policy for deltas and memory-limited timelines.
+        if(batch&&indexed&&!decode_policy.scalar&&retained+4*count<=(24u<<20)&&
+           !f.x&&!f.y&&w==width&&h==height&&!f.transparent_index)
+            indexed=false;
+#endif
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;

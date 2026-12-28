@@ -54,7 +54,14 @@ public:
         if(auto* p=gif())return p->retained_opaque();
         return false;
     }
-    const cpv::Image& image() const noexcept{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
+    // Opt in only on the serial Mac presentation worker. Other consumers
+    // continue to expand the straight BGRA raster during advance().
+    const AnimationRows* direct_rows() noexcept{
+        if(auto* p=std::get_if<ApngPlayback>(&model_)){p->direct_rows();return p->compact_rows();}
+        if(auto* p=std::get_if<WebpPlayback>(&model_)){p->direct_rows();return p->compact_rows();}
+        return nullptr;
+    }
+    const cpv::Image& image() const{return std::visit([](const auto& p)->const cpv::Image&{return p.image();},model_);}
     std::size_t index() const noexcept{return std::visit([](const auto& p){return p.index();},model_);}
     std::uint64_t completed_plays() const noexcept{return std::visit([](const auto& p){return p.completed_plays();},model_);}
     bool finished() const noexcept{return std::visit([](const auto& p){return p.finished();},model_);}

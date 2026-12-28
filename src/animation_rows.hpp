@@ -94,6 +94,23 @@ public:
             row+=stride;
         }
     }
+    unsigned width()const noexcept{return width_;}
+    unsigned height()const noexcept{return height_;}
+    // Independent bands may begin or end inside a repeated row group.
+    // Convert the first row of each group once, then reuse its exact bytes.
+    template<class Convert>
+    void render(unsigned y,unsigned end,std::uint8_t* dst,Convert convert)const{
+        if(y>=end||end>height_||ends_.empty()||ends_.back()!=height_)
+            throw std::runtime_error("Invalid animation band");
+        const auto stride=std::size_t(width_)*4;
+        for(auto it=std::upper_bound(ends_.begin(),ends_.end(),y);y<end;++it){
+            const auto* row=data_.data()+stride*(it-ends_.begin());
+            auto* first=dst+stride*y;
+            convert(row,first,width_);
+            for(++y;y<std::min<unsigned>(*it,end);++y)
+                std::memcpy(dst+stride*y,first,stride);
+        }
+    }
     std::size_t storage()const noexcept{return data_.capacity()+ends_.capacity()*sizeof(std::uint32_t);}
 };
 }

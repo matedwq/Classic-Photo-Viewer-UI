@@ -56,7 +56,7 @@ struct State{
     z::Point pan{};
     std::atomic_uint64_t request{},revision{};
     bool playing=true,busy=false,advancing=false,rendering=false;
-    Clock::time_point deadline{},refine{};
+    Clock::time_point deadline{},refine{},armed=Clock::time_point::max();
     // Store tile edges in page space. A pending zoom or pan can draw the
     // previous detail at its new location without reusing any older page.
     struct Patch{Picture pixels;double x0,y0,x1,y1;};
@@ -119,16 +119,24 @@ void schedule(){
         if(!s.alarm){
             s.alarm=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,dispatch_get_main_queue());
             if(s.alarm){
-                dispatch_source_set_event_handler_f(s.alarm,[](void*){tick(nil,nullptr,nil);});
+                dispatch_source_set_event_handler_f(s.alarm,[](void*){
+                    ui().armed=Clock::time_point::max();
+                    tick(nil,nullptr,nil);
+                });
                 dispatch_activate(s.alarm);
             }
         }
         if(s.alarm){
+            // Worker completions often arrive in a burst. A ready successor
+            // does not change the already armed one-shot for the front image.
+            if(s.armed==due)return;
+            s.armed=due;
             auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(due-Clock::now()).count();
             dispatch_source_set_timer(s.alarm,dispatch_time(DISPATCH_TIME_NOW,std::max<std::int64_t>(1,ns)),DISPATCH_TIME_FOREVER,0);
             return;
         }
     }
+    s.armed=Clock::time_point::max();
     if(s.alarm)dispatch_source_set_timer(s.alarm,DISPATCH_TIME_FOREVER,DISPATCH_TIME_FOREVER,0);
     if(due==Clock::time_point::max())return;
     double seconds=std::max(.001,std::chrono::duration<double>(due-Clock::now()).count());
@@ -206,7 +214,9 @@ Picture raster(Image im,bool opaque=false){
     return picture(im.width,im.height,std::move(im.pixels),!alpha);
 }
 Frame prepare(Media& m,bool advancing=false,Picture previous={}){
-    const auto& im=m.frame();
+    const auto* rows=m.animation?m.animation->direct_rows():nullptr;
+    const Image dimensions{rows?rows->width():0u,rows?rows->height():0u,{}};
+    const auto& im=rows?dimensions:m.frame();
     Frame f;
     f.width=im.width;f.height=im.height;f.page=m.page;f.pages=m.pages;
     f.refinable=bool(m.vector);

@@ -10,8 +10,17 @@ public:
     explicit WebpPlayback(WebpAnimation animation);
     // Only full retained replacements survive an advance unchanged.
     bool immutable_frame() const noexcept{return !canvas_&&!animation_.frames[index_].image.pixels.empty();}
-    const Image& image() const noexcept{
+    // Only complete, independent replacements have compact rows. A canvas
+    // or streamed rectangle can depend on data from the previous frame.
+    const AnimationRows* compact_rows() const noexcept{
+        const auto& f=animation_.frames[index_];
+        return !canvas_&&f.rows.matches(f.image)?&f.rows:nullptr;
+    }
+    void direct_rows() noexcept{direct_=true;}
+    const Image& image() const{
         if(canvas_)return canvas_->image();
+        if(direct_&&!expanded_.width)
+            if(auto* rows=compact_rows())rows->expand(expanded_);
         const auto& frame=animation_.frames[index_].image;
         return frame.pixels.empty()?expanded_:frame;
     }
@@ -29,7 +38,8 @@ private:
     WebpAnimation animation_;
     std::optional<WebpCanvas> canvas_;
     std::future<Image> upcoming_;
-    Image expanded_;
+    mutable Image expanded_;
+    bool direct_{};
     std::size_t index_{};
     std::uint64_t completed_{};
     bool finished_{};

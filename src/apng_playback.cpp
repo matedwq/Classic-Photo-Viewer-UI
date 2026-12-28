@@ -36,7 +36,10 @@ void ApngPlayback::show(std::size_t i){
             canvas_->show(rectangle);
         }else expanded_=std::move(image);
     }else if(canvas_)canvas_->show(f);
-    else if(f.image.pixels.empty())f.rows.expand(expanded_);
+    else if(f.image.pixels.empty()){
+            if(direct_)expanded_.width=0;
+            else f.rows.expand(expanded_);
+        }
 }
 std::uint32_t ApngPlayback::delay_ms() const noexcept{
     const auto& f=animation_.frames[index_];

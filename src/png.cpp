@@ -599,6 +599,24 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
 #endif
 Image decode_png_frame(View envelope,View stream,const PngRow* rows){
     if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    // Avoid touching the entire destination twice for independent frames.
+    // The normal parser still validates IHDR, the row count and the trailer.
+    if(!rows&&envelope.size()>=33&&envelope[28]==0&&!decode_policy.scalar){
+        const auto w=be32(envelope,16),h=be32(envelope,20);
+        const auto pixels=std::uint64_t(w)*h;
+        if(pixels>=(256u<<10)&&pixels<=pack::limit/4){
+            Image image{w,h,{}};
+            image.pixels.reserve(4*pixels);
+            PngRow append=[&](View line){
+                image.pixels.insert(image.pixels.end(),line.begin(),line.end());
+            };
+            parse_png(envelope,false,false,0,false,nullptr,&append,stream);
+            if(image.pixels.size()!=4*pixels)bad();
+            return image;
+        }
+    }
+#endif
     return parse_png(envelope,false,false,0,false,nullptr,rows,stream);
 }
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
