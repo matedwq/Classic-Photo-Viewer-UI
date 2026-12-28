@@ -386,6 +386,23 @@ Image Reader::image(Frame& f,Planes* sensor){
             Bits lf{f.sections[1+i]};main.group(lf,p,tree.get(),f,i,true,info.depth);lf.end();
         }
         require(f.sections[1+f.lfCount()].empty(),"Unexpected JPEG XL HF section");
+        // With no cross-group transform or colour conversion, each group
+        // can finish its own BGRA rectangle while its planes are still hot.
+        // Keep the plane path for the scalar reference and all layered data.
+        if(!decode_policy.scalar&&!sensor&&f.passes==1&&!f.band[0]&&!main.decoded&&
+           main.transforms.empty()&&!info.gray&&!info.xyb&&!info.animated&&!info.extras&&
+           !info.exponent&&info.depth==8&&info.transfer==13&&info.primaries==1&&!info.gamma&&
+           icc.empty()&&f.last&&!f.reference&&f.copies.empty()&&f.scale==1&&
+           !f.gab&&!f.epf&&!f.noise&&!f.splines){
+            Image packed{f.w,f.h,{}};
+            packed.pixels.resize(size_t(f.w)*f.h*4);
+            heif_parallel_for(0,f.count(),f.count()>=4?4:1,[&](size_t group){
+                Bits part{f.sections.at(2+f.lfCount()+group)};
+                main.group(part,p,tree.get(),f,unsigned(group),false,8,0,&packed);
+                part.end();
+            });
+            return packed;
+        }
         // All groups write disjoint rectangles. Allocate before starting workers.
         for(unsigned c=main.decoded;c<p.size();c++)if(p[c].data.empty())p[c].allocate();
         for(unsigned pass=0;pass<f.passes;++pass)heif_parallel_for(0,f.count(),f.count()>=4?4:1,[&](size_t group){

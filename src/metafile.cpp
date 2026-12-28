@@ -56,6 +56,7 @@ struct Object {
     int type = 0;
     Str ink = "none";
     double size = 1;
+    unsigned hatch=6;
 };
 struct Matrix {
     double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
@@ -69,7 +70,9 @@ struct State {
     Str pen = "#000000", brush = "#ffffff", text = "#000000";
     double width = 1, size = 12, x = 0, y = 0, ox = 0, oy = 0, vx = 0, vy = 0, wx = 0, wy = 0, dx = 0, dy = 0;
     Matrix world;
-    bool even = true;
+    bool even = true,opaque=true;
+    Str background="white";
+    unsigned hatch=6;
     Matrix matrix() const {
         double sx = wx && dx ? dx / wx : 1, sy = wy && dy ? dy / wy : 1;
         return Matrix{sx, 0, 0, sy, vx - ox * sx, vy - oy * sy} * world;
@@ -100,10 +103,27 @@ struct Reader {
         require(dst.size() + str.size() < 8 * 1024 * 1024);
         dst += str;
     }
+    std::map<Str,Str> patterns;
+    Str brush(){
+        if(dc.hatch>=6)return dc.brush;
+        // GDI brush style 2. The background mode belongs to the DC at
+        // paint time, so one selected brush can produce several patterns.
+        auto key=dc.brush+std::to_string(dc.hatch)+(dc.opaque?dc.background:"");
+        if(auto it=patterns.find(key);it!=patterns.end())return it->second;
+        if(patterns.size()>=128)return dc.brush;
+        static constexpr const char* strokes[]={
+            "M0 4H8","M4 0V8","M0 0L8 8","M0 8L8 0",
+            "M0 4H8M4 0V8","M0 0L8 8M0 8L8 0"};
+        Str id="hatch"+std::to_string(patterns.size());
+        Str pattern="<defs><pattern id='"+id+"' patternUnits='userSpaceOnUse' width='8' height='8'>";
+        if(dc.opaque)pattern+="<rect width='8' height='8' fill='"+dc.background+"'/>";
+        add(pattern+"<path fill='none' stroke='"+dc.brush+"' d='"+strokes[dc.hatch]+"'/></pattern></defs>");
+        return patterns.emplace(key,"url(#"+id+")").first->second;
+    }
     void shape(Str geom, bool fill = true, bool line = true) {
         if (geom.empty())
             return;
-        add(geom + " transform='" + dc.matrix().svg() + "' fill='" + (fill ? dc.brush : "none") + "' fill-rule='" +
+        add(geom + " transform='" + dc.matrix().svg() + "' fill='" + (fill ? brush() : "none") + "' fill-rule='" +
             (dc.even ? "evenodd" : "nonzero") + "' stroke='" + (line ? dc.pen : "none") + "' stroke-width='" +
             num(dc.width) + "'/>");
     }
@@ -187,7 +207,7 @@ struct Reader {
             id &= ~stock;
             if (id <= 5) {
                 static constexpr const char *b[] = {"white", "#c0c0c0", "#808080", "#404040", "black", "none"};
-                dc.brush = b[id];
+                dc.brush = b[id];dc.hatch=6;
             } else if (id <= 8) {
                 dc.pen = id == 6 ? "white" : id == 7 ? "black" : "none";
                 dc.width = 1;
@@ -202,8 +222,10 @@ struct Reader {
             dc.pen = v.ink;
             dc.width = v.size;
         }
-        if (v.type == 2)
+        if (v.type == 2){
             dc.brush = v.ink;
+            dc.hatch=v.hatch;
+        }
         if (v.type == 3)
             dc.size = v.size;
     }
@@ -217,7 +239,9 @@ struct Reader {
             auto dib = p.subspan(op == 0xf43 ? 22 : 20);
             if (dib.size() >= 40 && le(dib, 0) == 40 && dib.size() <= (64u << 20))
                 bitmap = dib;
-        } else if (op == 0x20b) {
+        } else if(op==0x102)dc.opaque=s(0)==2;
+        else if(op==0x201)dc.background=color(le(p,0));
+        else if (op == 0x20b) {
             dc.ox = s(1);
             dc.oy = s(0);
         } else if (op == 0x20c) {
@@ -253,7 +277,7 @@ struct Reader {
             if (op == 0x2fa)
                 create(id, {1, (le(p, 0, 2) & 15) == 5 ? "none" : color(le(p, 6)), std::max(1., std::abs(s(1)))});
             else if (op == 0x2fc)
-                create(id, {2, s(0) == 1 ? "none" : color(le(p, 2))});
+                create(id, {2, s(0) == 1 ? "none" : color(le(p, 2)),1,s(0)==2&&p.size()>=8?le(p,6,2):6u});
             else if (op == 0x2fb)
                 create(id, {3, {}, std::abs(s(0))});
             else
@@ -391,9 +415,36 @@ struct Reader {
             }
         }
     }
+    unsigned gradients=0;
+    void gradientFill(B r){
+        // EMR_GRADIENTFILL uses pairs of TRIVERTEX indices for rectangular
+        // meshes. GDI ignores the alpha word and uses high colour bytes.
+        if(r.size()<36)return;
+        auto vertices=le(r,24),pairs=le(r,28),mode=le(r,32);
+        if(mode>1||vertices>(r.size()-36)/16)return;
+        size_t first=36+size_t(vertices)*16;
+        if(pairs>(r.size()-first)/8)return;
+        auto rgb=[&](size_t off){
+            return color(r[off+9]|(unsigned(r[off+11])<<8)|(unsigned(r[off+13])<<16));
+        };
+        for(unsigned j=0;j<pairs&&gradients<256;++j){
+            auto a=le(r,first+j*8),b=le(r,first+j*8+4);
+            if(a>=vertices||b>=vertices)continue;
+            size_t u=36+size_t(a)*16,v=36+size_t(b)*16;
+            auto left=i32(r,u),top=i32(r,u+4),right=i32(r,v),bottom=i32(r,v+4);
+            if(left==right||top==bottom)continue;
+            if(mode?top>bottom:left>right)std::swap(u,v);
+            Str id="ramp"+std::to_string(gradients++);
+            Str axis=mode?" x2='0' y2='1'":" x2='1' y2='0'";
+            add("<defs><linearGradient id='"+id+"'"+axis+"><stop offset='0' stop-color='"+rgb(u)+
+                "'/><stop offset='1' stop-color='"+rgb(v)+"'/></linearGradient></defs>"+
+                box(left,top,right,bottom,false)+" transform='"+dc.matrix().svg()+"' fill='url(#"+id+")'/>");
+        }
+    }
     void emf(unsigned op, B r) {
         auto s = [&](unsigned i) { return i32(r, i); };
-        if ((op == 81 || op == 76 || op == 77 || op == 114 || op == 80) && r.size() >= 80) {
+        if(op==118)gradientFill(r);
+        else if ((op == 81 || op == 76 || op == 77 || op == 114 || op == 80) && r.size() >= 80) {
             unsigned offset = op == 81 || op == 80 ? 48 : 84;
             if (offset + 16 <= r.size() && le(r, offset + 4) && le(r, offset + 12))
                 raster(slice(r, le(r, offset), le(r, offset + 4)), slice(r, le(r, offset + 8), le(r, offset + 12)));
@@ -427,7 +478,9 @@ struct Reader {
         } else if (op == 12) {
             dc.vx = s(8);
             dc.vy = s(12);
-        } else if (op == 19)
+        } else if(op==18)dc.opaque=le(r,8)==2;
+        else if(op==25)dc.background=color(le(r,8));
+        else if (op == 19)
             dc.even = s(8) == 1;
         else if (op == 24)
             dc.text = color(le(r, 8));
@@ -450,7 +503,7 @@ struct Reader {
             create(le(r, 8),
                    {1, (le(r, k) & 15) == 5 ? "none" : color(le(r, k + 12)), std::max(1., std::abs(s(k + 4)))});
         } else if (op == 39)
-            create(le(r, 8), {2, le(r, 12) == 1 ? "none" : color(le(r, 16))});
+            create(le(r, 8), {2, le(r, 12) == 1 ? "none" : color(le(r, 16)),1,le(r,12)==2&&r.size()>=24?le(r,20):6u});
         else if (op == 82)
             create(le(r, 8), {3, {}, std::abs(s(12))});
         else if (op == 27 || op == 54)

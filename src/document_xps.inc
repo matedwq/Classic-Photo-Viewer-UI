@@ -286,8 +286,11 @@ static Str gradient(S tag,S body,const Str& id,bool radial){
     unsigned stops=0;
     double opacity=std::clamp(num(field(tag,"Opacity"),1),0.,1.);
     for(unsigned j=0;j<256;++j){
-        auto t=localTag(element(body));
-        if(t.empty() || t=="/RadialGradientBrush" || t=="/LinearGradientBrush")break;
+        if(body.find('>')==S::npos)break;
+        auto raw=element(body);
+        auto t=localTag(raw);
+        if(t.empty() || t=="/RadialGradientBrush" || t=="/LinearGradientBrush" ||
+           (raw.starts_with('/')&&(t=="RadialGradientBrush"||t=="LinearGradientBrush")))break;
         if(!t.starts_with("GradientStop "))continue;
         auto c=field(t,"Color");
         auto rgb=xcolor(c);
@@ -423,7 +426,16 @@ static Scene xps(std::shared_ptr<Zip> a) {
         std::map<Str,std::pair<Str,Str>> brushes;
         std::map<Str,U> images;
         std::map<Str,Str,std::less<>> geometries,fills;
+        std::map<Str,double,std::less<>> brushAlpha;
         U gradientId=0;
+        auto paintGradient=[&](S tag,S body){
+            if(gradientId>=4096)return Str{};
+            auto id="xpsPaint"+std::to_string(++gradientId);
+            auto def=gradient(tag,body.substr(0,65536),id,tag.starts_with("RadialGradientBrush"));
+            if(def.empty())return Str{};
+            out.add(std::move(def));
+            return "url(#"+id+")";
+        };
         auto resource=[&](S tag,S body){
             auto key=field(tag,"x:Key");
             if(key.empty()||key.size()>512||geometries.size()+fills.size()>=4096)return;
@@ -434,15 +446,13 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     geometries.emplace(Str(key),Str(figures));
                 }
             }
-            if(tag.starts_with("SolidColorBrush "))fills.emplace(Str(key),Str(field(tag,"Color")));
-            bool radial=tag.starts_with("RadialGradientBrush ");
-            if(radial || tag.starts_with("LinearGradientBrush ")){
-                auto id="xpsPaint"+std::to_string(++gradientId);
-                auto definition=gradient(tag,body.substr(0,65536),id,radial);
-                if(!definition.empty()){
-                    out.add(std::move(definition));
-                    fills.emplace(Str(key),"url(#"+id+")");
-                }
+            if(tag.starts_with("SolidColorBrush ")){
+                if(fills.emplace(Str(key),Str(field(tag,"Color"))).second)
+                    brushAlpha.emplace(Str(key),std::clamp(num(field(tag,"Opacity"),1),0.,1.));
+            }
+            if(tag.starts_with("RadialGradientBrush ") || tag.starts_with("LinearGradientBrush ")){
+                auto paint=paintGradient(tag,body);
+                if(!paint.empty())fills.emplace(Str(key),std::move(paint));
             }
         };
         auto remember=[&](S tag,S base) {
@@ -539,7 +549,13 @@ static Scene xps(std::shared_ptr<Zip> a) {
             }
             auto mat = m * matrix(field(t, "RenderTransform"));
             auto fill=field(t,"Fill");
-            if(auto it=fills.find(resourceKey(fill));it!=fills.end())fill=it->second;
+            auto resolvePaint=[&](S& paint){
+                auto key=resourceKey(paint);
+                if(auto it=fills.find(key);it!=fills.end())paint=it->second;
+                auto alpha=brushAlpha.find(key);
+                return xalpha(paint)*(alpha==brushAlpha.end()?1.:alpha->second);
+            };
+            double fillAlpha=resolvePaint(fill);
             auto color = fill.starts_with("url(#xpsPaint") ? escaped(fill) : xcolor(fill);
             if (kind == "Path") {
                 auto path=field(t,"Data");
@@ -548,13 +564,22 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     path=it==geometries.end()?S{}:S(it->second);
                 }
                 S imageBrush,afterPath;
-                // Property-element syntax for geometry and solid brushes.
-                if (!t.ends_with('/') && (path.empty() || color=="none")) {
+                auto stroke=field(t,"Stroke");
+                double strokeAlpha=resolvePaint(stroke);
+                Str line=stroke.starts_with("url(#xpsPaint")?escaped(stroke):xcolor(stroke);
+                // Attribute, resource and property-element brushes share the same renderer.
+                if (!t.ends_with('/')) {
                     S q=xml.substr(0,65536);
-                    bool fillBrush=false;
-                    for (U j=0;j<64;++j) {
+                    bool fillBrush=false,strokeBrush=false;
+                    for (U j=0;j<256;++j) {
                         if (q.find('>')==S::npos) break;
-                        S child=localTag(element(q));
+                        auto raw=element(q);
+                        S child=localTag(raw);
+                        if(raw.starts_with('/')&&!child.starts_with('/')){
+                            if(child=="Path")child="/Path";
+                            if(child=="Path.Fill")child="/Path.Fill";
+                            if(child=="Path.Stroke")child="/Path.Stroke";
+                        }
                         if(child=="/Path"){
                             // q is bounded lookahead. Advance the original page
                             // past the closing tag, preserving all later bytes.
@@ -569,16 +594,26 @@ static Scene xps(std::shared_ptr<Zip> a) {
                         }
                         if (child=="Path.Fill") fillBrush=true;
                         if (child=="/Path.Fill") fillBrush=false;
+                        if(child=="Path.Stroke")strokeBrush=true;
+                        if(child=="/Path.Stroke")strokeBrush=false;
                         if(fillBrush && child.starts_with("ImageBrush "))imageBrush=child;
-                        if(fillBrush && child.starts_with("SolidColorBrush ") && color=="none"){
-                            fill=field(child,"Color");
-                            color=xcolor(fill);
+                        if(!fillBrush&&!strokeBrush)continue;
+                        if(child.starts_with("SolidColorBrush ")){
+                            auto c=field(child,"Color");
+                            if(fillBrush)fill=c;
+                            (fillBrush?color:line)=xcolor(c);
+                            (fillBrush?fillAlpha:strokeAlpha)=xalpha(c)*std::clamp(num(field(child,"Opacity"),1),0.,1.);
+                        }else if(child.starts_with("LinearGradientBrush")||child.starts_with("RadialGradientBrush")){
+                            auto paint=paintGradient(child,q);
+                            if(!paint.empty()){
+                                (fillBrush?color:line)=std::move(paint);
+                                (fillBrush?fillAlpha:strokeAlpha)=1;
+                            }
                         }
                     }
                 }
                 U count = groups(t, mat);
                 bool even = takeFillRule(path,false);
-                auto line=xcolor(field(t,"Stroke"));
                 if(!imageBrush.empty() && afterPath.data() && !path.empty()){
                     out.add(out.clip(escaped(path),mat,even));
                     try{brush(imageBrush,name,mat);}catch(const std::runtime_error&){}
@@ -599,14 +634,14 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     out.add("<path d=\"" + escaped(path) + "\" fill=\"" + color + "\" fill-rule=\"" +
                             (even ? "evenodd" : "nonzero") + "\" stroke=\"" + line + "\" stroke-width=\"" +
                             fmt(num(field(t, "StrokeThickness"), 1)) + "\" fill-opacity=\"" +
-                            fmt(xalpha(fill)) + "\" stroke-opacity=\"" + fmt(xalpha(field(t, "Stroke"))) +
+                            fmt(fillAlpha) + "\" stroke-opacity=\"" + fmt(strokeAlpha) +
                             "\"" + mat.svg() + "/>");
                 close(count);
             } else if (kind == "Glyphs") {
                 auto text = field(t, "UnicodeString");
                 if (color == "none")
                     color = "black";
-                U count = groups(t, mat, xalpha(fill));
+                U count = groups(t, mat, fillAlpha);
                 Str paths;
                 SvgPage::TextRun run;
                 auto uri = field(t, "FontUri");

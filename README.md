@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.7/ClassicPhotoViewer-1.4.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.4.8/ClassicPhotoViewer-1.4.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -139,6 +139,10 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 | Comic books and FictionBook | `.cbz` `.cbr` `.fb2` |
 | CALS, fax, JBIG and JBIG2 | `.cal` `.cals` `.fax` `.g3` `.jbg` `.jbig` `.jb2` `.jbig2` |
 
+Use **Page Up** and **Page Down** to turn pages. The arrow keys and navigation buttons open the previous or next supported file. During zoom, a page can stay visible while the viewer redraws the visible region from its drawing commands. The resolution of a scan depends on the original pixels.
+
+The document renderer supports selected embedded fonts, axial and nested radial gradients, inline PostScript shading, XPS fill and stroke brushes, and selected EMF, WMF and DXF hatch patterns. Complex typography, colour management, transparency groups and some CAD patterns may look different from the source application.
+
 ### Scientific and medical images
 
 | Format or family | Extensions |
@@ -171,4 +175,4 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 Some incomplete PNG, BMP and AVIF files can display the surviving pixels and a thumbnail. Missing colour palettes can limit recovered bitmap fragments to a greyscale view. When independent AVIF files are joined together, the viewer opens the first image.\n\n## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage52-1.4.7/docs/STAGE_52.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.4.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage53-1.4.8/docs/STAGE_53.md) · [License](LICENSE)

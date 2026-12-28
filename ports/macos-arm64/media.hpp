@@ -115,21 +115,30 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     // refresh. Match the entire snapshot, including metadata, before reuse.
     // Never trust the filename, size or modification time as a cache key.
     std::uint64_t length=0;
-    if(edge&&edge<=1024&&stream.length(length)&&length>=64&&length<=(8u<<20)){
-        std::uint8_t header[8];
-        if(stream.read(header).bytes==8&&has_png_signature(header)){
+    if(edge&&edge<=1024&&stream.length(length)&&length>=64&&length<=(12u<<20)){
+        std::uint8_t header[12];
+        if(stream.read(header).bytes==sizeof header){
+            const bool png=length<=(8u<<20)&&has_png_signature(header);
+            // Keep large HEIF files on the sparse embedded-item reader.
+            const bool heic=length<=(2u<<20)&&!std::memcmp(header+4,"ftyp",4)&&
+                (!std::memcmp(header+8,"heic",4)||!std::memcmp(header+8,"heix",4)||
+                 !std::memcmp(header+8,"mif1",4));
+            if(!png&&!heic&&!has_jxl_signature(header)){
+                stream.rewind();
+                return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
+            }
             auto input=std::make_unique_for_overwrite<std::uint8_t[]>(length);
             std::span bytes(input.get(),std::size_t(length));
-            std::copy_n(header,8,bytes.begin());
-            auto tail=bytes.subspan(8);
+            std::copy_n(header,sizeof header,bytes.begin());
+            auto tail=bytes.subspan(sizeof header);
             while(!tail.empty()){
                 auto n=stream.read(tail).bytes;
-                if(!n)throw std::runtime_error("Short PNG read");
+                if(!n)throw std::runtime_error("Short thumbnail input");
                 tail=tail.subspan(n);
             }
             std::uint8_t extra;
-            if(stream.read({&extra,1}).bytes)throw std::runtime_error("PNG changed");
-            if(!has_apng_control(bytes)){
+            if(stream.read({&extra,1}).bytes)throw std::runtime_error("Thumbnail input changed");
+            if(!png||!has_apng_control(bytes)){
                 struct Entry{
                     std::unique_ptr<std::uint8_t[]> source;
                     std::size_t size;
@@ -145,7 +154,8 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     return candidate->result;
                 candidate.reset();
                 auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
-                if(decoded.info.path=="png-default-image"&&decoded.bitmap.pixels.size()<=(4u<<20)){
+                if((decoded.info.path=="png-default-image"||decoded.info.format=="JPEG XL"||
+                    decoded.info.format=="HEIF")&&decoded.bitmap.pixels.size()<=(4u<<20)){
                     auto item=std::make_shared<Entry>(std::move(input),bytes.size(),edge,decoded.bitmap);
                     std::lock_guard guard(lock);
                     recent=std::move(item);

@@ -434,7 +434,10 @@ static Image render(const Layer &l, U edge) {
                         U sum=0,area=(bottom-y*scale)*(right-left);
                         for(U j=y*scale;j<bottom;++j){
                             auto row=bits.data()+size_t(j)*stride;
-                            for(U i=left;i<right;++i)sum+=(row[i/8]>>(7-i%8))&1;
+                            U i=left;
+                            while(i<right&&(i&7)){sum+=(row[i/8]>>(7-i%8))&1;++i;}
+                            for(;i+8<=right;i+=8)sum+=std::popcount(unsigned(row[i/8]));
+                            for(;i<right;++i)sum+=(row[i/8]>>(7-i%8))&1;
                         }
                         auto white=b[3]?sum:area-sum;
                         dst[0]=dst[1]=dst[2]=uint8_t((uint64_t(white)*255+area/2)/area);
@@ -483,8 +486,9 @@ static Image render(const Layer &l, U edge) {
     // Sum a monochrome text mask in scan order. Only one row of
     // coverage counts is needed. Include the short right and bottom cells.
     if (palette.colors.empty() && !paper.width && !ink.width) {
+        raw::rows(h,w,[&](U first,U end){
         std::vector<U> counts(w);
-        for (U y=0; y<h; ++y) {
+        for (U y=first; y<end; ++y) {
             auto endY = std::min(l.h,(y+1)*scale);
             std::fill(counts.begin(),counts.end(),0u);
             for (U j=y*scale; j<endY; ++j) {
@@ -499,10 +503,12 @@ static Image render(const Layer &l, U edge) {
                 dst[0] = dst[1] = dst[2] = v;
             }
         }
+        });
         return im;
     }
     Plane bg(paper, w, h), fg(ink, w, h);
-    for (U y = 0; y < h; y++)
+    raw::rows(h,w,[&](U first,U end){
+    for (U y = first; y < end; y++)
         for (U x = 0; x < w; x++) {
             U black = 0, area = 0, pigment[3]{};
             for (U j = y * scale; j < std::min(l.h, (y + 1) * scale); ++j) {
@@ -525,6 +531,7 @@ static Image render(const Layer &l, U edge) {
                      uint64_t(area - black) * (area != black && paper.width ? bg.at(x, y, c) : 255) + area / 2) /
                     area);
         }
+    });
     return im;
 }
 #include "document_wavelet.inc"

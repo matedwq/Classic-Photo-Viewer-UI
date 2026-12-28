@@ -125,6 +125,7 @@ bool prefixPlane(Plane& dst,const Node& leaf,Stream& in){
     const auto data=in.b.data;
     auto pos=in.b.pos;
     const bool west=leaf.predictor==1;
+    const bool zeroRun=table[0].used==1&&!table[0].base&&!table[0].mask;
     for(unsigned y=0;y<dst.h;++y){
         auto* row=dst.data.data()+size_t(y)*dst.w;
         int prior=west&&y?*(row-dst.w):0;
@@ -134,6 +135,14 @@ bool prefixPlane(Plane& dst,const Node& leaf,Stream& in){
             u64 word;
             std::memcpy(&word,data.data()+pos/8,8);
             const unsigned bits=unsigned(word>>(pos&7));
+            // For West and Zero the predictor is invariant along a row
+            // of zero residuals. Never consume padding past the row end.
+            if(zeroRun&&!(bits&15)){
+                unsigned count=std::min(unsigned(std::countr_zero(bits)),dst.w-x);
+                std::fill_n(row+x,count,prior);
+                pos+=count;x+=count-1;
+                continue;
+            }
             const auto& e=table[bits&(size-1)];
             pos+=e.used;
             unsigned value=e.base|((bits>>e.shift)&e.mask);
@@ -337,7 +346,7 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     for(unsigned i=0;i<end;++i)if(p[i].w&&p[i].h)samples(p,i,sid,*tree,input,width,weights);
     input.finish();
 }
-void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth,unsigned pass){
+void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth,unsigned pass,Image* packed){
     unsigned side=lf?f.group*8:f.group,cols=lf?f.lx:f.gx;
     struct Part {unsigned c,x,y;};
     List<Part> regions;
@@ -348,16 +357,32 @@ void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigne
         if((shift>=3)!=lf||(!lf&&f.band[shift]!=pass))continue;
         unsigned tw=side>>v.sx,th=side>>v.sy;
         require(tw&&th,"Invalid JPEG XL group dimensions");
-        if(v.data.empty())v.allocate();
+        if(!packed&&v.data.empty())v.allocate();
         unsigned x=tw*(index%cols),y=th*(index/cols);
         if(x>=v.w||y>=v.h)continue;
         regions.push_back({c,x,y});tile.push_back({std::min(tw,v.w-x),std::min(th,v.h-y),{},v.sx,v.sy});
     }
+    if(packed)require(tile.size()==3,"JPEG XL packed RGB group");
     if(tile.empty())return;
     Modular m;
     m.read(bits,tile,tree,lf?1+f.lfCount()+index:18+3*f.lfCount()+index+pass*f.count());
     m.invert(tile,depth);
     require(tile.size()==regions.size(),"JPEG XL group channel count");
+    if(packed){
+        const auto x=regions[0].x,y=regions[0].y;
+        const unsigned w=std::min(side,f.w-x),h=std::min(side,f.h-y);
+        for(const auto& src:tile)
+            require(src.w==w&&src.h==h&&src.data.size()==size_t(w)*h,"JPEG XL packed group coverage");
+        for(unsigned row=0;row<h;++row){
+            auto* dst=packed->pixels.data()+4*(size_t(y+row)*f.w+x);
+            const int *r=&tile[0].at(0,row),*g=&tile[1].at(0,row),*b=&tile[2].at(0,row);
+            for(unsigned j=0;j<w;++j,dst+=4){
+                dst[0]=uint8_t(std::clamp(b[j],0,255));dst[1]=uint8_t(std::clamp(g[j],0,255));
+                dst[2]=uint8_t(std::clamp(r[j],0,255));dst[3]=255;
+            }
+        }
+        return;
+    }
     for(unsigned i=0;i<regions.size();i++){
         auto [c,x,y]=regions[i];auto& src=tile[i];auto& dst=p[c];
         require(src.w<=dst.w-x&&src.h<=dst.h-y&&src.data.size()==size_t(src.w)*src.h,"JPEG XL group coverage");

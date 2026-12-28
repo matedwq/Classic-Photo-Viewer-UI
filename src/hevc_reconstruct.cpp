@@ -1,5 +1,6 @@
 #include "hevc_reconstruct.hpp"
 #include "decode_policy.hpp"
+#include "plane_range.hpp"
 #include "hevc_picture_deblock.hpp"
 #include "hevc_substreams.hpp"
 #include "hevc_intra_prediction.hpp"
@@ -51,15 +52,16 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
     HevcQpState qp({h.qp,p.pps.cb_offset+h.cb_delta,p.pps.cr_offset+h.cr_delta,x.luma_depth,
                        x.ctb_log2,x.min_cb_log2,p.pps.qp_delta_depth,p.pps.cu_qp_delta,p.pps.wpp,
                        p.sps.core.scaling_enabled?&weights:nullptr,x.chroma==3,x.chroma>=2});
+    std::vector<HevcDequantBlock> dequant;
     out.syntax=inspect_hevc_integrated_slice(p,[&](unsigned ox,unsigned oy,const HevcIntegratedCtu& ctu){
         if(deblock&&ctu.prefix.closed)deblock->restrict_ctu(ox,oy,1u<<x.ctb_log2,ctu.prefix.closed);
         if(consume_ctu)consume_ctu(ox,oy,ctu);
         // Reuse the qualified QP engine once per CTU, then consume its output
         // in exactly the TU/component order used by reconstruction.
-        std::vector<HevcDequantBlock> dequant;
+        dequant.clear();
         dequant.reserve(ctu.coded_blocks);
         qp.consume(ox,oy,ctu,[&](HevcDequantBlock&& z){dequant.push_back(std::move(z));},
-            [&](unsigned px,unsigned py,unsigned log,int q){if(deblock)deblock->set_cu_qp(px,py,log,q);});
+            [&](unsigned px,unsigned py,unsigned log,int q){if(deblock)deblock->set_cu_qp(px,py,log,q);},!consume&&!decode_policy.scalar);
         if(deblock&&p.pps.transquant_bypass)for(const auto& cu:ctu.cus)if(cu.syntax.bypass)
             deblock->mark_lossless(ox+cu.syntax.x,oy+cu.syntax.y,cu.syntax.log2_size);
         std::size_t cursor=0;
@@ -92,13 +94,11 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                         residual.reserve(z.coefficients.size());
                         for(int value:z.coefficients)
                             residual.push_back(shift>0?(value+(1<<(shift-1)))>>shift:value);
-                    }else if(!consume&&!decode_policy.scalar&&(c||log!=2)&&z.coefficients.size()==n*n&&
-                             z.coefficients[0]>=-32768&&z.coefficients[0]<=32767&&
-                             std::all_of(z.coefficients.begin()+1,z.coefficients.end(),[](int v){return !v;})){
+                    }else if(z.dc){
                         // A constant inverse DCT needs no residual raster. The
                         // horizontal and vertical integer rounding stay separate.
                         const auto shift=20-x.luma_depth;
-                        offset=(((z.coefficients[0]+1)>>1)*64+(1<<(shift-1)))>>shift;
+                        offset=(((*z.dc+1)>>1)*64+(1<<(shift-1)))>>shift;
                         constant=true;
                     }else residual=hevc_inverse_transform(z.coefficients,log,x.luma_depth,c==0&&log==2);
                     ++out.coded_blocks;
@@ -125,7 +125,9 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                         };
                         for(unsigned j=0;j<n;++j){
                             auto* line=start+j*stride;
-                            if(std::any_of(line,line+n,[](auto v){return v!=unavailable;}))
+                            std::uint16_t mask=unavailable;
+                            for(unsigned i=0;i<n;++i)mask&=line[i];
+                            if(mask!=unavailable)
                                 throw std::runtime_error("HEVC reconstructed sample overlap");
                             std::fill_n(line,n,clip(dc));
                         }
@@ -182,7 +184,7 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
     if(out.samples!=count||out.coded_blocks!=out.syntax.coded_blocks)
         throw std::runtime_error("HEVC reconstruction coverage");
     for(const auto& plane:out.planes)
-        if(std::find(plane.samples.begin(),plane.samples.end(),unavailable)!=plane.samples.end())
+        if(plane_exceeds(plane.samples,unavailable-1))
             throw std::runtime_error("HEVC incomplete sample plane");
     return out;
 }
