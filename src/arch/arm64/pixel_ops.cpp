@@ -206,6 +206,38 @@ void sub_filter(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,unsigned
 }
 void convert(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,Op op,Isa isa) noexcept{
     if(isa==Isa::neon&&features().neon){
+#ifdef __APPLE__
+        if(op==Op::premultiply||op==Op::swap_rb){
+            // Stay interleaved. A pixel's alpha scales its BGR channels
+            // and the fourth multiplier is 255, preserving alpha exactly.
+            constexpr std::uint8_t aa[]={3,3,3,3,7,7,7,7,11,11,11,11,15,15,15,15};
+            constexpr std::uint8_t rb[]={2,1,0,3,6,5,4,7,10,9,8,11,14,13,12,15};
+            const auto swap=vld1q_u8(rb),indices=vld1q_u8(aa);
+            const auto mask=vreinterpretq_u8_u32(vdupq_n_u32(0xff000000u));
+            auto scale=[&](uint8x16_t v){
+                const auto a=vorrq_u8(mask,vqtbl1q_u8(v,indices));
+                return vcombine_u8(composite(vget_low_u8(v),vget_low_u8(a),0),
+                                   composite(vget_high_u8(v),vget_high_u8(a),0));
+            };
+            for(;n>=16;n-=16,src+=64,dst+=64){
+                const auto a=vld1q_u8(src),b=vld1q_u8(src+16),c=vld1q_u8(src+32),d=vld1q_u8(src+48);
+                if(op==Op::swap_rb){
+                    vst1q_u8(dst,vqtbl1q_u8(a,swap));vst1q_u8(dst+16,vqtbl1q_u8(b,swap));
+                    vst1q_u8(dst+32,vqtbl1q_u8(c,swap));vst1q_u8(dst+48,vqtbl1q_u8(d,swap));
+                }else{
+                    const auto all=vandq_u8(vandq_u8(a,b),vandq_u8(c,d));
+                    if(vminvq_u32(vreinterpretq_u32_u8(all))>=0xff000000u){
+                        if(src==dst)continue;
+                        vst1q_u8(dst,a);vst1q_u8(dst+16,b);vst1q_u8(dst+32,c);vst1q_u8(dst+48,d);
+                    }else{
+                        vst1q_u8(dst,scale(a));vst1q_u8(dst+16,scale(b));
+                        vst1q_u8(dst+32,scale(c));vst1q_u8(dst+48,scale(d));
+                    }
+                }
+            }
+            return scalar(src,dst,n,op);
+        }
+#endif
         constexpr unsigned bg[]={249,243,238};
         for(;n>=16;n-=16,src+=64,dst+=64){
             auto p=vld4q_u8(src);

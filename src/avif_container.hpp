@@ -42,4 +42,7 @@ AvifPrimary parse_avif_item(std::span<const std::uint8_t> bytes,
 void validate_avif_direct_headers(const AvifPrimary&,const Av1Sequence&,const Av1FramePrefix&);
 struct AvifDirectHeaders { Av1Sequence sequence; Av1FramePrefix frame; };
 AvifDirectHeaders inspect_avif_direct_headers(const AvifPrimary&);
+// A padded split-frame sample can contain the start of the next header.
+// Return zero unless a complete split header and tile groups precede it.
+std::size_t avif_split_boundary(std::span<const Av1Obu> units);
 }

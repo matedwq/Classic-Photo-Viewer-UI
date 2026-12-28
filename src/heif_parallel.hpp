@@ -51,15 +51,19 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
         for(auto i=first;i<end;++i)task(i);
         return;
     }
+    // Reserve consecutive rows in a single operation for long raster jobs.
+    // Keep tile and frame queues dynamic when decoding costs vary widely.
+    const std::size_t grain=!frameBatch&&end-first>=workers*64u?8u:1u;
     std::atomic_size_t next{first};
     std::array<std::exception_ptr,limit> errors{};
     auto run=[&,policy=decode_policy](unsigned slot){
         ScopedDecodePolicy scope(policy);
         try{
             for(;;){
-                auto i=next.fetch_add(1,std::memory_order_relaxed);
+                auto i=next.fetch_add(grain,std::memory_order_relaxed);
                 if(i>=end)break;
-                task(i);
+                const auto last=i+std::min(grain,end-i);
+                do{task(i);}while(++i<last);
             }
         }catch(...){
             errors[slot]=std::current_exception();

@@ -13,13 +13,13 @@ static void compare(const cpv::Image& a,const cpv::Image& b){
 }
 static unsigned verifyAvif(const std::vector<std::uint8_t>& bytes){
     cpv::AvifPlayback playback(bytes);
-    auto reference=[&]{cpv::ScopedDecodePolicy serial({true});return cpv::AvifPlayback(bytes);}();
+    auto reference=[&]{cpv::ScopedDecodePolicy serial({true,true});return cpv::AvifPlayback(bytes);}();
     for(unsigned i=1;i<=2048;++i){
         compare(playback.image(),reference.image());
         if(playback.index()!=reference.index()||playback.delay_ms()!=reference.delay_ms())
             throw std::logic_error("AVIF timing mismatch");
         auto advanced=playback.advance();
-        cpv::ScopedDecodePolicy serial({true});
+        cpv::ScopedDecodePolicy serial({true,true});
         if(advanced!=reference.advance()||playback.completed_plays()!=reference.completed_plays())
             throw std::logic_error("AVIF loop mismatch");
         if(!advanced||playback.completed_plays())return i;
@@ -36,15 +36,16 @@ int main(int argc,char**argv){
             std::cout<<argv[i]<<" PASS "<<n<<" 0"<<std::endl;
             continue;
         }
-        cpv::JxlPlayback playback(bytes,false,true);
+        auto inputCopy=bytes;
+        cpv::JxlPlayback playback(std::move(inputCopy),false,true);
         const bool progressive=playback.count()==1&&!playback.finished();
         if(progressive&&(!playback.advance()||!playback.finished()))
             throw std::logic_error("missing final refinement");
-        auto reference=[&]{cpv::ScopedDecodePolicy serial({true});return cpv::JxlPlayback(bytes);}();
+        auto reference=[&]{cpv::ScopedDecodePolicy serial({true,true});return cpv::JxlPlayback(bytes);}();
         if(playback.count()!=reference.count())throw std::logic_error("frame count");
         for(std::size_t k=0;k<reference.count();k++){
             if(k&&!playback.advance())throw std::logic_error("ended early");
-            cpv::ScopedDecodePolicy serial({true});
+            cpv::ScopedDecodePolicy serial({true,true});
             if(k&&!reference.advance())throw std::logic_error("reference ended early");
             compare(playback.image(),reference.image());
             if(playback.delay_ms()!=reference.delay_ms())throw std::logic_error("JPEG XL timing mismatch");

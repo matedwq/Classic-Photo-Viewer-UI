@@ -24,6 +24,7 @@ class JxlPlayback {
     struct Stream;
     std::unique_ptr<Stream> stream_;
     Image frame_;
+    JxlPlayback(std::span<const std::uint8_t>,bool,bool,std::vector<std::uint8_t>*);
     void prepare();
     bool refining_{};
     std::vector<std::uint32_t> delays_;
@@ -33,6 +34,7 @@ class JxlPlayback {
     bool done_{};
 public:
     explicit JxlPlayback(std::span<const std::uint8_t> bytes,bool poster=false,bool progressive=false);
+    explicit JxlPlayback(std::vector<std::uint8_t>&& bytes,bool poster=false,bool progressive=false);
     JxlPlayback(JxlPlayback&&) noexcept;
     JxlPlayback& operator=(JxlPlayback&&) noexcept;
     ~JxlPlayback();

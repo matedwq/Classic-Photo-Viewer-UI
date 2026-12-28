@@ -293,31 +293,47 @@ struct Timeline {
             }
         }
     }
-    // One decoder at a time per stream. The next frame is requested only
-    // after consuming the pending future. Keep one immutable key picture.
-    std::optional<HevcVisiblePicture> anchor;
-    unsigned anchorId{};
+    // A stream consumes its one pending decode before starting another.
+    // The key stays immutable. Reuse a decoded child only if its exact
+    // source lies on the requested chain, including after reordering.
+    struct Cached {
+        unsigned id;
+        HevcVisiblePicture planes;
+        HevcColorConfig color;
+    };
+    std::optional<Cached> anchor,previous;
     Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers){
         std::vector<unsigned> chain;
         if(!sources.empty()){
             i=sources.at(i);
-            while(transitions[i].parent!=i){
+            while(transitions[i].parent!=i&&(!previous||previous->id!=i)){
                 chain.push_back(i);
                 i=transitions[i].parent;
             }
         }
-        auto pic=picture(b,i,limit);
-        if(pic.slices.front().header.type!=2)throw HeifUnsupported("HEIF dependent poster");
         HevcVisiblePicture image;
+        HevcColorConfig color{};
         const HevcVisiblePicture* input=&image;
-        if(!sources.empty()&&std::uint64_t(width)*height<=(32u<<20)){
-            if(!anchor||anchorId!=i){
-                anchor.reset();
-                anchor=reconstruct_hevc_visible(pic);
-                anchorId=i;
+        const auto area=std::uint64_t(width)*height;
+        if(previous&&previous->id==i){
+            color=previous->color;
+            image=std::move(previous->planes);
+            previous.reset();
+        }else if(anchor&&anchor->id==i){
+            color=anchor->color;
+            input=&anchor->planes;
+        }else{
+            auto pic=picture(b,i,limit);
+            if(pic.slices.front().header.type!=2)throw HeifUnsupported("HEIF dependent poster");
+            color=resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr);
+            anchor.reset();
+            previous.reset();
+            image=reconstruct_hevc_visible(pic);
+            if(!sources.empty()&&area<=(32u<<20)){
+                anchor.emplace(Cached{i,std::move(image),color});
+                input=&anchor->planes;
             }
-            input=&*anchor;
-        }else image=reconstruct_hevc_visible(pic);
+        }
         // Integer sample prediction commutes with cropping. Stay in native
         // YCbCr and round and clip at every reference boundary, before RGB.
         for(auto it=chain.rbegin();it!=chain.rend();++it){
@@ -338,8 +354,12 @@ struct Timeline {
                     v=std::uint16_t(std::clamp(((int(v)*w.scale+round)>>w.shift)+off,0,max));
             }
         }
-        return render_heif_srgb(*input,resolve_heif_color(pic.sps.vui,nclx?&*nclx:nullptr),
-                                b,icc?&*icc:nullptr,workers);
+        auto result=render_heif_srgb(*input,color,b,icc?&*icc:nullptr,workers);
+        // Limit extra retained planes to 24 MiB even at 4:4:4. Images
+        // outside this budget still replay the complete reference chain.
+        if(!sources.empty()&&input==&image&&area<=(4u<<20))
+            previous.emplace(Cached{chain.empty()?i:chain.front(),std::move(image),color});
+        return result;
     }
 };
 }

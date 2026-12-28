@@ -600,6 +600,19 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                     advance(n);
                     return;
                 }
+                // Repeat the RGB triple with interleaved stores. Read
+                // exactly three history bytes even on the first scanline.
+                if(distance==3&&n>=48){
+                    const auto rgb=vld1q_dup_u8(dst-3);
+                    const auto g=vld1q_dup_u8(dst-2),b=vld1q_dup_u8(dst-1);
+                    uint8x16x3_t block;
+                    block.val[0]=rgb;block.val[1]=g;block.val[2]=b;
+                    unsigned i=0;
+                    for(;i+48<=n;i+=48)vst3q_u8(dst+i,block);
+                    for(;i<n;++i)dst[i]=*(dst+i-3);
+                    advance(n);
+                    return;
+                }
                 // A periodic Sub/Up residual can be shorter than one
                 // vector. Read exactly the already emitted period.
                 if((distance&(distance-1))==0){

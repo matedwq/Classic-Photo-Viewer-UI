@@ -40,6 +40,22 @@ Av1NativeRaster key(B sample, const AvifImageInfo &info) {
     require(r.planes[0].width == info.width && r.planes[0].height == info.height);
     return r;
 }
+// A tile group cannot begin an independent AV1 sample. A muxer may have
+// placed the boundary between two groups of the same split frame. Only
+// repartition contiguous bytes, at a parsed header after OBU padding.
+void align_tiles(Track& track,B file){
+    for(size_t i=1;i<track.samples.size();++i){
+        auto& a=track.samples[i-1];
+        auto& b=track.samples[i];
+        if(b.empty()||(b.front()>>3)!=4||a.data()+a.size()!=b.data())continue;
+        const auto split=avif_split_boundary(parse_av1_obus(a));
+        if(!split)continue;
+        const auto offset=size_t(a.data()-file.data())+split;
+        b=file.subspan(offset,a.size()-split+b.size());
+        a=a.first(split);
+        track.predictive=true; // carry the sequence header across samples
+    }
+}
 // The colour and opacity tracks share a presentation clock, not necessarily
 // a sample rate. Intersect their half-open intervals after composition edits.
 // Decode indices remain independent, including when one sample spans several
@@ -97,13 +113,23 @@ struct AvifPlayback::Stream {
     Track color, alpha;
     struct Decoder {
         Av1Video video;
+        std::shared_ptr<const Av1Picture> displayedMask;
         size_t next{};
+        auto step(B bytes,bool mask){
+            if(!mask)return video.decode(bytes,true);
+            // Decode all hidden references, but never show one as a mask.
+            // Preserve the last displayed opacity for this colour interval.
+            // The initial mask, empty samples and decoding errors stay strict.
+            if(auto picture=video.decode_mask(bytes))displayedMask=std::move(picture);
+            require(bool(displayedMask));
+            return displayedMask;
+        }
         template<class Consume>
-        auto read(const Track& track, unsigned i, const AvifImageInfo& info, Consume consume) {
+        auto read(const Track& track, unsigned i, const AvifImageInfo& info, bool mask, Consume consume) {
             if(!track.predictive)return consume(key(track.samples[i],info));
-            if(i<next){next=0;video=Av1Video{};}
-            while(next<i)video.decode(track.samples[next++],true);
-            auto picture=video.decode(track.samples[next++],true);
+            if(i<next){next=0;video=Av1Video{};displayedMask.reset();}
+            while(next<i)step(track.samples[next++],mask);
+            auto picture=step(track.samples[next++],mask);
             const auto& r=picture->raster;
             require(r.planes[0].width==info.width&&r.planes[0].height==info.height);
             if(picture->grain.apply)return consume(present_av1_picture(*picture));
@@ -122,7 +148,7 @@ struct AvifPlayback::Stream {
         Image out;
         if(reuse)out=hold?held:std::move(held);
         else {
-            out=colors.read(color,i,info,[&](const Av1NativeRaster& r){
+            out=colors.read(color,i,info,false,[&](const Av1NativeRaster& r){
                 const auto& s=r.sequence;
                 require(s.depth==info.depth&&s.mono==info.mono&&s.sx==info.sx&&s.sy==info.sy);
                 const Av1DisplayColor metadata{info.color.primaries,info.color.transfer,info.color.matrix,
@@ -142,7 +168,7 @@ struct AvifPlayback::Stream {
             const bool keep=position+1<alpha.order.size()&&alpha.order[position+1]==m;
             if(position&&alpha.order[position-1]==m){
                 apply_avif_alpha(out,heldAlpha,info.width,info.height,alphaDepth,info.associated);
-            }else masks.read(alpha,m,info,[&](const Av1NativeRaster& mask){
+            }else masks.read(alpha,m,info,true,[&](const Av1NativeRaster& mask){
                 require(mask.sequence.mono);
                 alphaDepth=mask.sequence.depth;
                 std::span<const std::uint16_t> samples=mask.planes[0].samples;
@@ -202,6 +228,8 @@ AvifPlayback::AvifPlayback(B b,std::vector<std::uint8_t>* owned) {
     }
     require(!color.samples.empty() && (!info.alpha || !alpha.samples.empty()));
     require(color.samples.size()>1||alpha.samples.size()>1);
+    align_tiles(color,b);
+    align_tiles(alpha,b);
     delays_=timeline(color,alpha);
     const auto workSteps=std::max({steps(color),steps(alpha),std::uint64_t(delays_.size())});
     require(workSteps && workSteps<=4096 &&

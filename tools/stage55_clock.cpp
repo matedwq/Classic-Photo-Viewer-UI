@@ -23,7 +23,7 @@ void record_presentation(bool reset){
     const auto now=Clock::now();
     if(countShown>=frames.size()||reset!=(countShown==0)||!s.media||!s.media->animation)
         throw std::logic_error("unexpected presentation");
-    frames[countShown++]={s.front.image,s.media->animation->index(),
+    frames[countShown++]={s.front.image,s.front.index,
         reset?0.:std::chrono::duration<double,std::milli>(now-s.deadline).count()};
     if(countShown==frames.size())s.playing=false;
 }

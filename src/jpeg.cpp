@@ -1022,10 +1022,11 @@ struct Decoder {
         const unsigned checkpoint=crop?x0/crop->index.stride:0;
         const unsigned startX=crop?checkpoint*crop->index.stride:0;
 #if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+        // Use the same entropy/IDCT overlap for strict and viewer decodes.
         // On large planes the hand-off competes with the transform for
         // memory bandwidth. Keep those scans on the caller.
         const auto pixels=std::size_t(width)*height;
-        const bool overlap=display&&!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
+        const bool overlap=!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
             !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&pixels>=(2u<<20)&&pixels<=(16u<<20);
         DecodeLanes lane(overlap?2:1);
         std::unique_ptr<ScanPipeline> pipeline;
