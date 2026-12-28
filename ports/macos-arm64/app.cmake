@@ -12,10 +12,11 @@ if(NOT n EQUAL 248)
 endif()
 # Only this host-side icon generator runs during cross compilation.
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns"
-  COMMAND xcrun clang++ -DCPV_ICON_HOST -std=c++23 -O2 -ffp-contract=off -I src "${mac}/icon.cpp"
+  COMMAND xcrun clang++ -DCPV_ICON_HOST -std=c++23 -fexperimental-library -O2 -ffp-contract=off -I src "${mac}/icon.cpp"
     src/app_icon.cpp src/ui_vector.cpp src/png.cpp src/deflate.cpp -o "${CMAKE_CURRENT_BINARY_DIR}/icon-tool"
   COMMAND "${CMAKE_CURRENT_BINARY_DIR}/icon-tool" "${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns"
-  DEPENDS "${mac}/icon.cpp" src/app_icon.cpp src/app_icon_mesh.hpp src/icon_encode.hpp src/ui_vector.cpp src/png.cpp src/deflate.cpp
+  DEPENDS "${mac}/icon.cpp" src/app_icon.cpp src/app_icon_mesh.hpp src/icon_encode.hpp src/ui_vector.cpp
+    src/png.cpp src/png_detail.inc src/photo_detail.hpp src/deflate.cpp
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" VERBATIM)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 configure_file("${mac}/Thumbnail.plist.in" "${ext}/Info.plist" @ONLY)

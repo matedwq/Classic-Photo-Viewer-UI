@@ -1,4 +1,4 @@
-# Recheck the release after the paired Apple animation pass.
+# Include the host icon compiler in the deployment-target check.
 name: Stage 58 macos-latest Apple qualification and performance tests
 on:
   push:
