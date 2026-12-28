@@ -1,0 +1,62 @@
+name: Stage 53 public photos on Apple silicon
+on:
+  push:
+    branches: ['stage53-1.4.8']
+    paths: ['.github/workflows/stage53-files.yml','tools/stage53_files.cpp']
+permissions:
+  contents: read
+jobs:
+  streams:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Build both native codecs for the same Apple CPU
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl machdep.cpu.brand_string
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 11c8a728afd16886b7bafa593dc931aa7f223a7863f238fa300b17bd1743ca81
+          git -C baseline checkout --detach FETCH_HEAD
+          for dir in old new; do
+            tree=.
+            test "$dir" = old && tree=baseline
+            cmake -S "$tree" -B "$dir" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$dir" --parallel 4 --target cpv_thumbnail_core cpv_benchmark_inputs
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$dir/generated" -I"$tree/ports/macos-arm64" tools/stage53_files.cpp "$dir"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$dir/test-pair"
+          done
+      - name: Check verified public files and compare both versions in fresh processes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, subprocess, hashlib
+          rows=[r for r in map(json.loads,open('tests/compatibility_corpus.jsonl')) if r['group'] in ('heic','jxl')]
+          with open('pairs.txt','w') as f:
+              for i in [4,74,95,100,112,122,126,128,223,225,232,251,259,265,266,271]:
+                  r=rows[i]
+                  assert r['url'].startswith('https://raw.githubusercontent.com/')
+                  name=str(i)+'.'+r['group']
+                  subprocess.run(['curl','-fsSL','--proto','=https','--retry','3','--max-time','60','--max-filesize',str(r['bytes']),r['url'],'-o',name],check=True)
+                  assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==r['sha256']
+                  ref=None
+                  for version in ('old','new','new','old','new','old','old','new'):
+                      q=subprocess.check_output([version+'/test-pair',name],text=True,timeout=120).strip()
+                      identity=q.split()[:8]
+                      if ref is None:ref=identity
+                      assert identity==ref and len(q.split())==12
+                      print(version,q,file=f,flush=True)
+          PY
+          test "$(wc -l < pairs.txt)" -eq 128
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-${{ matrix.os }}
+          path: pairs.txt
+          if-no-files-found: error
