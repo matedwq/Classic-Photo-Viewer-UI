@@ -113,6 +113,39 @@ void artwork() {
              !art.preview(),
          "Procreate layer");
 }
+void pixelmator() {
+  // Both members have a directory, but the smaller one lacks a full strip.
+  Bytes tiff = bytes("II");
+  word(tiff, 42, 2);
+  word(tiff, 8);
+  word(tiff, 9, 2);
+  auto field = [&](unsigned tag, unsigned value) {
+    word(tiff, tag, 2);
+    word(tiff, 4, 2);
+    word(tiff, 1);
+    word(tiff, value);
+  };
+  field(256, 2);
+  field(257, 2);
+  field(258, 8);
+  field(259, 1);
+  field(262, 1);
+  field(273, 122);
+  field(277, 1);
+  field(278, 2);
+  field(279, 4);
+  word(tiff, 0);
+  add(tiff, {12, 80, 60, 100});
+  auto broken = tiff;
+  broken.pop_back();
+  auto doc = zip({{"metadata.info", Bytes(16)},
+                  {"QuickLook/Icon.tiff", broken},
+                  {"QuickLook/Thumbnail.tiff", tiff}});
+  auto thumb = decode_thumbnail(doc, 96);
+  expect(thumb.info.format == "PXD" &&
+             thumb.bitmap.pixels == decode_image(tiff).pixels,
+         "Pixelmator alternate TIFF");
+}
 void cdr() {
   auto chunk = [](const char *tag, Bytes data) {
     auto b = bytes(tag);
@@ -176,6 +209,7 @@ int main() try {
   xwd();
   xcf();
   artwork();
+  pixelmator();
   cdr();
   std::cout
       << "Layer rendering, compressed projects, previews and X11 pixels PASS\n";

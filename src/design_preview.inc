@@ -1,7 +1,7 @@
 // Extract only a document's named representation. PXM absolute offsets
 // include the metadata preamble. Its uncompressed TIFF entries usually
 // have zero CRC fields, unlike ordinary ZIP members.
-Scene design_preview(Archive &a, Str format, unsigned edge) {
+Scene design_preview(Archive &a, Str format, unsigned edge, unsigned first = 0) {
   if (format == "Sketch") {
     auto bytes = a.get("previews/preview.png", 32u << 20);
     require(has_png_signature(bytes));
@@ -15,7 +15,7 @@ Scene design_preview(Archive &a, Str format, unsigned edge) {
     return s;
   }
   const bool pro = format == "PXD";
-  if (pro) {
+  if (pro && !first) {
     for (auto ext : {".heic", ".webp"}) {
       for (unsigned trial = 0; trial < 3; ++trial) {
         constexpr const char *names[]{"Preview", "Thumbnail", "Icon"};
@@ -57,7 +57,7 @@ Scene design_preview(Archive &a, Str format, unsigned edge) {
             a.entries.contains("document/info"));
     prefix = meta + 12;
   }
-  for (unsigned trial = 0; trial != 2; ++trial) {
+  for (unsigned trial = first; trial != 2; ++trial) {
     bool small = (trial == 0) == (edge && edge <= (pro ? 96u : 256u));
     auto name =
         pro ? (small ? "QuickLook/Icon.tiff" : "QuickLook/Thumbnail.tiff")
@@ -83,8 +83,19 @@ Scene design_preview(Archive &a, Str format, unsigned edge) {
       geometry(info.width, info.height);
       Scene s{{format, info.width, info.height}};
       s.preview = true;
-      s.draw = [bytes = std::move(data)](unsigned, unsigned) {
-        return decode_tiff(bytes);
+      // A valid directory can describe a bad strip. Re-enter only once,
+      // using the other TIFF member, and keep both stream and memory
+      // thumbnails on the same path. No file is opened by name.
+      s.draw = [bytes = std::move(data), input = a.input, format, trial,
+                edge](unsigned, unsigned) {
+        try {
+          return decode_tiff(bytes);
+        } catch (const std::runtime_error &) {
+          if (trial)
+            throw;
+          Archive other(input);
+          return design_preview(other, format, edge, 1).draw(0, edge);
+        }
       };
       return s;
     } catch (const std::runtime_error &) {

@@ -42,7 +42,7 @@ struct State{
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INTERACTIVE,0));
     dispatch_queue_t auxiliary=dispatch_queue_create("cpv.tools",DISPATCH_QUEUE_SERIAL);
     std::shared_ptr<Media> media;
-    fs::path path;
+    fs::path path,launchFile;
     Frame front;
     unsigned turns{};
     double zoom{};
@@ -216,6 +216,7 @@ void did_launch(id,SEL,id){
     // launching. An open event handed to us by Finder can already be
     // running on the decode queue at this point.
     present_window();
+    ui().launchFile.clear();
 }
 void show(Frame next,bool reset){
     auto& s=ui();
@@ -670,7 +671,17 @@ void menus(){
 
 
 BOOL receive_file(id,SEL,id,id path){
-    open_file(utf8(path));return true;
+    // AppKit can deliver argv[1] again during finishLaunching. Replacing
+    // that same in-flight request queues a second decode behind the first.
+    // Only suppress this launch echo. A later open must re-read the file.
+    auto& s=ui();
+    fs::path file(utf8(path));
+    if(!s.launchFile.empty()){
+        bool duplicate=file==s.launchFile&&s.request.load()==1&&(s.busy||s.front.image);
+        s.launchFile.clear();
+        if(duplicate)return true;
+    }
+    open_file(std::move(file));return true;
 }
 void visibility(id,SEL,id){
     auto& s=ui();
@@ -706,7 +717,10 @@ void build(fs::path initial={}){
     auto& s=ui();
     s.app=send<id>(type("NSApplication"),"sharedApplication");
     // Start decoding while AppKit creates the window, controls and menus.
-    if(!initial.empty())open_file(std::move(initial));
+    if(!initial.empty()){
+        s.launchFile=initial;
+        open_file(std::move(initial));
+    }
     else post(s.worker,[]{
         // Pay the one-off colour space and CPU capability setup while
         // AppKit lays out its controls. No file I/O or benchmark work.
