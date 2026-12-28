@@ -172,11 +172,11 @@ Scene bpgSequence(B b) {
     struct Picture {
         std::array<B, 2> pps{};
         std::vector<B> slices;
-        unsigned started{};
+        unsigned started{},periods=1;
     };
     auto frames = std::make_shared<std::vector<Picture>>();
     std::array<B, 2> pps{};
-    unsigned complete = alpha ? 3 : 1;
+    unsigned complete = alpha ? 3 : 1, pending=0;
     for (unsigned n = 0; stream.left(); ++n) {
         if (n >= 65536 || stream.left() < 3)
             return poster;
@@ -191,6 +191,30 @@ Scene bpgSequence(B b) {
         U type = (nal[0] >> 1) & 63, layer = ((nal[0] & 1) << 5) | (nal[1] >> 3);
         if (layer > U(alpha))
             return poster;
+        if(type==39 && !layer){
+            // BPG prefix SEI 257 applies to the next colour frame only.
+            // Read the unescaped RBSP, including extended type and length.
+            if(nal.size()>(1u<<20))return poster;
+            auto unit=decode_hevc_nal(nal);
+            Cursor sei{unit.rbsp};
+            auto field=[&]{
+                U value=0;
+                for(;;){
+                    U n=sei.word(1);
+                    value+=n;
+                    if(n<255)return value;
+                }
+            };
+            while(sei.left()>1){
+                auto tag=field();
+                auto payload=sei.take(field());
+                if(tag==257){
+                    if(payload.size()!=2 || pending)return poster;
+                    pending=U(payload[0])*256+payload[1];
+                    if(!pending)return poster;
+                }
+            }
+        }
         if (type == 34)
             pps[layer] = nal;
         if (type > 31)
@@ -206,6 +230,10 @@ Scene bpgSequence(B b) {
             }
             if (frames->back().started & bit)
                 return poster;
+            if(!layer && pending){
+                frames->back().periods=pending;
+                pending=0;
+            }
             frames->back().started |= bit;
             frames->back().pps[layer] = pps[layer];
         }
@@ -216,10 +244,16 @@ Scene bpgSequence(B b) {
     if (frames->size() < 2 || frames->back().started != complete)
         return poster;
     Scene scene{header.info, unsigned(frames->size()), loops};
-    scene.delay = [num, den](unsigned i) {
-        auto ms = [=](uint64_t j) { return (j * num * 1000 + den / 2) / den; };
-        return unsigned(std::clamp<uint64_t>(ms(i + 1) - ms(i), 1, 3600000));
-    };
+    std::vector<unsigned> delays;
+    uint64_t carry=den/2;
+    for(const auto& pic:*frames){
+        const uint64_t ticks=uint64_t(num)*pic.periods;
+        const auto ms=ticks*1000+carry;
+        carry=ms%den;
+        delays.push_back(unsigned(std::clamp<uint64_t>(ms/den,1,3600000)));
+        scene.durationNS.push_back(std::clamp<uint64_t>((ticks*1000000000+den/2)/den,1000000,3600000000000ULL));
+    }
+    scene.delay=[delays=std::move(delays)](unsigned i){return delays.at(i);};
     scene.draw = [frames, b, dims, sps](unsigned i, unsigned edge) {
         if (!i)
             return decode_extra(b, edge);

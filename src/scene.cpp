@@ -257,6 +257,11 @@ static Scene mng(B b, bool single) {
         hz = be(header.data, 8);
         dimensions(w, h);
     }
+    struct Repeat { unsigned level,remaining; B body; };
+    std::vector<Repeat> repeats;
+    // Revisit bounded LOOP bodies in stream order. This keeps changes to
+    // object positions, frame boundaries and the fractional timer intact.
+    uint64_t revisited=0;
     std::vector<Frame> frames;
     bool end = false;
     unsigned count = 0;
@@ -265,12 +270,26 @@ static Scene mng(B b, bool single) {
         auto start = rest;
         auto c = take(rest);
         auto p = c.data;
+        if(!repeats.empty()){
+            revisited+=start.size()-rest.size();
+            require(revisited<=(256ull<<20));
+        }
         if (c.tag == "MEND") {
-            require(!single && p.empty());
+            require(!single && p.empty() && repeats.empty());
             end = true;
             break;
         }
-        if (c.tag == "TERM" && !single) {
+        if (c.tag=="LOOP" && !single){
+            require(p.size()==5 && repeats.size()<16 && (repeats.empty() || p[0]>repeats.back().level));
+            unsigned n=be(p,1);
+            require(n>0 && n<=4096);
+            repeats.push_back({p[0],n,rest});
+        }else if(c.tag=="ENDL" && !single){
+            require(p.size()==1 && !repeats.empty() && p[0]==repeats.back().level);
+            auto &loop=repeats.back();
+            if(--loop.remaining)rest=loop.body;
+            else repeats.pop_back();
+        }else if (c.tag == "TERM" && !single) {
             require(!p.empty());
             if (p[0] == 3) {
                 require(p.size() == 10);
@@ -281,12 +300,12 @@ static Scene mng(B b, bool single) {
                 require(p[0] == 0);
         } else if (c.tag == "FRAM" && !single) {
             firstLayer=true;
+            delay=defaultDelay;
             if (p.empty())
                 continue;
             require(p[0] <= 4);
             if (p[0])
                 mode = p[0];
-            delay = defaultDelay;
             if (p.size() > 1) {
                 auto k = text(p).find(char(0), 1);
                 require(k != S::npos && p.size() >= k + 5);
@@ -296,7 +315,8 @@ static Scene mng(B b, bool single) {
                 if (p[k + 1] == 2)
                     defaultDelay = delay;
             }
-        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN" || c.tag=="SHOW")){
+        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN" || c.tag=="SHOW" ||
+                    (c.tag=="DEFI" && p.size()>=3 && p[2]==1))){
             // Stop before object manipulation we cannot represent. Retain
             // only complete independent PNG/JNG layers. Check every chunk
             // boundary and CRC through MEND, without treating it as a loop.
@@ -314,11 +334,12 @@ static Scene mng(B b, bool single) {
             object = unsigned(p[0]) * 256 + p[1];
             x = p.size() >= 12 ? int(be(p, 4)) : 0;
             y = p.size() >= 12 ? int(be(p, 8)) : 0;
+            require(x>=-65536 && x<=65536 && y>=-65536 && y<=65536);
         } else if (c.tag == "MOVE" && !single) {
             require(p.size() == 13 && p[4] <= 1 && be(p, 0) == object * 65537);
             auto move = [&](int origin, size_t off) {
                 auto a = int64_t(int32_t(be(p, off))) + (p[4] ? origin : 0);
-                require(a >= 0 && a <= 65536);
+                require(a >= -65536 && a <= 65536);
                 return int(a);
             };
             x = move(x, 5);
@@ -334,7 +355,7 @@ static Scene mng(B b, bool single) {
                 w = fw;
                 h = fh;
             }
-            require(frames.size() < 4096 && x >= 0 && y >= 0 && unsigned(x) + fw <= w && unsigned(y) + fh <= h);
+            require(frames.size() < 4096);
             for (;;) {
                 require(++count <= 65536);
                 auto item = take(rest);
@@ -376,7 +397,7 @@ static Scene mng(B b, bool single) {
     auto list = std::make_shared<std::vector<Frame>>(std::move(frames));
     s.delay = [list,ends](unsigned i) { return list->at(ends.at(i)).delay; };
     bool overlays = ends.size()!=list->size() || std::any_of(list->begin(), list->end(), [=](const Frame &f) {
-        return !f.clear && (be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
+        return !f.clear && (f.x || f.y || be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
                             f.stream[17] == 4 || f.stream[17] == 6 || f.stream[17] == 3);
     });
     s.draw = [list, ends=std::move(ends), w, h, overlays, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
@@ -394,7 +415,7 @@ static Scene mng(B b, bool single) {
             auto index = next;
             auto &f = list->at(index);
             auto background = f.background;
-            bool whole = be(f.stream, 8) == w && be(f.stream, 12) == h;
+            bool whole = !f.x && !f.y && be(f.stream, 8) == w && be(f.stream, 12) == h;
             Image im;
             if (f.jpeg)
                 im = jng(f.stream, whole ? reduced : 0);
@@ -408,7 +429,6 @@ static Scene mng(B b, bool single) {
             if (whole && (!overlays || !index || f.clear) && !background[3]) {
                 result = std::move(im);
             } else {
-                require(im.width + unsigned(f.x) <= w && im.height + unsigned(f.y) <= h);
                 if (!f.clear && previous.width)
                     result = std::move(previous);
                 else {
@@ -417,10 +437,14 @@ static Scene mng(B b, bool single) {
                         for (size_t j = 0; j < result.pixels.size(); j += 4)
                             std::memcpy(result.pixels.data() + j, background.data(), 4);
                 }
-                for (unsigned y = 0; y < im.height; y++) {
-                    auto dst = result.pixels.data() + 4 * ((y + f.y) * w + f.x);
-                    auto src = im.pixels.data() + 4 * y * im.width;
-                    for (unsigned x = 0; x < im.width; ++x, src += 4, dst += 4) {
+                // DEFI and MOVE are signed. Intersect in image coordinates
+                // before forming either pointer, even for off-canvas objects.
+                const int left=std::max(0,-f.x),right=std::min(int(im.width),int(w)-f.x);
+                const int bottom=std::min(int(im.height),int(h)-f.y);
+                for (int y=std::max(0,-f.y);left<right && y<bottom;++y) {
+                    auto dst=result.pixels.data()+4*(size_t(y+f.y)*w+(left+f.x));
+                    auto src=im.pixels.data()+4*(size_t(y)*im.width+left);
+                    for (int x=left;x<right;++x,src+=4,dst+=4) {
                         if(!src[3])continue;
                         if(src[3]==255 || !dst[3]){std::memcpy(dst,src,4);continue;}
                         unsigned a = 255 * src[3], b = (255 - src[3]) * dst[3], sum = a + b;
@@ -522,7 +546,7 @@ Scene parse_scene(SceneBytes b) {
             return im;
         };
         auto a = text(*xml);
-        if (a.find("<animate") != S::npos || a.find("@keyframes") != S::npos)
+        if (a.find("<animate") != S::npos || a.find("<set ")!=S::npos || a.find("@keyframes") != S::npos)
             s.frames = 0xffffffffu;
         if(s.frames>1)
             s.present=[xml,active=s.svgActive,assets=SvgAssets{},last=0u](unsigned i,Image& im)mutable{
