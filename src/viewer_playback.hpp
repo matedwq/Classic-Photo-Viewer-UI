@@ -22,6 +22,15 @@ auto frame_deadline(std::chrono::time_point<Clock,D> previous,
     if(now-target>=duration)return now+duration;
     return decltype(target){now};
 }
+// Reserve at most 32 MiB of queued BGRA surfaces, including in-flight
+// preparation. Keep slow timelines close to the displayed frame.
+constexpr unsigned lookahead_frames(unsigned w,unsigned h,std::uint64_t delayNS) noexcept{
+    const auto pixels=std::uint64_t(w)*h;
+    if(!pixels||delayNS>500000000)return 0;
+    const auto slots=(8u*1024*1024)/pixels;
+    const unsigned target=delayNS<=50000000?3:delayNS<=100000000?2:1;
+    return slots<target?unsigned(slots):target;
+}
 class ViewerPlayback {
     std::variant<cpv::ApngPlayback,cpv::GifPlayback,cpv::WebpPlayback,cpv::JxlPlayback,cpv::AvifPlayback,cpv::HeifPlayback,cpv::SvgPlayback,cpv::ScenePlayback> model_;
 public:
