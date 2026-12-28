@@ -3,6 +3,7 @@
 // --artwork also reports the viewer's representation before the six triples.
 // Times include the checksum. Use the platform benchmarks for comparisons.
 #include "image_decode.hpp"
+#include "apng_playback.hpp"
 #include "scene.hpp"
 #include "thumbnail_decode.hpp"
 #include <chrono>
@@ -62,7 +63,8 @@ int main(int argc,char** argv) {
     using namespace cpv;
     const bool large=argc==2&&std::strcmp(argv[1],"--large-flat-stream")==0;
     const bool artwork=argc==2&&std::strcmp(argv[1],"--artwork")==0;
-    const bool compare=artwork||(argc==2&&std::strcmp(argv[1],"--compare-memory")==0);
+    const bool motion=argc==2&&std::strcmp(argv[1],"--motion")==0;
+    const bool compare=motion||artwork||(argc==2&&std::strcmp(argv[1],"--compare-memory")==0);
     if(argc!=1&&!large&&!compare)return 2;
     ThumbnailLimits limits;
     limits.large_flat_stream=large;
@@ -90,6 +92,11 @@ int main(int argc,char** argv) {
                 image=decode_for_viewer(bytes,preview,nullptr,nullptr,&merged);
                 std::cout<<(preview?"preview":merged?"merged":"image")<<' ';
             }
+        }else if(motion&&has_apng_control(bytes)){
+            bool recovered=false;
+            ApngPlayback player(prepare_apng_viewer(bytes,recovered));
+            if(recovered)throw std::runtime_error("partial APNG");
+            image=player.image();
         }else image=decode_image(bytes);
         std::cout<<image.width<<"x"<<image.height<<' '<<hash(image)<<' '<<elapsed(start);
     } catch (const std::exception&) {

@@ -57,10 +57,10 @@ int main()try{
     if(bytes[0]=='G')verify([&]{return GifPlayback(decode_gif(bytes));});
     else if(bytes[0]==137)verify([&]{
         bool recovered=false;
-        auto png=decode_apng_for_display(bytes,recovered);
+        auto png=decode_policy.scalar?decode_apng_for_display(bytes,recovered):prepare_apng_viewer(bytes,recovered);
         return ApngPlayback(std::move(png));
     });
-    else verify([&]{return WebpPlayback(prepare_webp_playback(bytes));});
+    else verify([&]{return WebpPlayback(decode_policy.scalar?prepare_webp_playback(bytes):prepare_webp_viewer(std::vector<std::uint8_t>(bytes)));});
     return 0;
 }catch(const std::logic_error& e){
     std::cerr<<e.what()<<'\n';return 3;
