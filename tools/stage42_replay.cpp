@@ -1,5 +1,6 @@
 // Feed one verified corpus file via stdin. The six triples are display and
 // 96, 128, 256, 512 and 1024 px thumbnails (geometry, BGRA checksum, µs).
+// --artwork also reports the viewer's representation before the six triples.
 // Times include the checksum. Use the platform benchmarks for comparisons.
 #include "image_decode.hpp"
 #include "scene.hpp"
@@ -60,7 +61,8 @@ template <class T> auto hash(const T &image) {
 int main(int argc,char** argv) {
     using namespace cpv;
     const bool large=argc==2&&std::strcmp(argv[1],"--large-flat-stream")==0;
-    const bool compare=argc==2&&std::strcmp(argv[1],"--compare-memory")==0;
+    const bool artwork=argc==2&&std::strcmp(argv[1],"--artwork")==0;
+    const bool compare=artwork||(argc==2&&std::strcmp(argv[1],"--compare-memory")==0);
     if(argc!=1&&!large&&!compare)return 2;
     ThumbnailLimits limits;
     limits.large_flat_stream=large;
@@ -77,9 +79,21 @@ int main(int argc,char** argv) {
     bool ok=true;
     auto start=Clock::now();
     try {
-        auto image=decode_image(bytes);
+        Image image;
+        if(artwork){
+            if(scene_signature(bytes)){
+                ScenePlayback p(bytes);
+                image=p.take_still();
+                std::cout<<(p.saved_composite()?"merged":p.preview()?"preview":"layers")<<' ';
+            }else{
+                bool preview=false,merged=false;
+                image=decode_for_viewer(bytes,preview,nullptr,nullptr,&merged);
+                std::cout<<(preview?"preview":merged?"merged":"image")<<' ';
+            }
+        }else image=decode_image(bytes);
         std::cout<<image.width<<"x"<<image.height<<' '<<hash(image)<<' '<<elapsed(start);
     } catch (const std::exception&) {
+        if(artwork)std::cout<<"fail ";
         std::cout<<"- - -";
         ok=false;
     }
