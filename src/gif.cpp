@@ -29,6 +29,10 @@ Bytes subblocks(Cursor& c){
     const auto blocks=(c.p-start)/256;
     if(blocks>pack::limit/255)bad();
     if(blocks){
+        // Reserve the checked short tail before copying. A final one-byte
+        // block no longer doubles a multi-megabyte temporary allocation.
+        const auto tail=c.p<c.b.size()?c.b[c.p]:0u;
+        out.reserve(blocks*255+std::min<std::size_t>(tail,pack::limit-blocks*255));
         out.resize(blocks*255);
         for(std::size_t i=0;i<blocks;++i)
             std::memcpy(out.data()+255*i,c.b.data()+start+256*i+1,255);
@@ -202,7 +206,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true){
                 }
             };
             if(!(flags&64)&&!indexed&&colors.size()==256){
-                gif_detail::expand(indices.data(),f.image.pixels.data(),count,colors);
+                gif_detail::expand_rows(indices.data(),f.image.pixels.data(),count,w,colors);
                 i=count;
             }else if(flags&64){
                 constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};

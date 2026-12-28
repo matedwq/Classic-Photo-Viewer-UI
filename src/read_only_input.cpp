@@ -37,7 +37,7 @@ class AdjacentReader {
         BY_HANDLE_FILE_INFORMATION info{};
         if(file.h==INVALID_HANDLE_VALUE||GetFileType(file.h)!=FILE_TYPE_DISK||
            !GetFileInformationByHandle(file.h,&info)||(info.dwFileAttributes&(skip|FILE_ATTRIBUTE_DIRECTORY)))return;
-        auto left=std::min<std::uint64_t>(detail::pair(info.nFileSizeHigh,info.nFileSizeLow),16u<<20);
+        auto left=std::min<std::uint64_t>(detail::pair(info.nFileSizeHigh,info.nFileSizeLow),4u<<20);
         scratch.resize(chunk);
         while(left&&!stop.stop_requested()&&epoch_==ticket){
             DWORD got=0;

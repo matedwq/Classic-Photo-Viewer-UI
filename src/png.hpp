@@ -14,12 +14,12 @@ struct PngDisplay{Image image;bool partial;bool embedded=false;};
 PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
 // APNG validates the source chunks and supplies the concatenated frame
 // stream separately. The small PNG envelope contains a single empty IDAT.
-Image decode_png_frame(std::span<const std::uint8_t> envelope,std::span<const std::uint8_t> stream);
+using PngRow=std::function<void(std::span<const std::uint8_t>)>;
+Image decode_png_frame(std::span<const std::uint8_t> envelope,std::span<const std::uint8_t> stream,const PngRow* rows=nullptr);
 // Decode only the independently encoded APNG poster, without later frames.
 Image decode_apng_default(std::span<const std::uint8_t> bytes);
 // Strict non-interlaced BGRA scanlines. The consumer must discard all
 // rows on failure, including a final checksum error.
-using PngRow=std::function<void(std::span<const std::uint8_t>)>;
 void png_rows(std::span<const std::uint8_t> bytes,const PngRow& consume);
 // Deliver unfiltered RGB/RGBA directly when no colour or transparency
 // conversion is required. Otherwise use the ordinary BGRA consumer.

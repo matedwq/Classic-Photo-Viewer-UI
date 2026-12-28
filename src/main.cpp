@@ -221,6 +221,19 @@ bool animationSuspended=false;
 using cpv::ViewerPlayback;
 std::unique_ptr<ViewerPlayback> animation;
 unsigned animationTurns=0;
+// Immutable replacement frames stay owned by the active player. Painting
+// and rotation are synchronous on the UI thread. No borrowed pointer is
+// retained across an advance or a file change.
+const std::vector<std::uint8_t>& displayPixels() noexcept{
+    if(animation&&image.pixels.empty()&&animation->immutable_frame())
+        return animation->image().pixels;
+    return image.pixels;
+}
+cpv::Image initialFrame(const ViewerPlayback& player,bool single){
+    const auto& frame=player.image();
+    if(!single&&player.immutable_frame())return {frame.width,frame.height,{}};
+    return frame;
+}
 cpv::zoom_model::Point pan{};
 POINT lastMouse{};
 int dpi=96;
@@ -512,8 +525,17 @@ void advanceAnimation(HWND hwnd){
     if(!animation)return;
     try{
         if(!animation->advance())return;
-        auto next=oriented(animation->image(),animationTurns);
-        resetAlphaDisplay();imageHasAlpha=hasTransparency(next);image=std::move(next);
+        const auto& frame=animation->image();
+        if(animationTurns)image=oriented(frame,animationTurns);
+        else if(animation->immutable_frame())image={frame.width,frame.height,{}};
+        else{
+            // Keep a snapshot when the next decode may mutate its canvas.
+            image.pixels=frame.pixels;
+            image.width=frame.width;image.height=frame.height;
+        }
+        imageHasAlpha=hasTransparency(frame);
+        if(!imageHasAlpha||alphaDisplay.capacity()>(16u<<20))resetAlphaDisplay();
+        else alphaDisplay.clear();
         using namespace std::chrono;
         const auto now=AnimationClock::now();
         animationDeadline=cpv::frame_deadline(animationDeadline,now,nanoseconds(animation->presentation_ns()));
@@ -869,10 +891,10 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 else {pending=std::make_unique<ViewerPlayback>(std::move(j));next=pending->image();}
             }else if(cpv::has_apng_control(data)){
                 try{
-                    auto animation=cpv::decode_apng_for_display(data,partialPng);
+                    auto animation=cpv::prepare_apng_viewer(data,partialPng);
                     const bool single=animation.frames.size()==1;
                     pending=std::make_unique<ViewerPlayback>(std::move(animation));
-                    next=pending->image();
+                    next=initialFrame(*pending,single);
                     if(single)pending.reset();
                 }
                 catch(const std::runtime_error&){pending.reset();partialPng=false;next=cpv::decode_apng_default(data);apngPoster=true;}
@@ -883,7 +905,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if(cpv::has_gif_signature(data)){
                 try{
                     auto gif=cpv::decode_gif_for_display(data,partialGif);
-                    pending=std::make_unique<ViewerPlayback>(std::move(gif));next=pending->image();
+                    pending=std::make_unique<ViewerPlayback>(std::move(gif));next=initialFrame(*pending,pending->finished());
                     if(pending->finished())pending.reset();
                 }catch(const std::runtime_error&){
                     // Explicit open keeps inspection and navigation available.
@@ -894,9 +916,9 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }else if(cpv::has_webp_signature(data)){
                 const auto c=cpv::parse_webp_for_display(data,true);
                 if(c.animated){
-                    auto decoded=cpv::prepare_webp_playback(std::move(data));
+                    auto decoded=cpv::prepare_webp_viewer(std::move(data));
                     partialWebp=decoded.partial;
-                    pending=std::make_unique<ViewerPlayback>(std::move(decoded));next=pending->image();
+                    pending=std::make_unique<ViewerPlayback>(std::move(decoded));next=initialFrame(*pending,pending->finished());
                     if(pending->finished())pending.reset();
                 }else next=cpv::decode_webp_still_for_display(data,c.frames.front(),partialWebp);
             }else if(cpv::hdr_signature(data)){
@@ -927,7 +949,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
             (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":heifBase?L" [HEIF base layer / preview] - ":partialAvif?L" [Partial AVIF] - ":basePreview?L" [AVIF base layer / overview] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              partialTiff?L" [Partial TIFF] - ":partialBmp?L" [Partial BMP] - ":documentPreview?L" [Document preview] - ":savedComposite?L" [Saved composite] - ":partialJpeg?L" [Partial JPEG] - ":reducedJpeg?L" [JPEG overview] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
-        const bool transparent=hasTransparency(next);
+        const bool transparent=hasTransparency(pending?pending->image():next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;
         if(pending&&!timer)throw std::runtime_error("Animation timer");
         // No state changes until decoding, title, first frame and timer succeed.
@@ -1109,13 +1131,14 @@ void scale(HWND hwnd,double factor,std::optional<cpv::zoom_model::Point> cursor=
 void rotate(HWND hwnd,bool clockwise) {
     if(!image.width) return;
     try {
-        cpv::Image out{image.height,image.width,std::vector<std::uint8_t>(image.pixels.size())};
+        const auto& pixels=displayPixels();
+        cpv::Image out{image.height,image.width,std::vector<std::uint8_t>(pixels.size())};
         for(std::uint32_t y=0;y<image.height;++y) for(std::uint32_t x=0;x<image.width;++x) {
             auto nx=clockwise?image.height-1-y:y;
             auto ny=clockwise?x:image.width-1-x;
             auto from=(std::size_t(y)*image.width+x)*4;
             auto to=(std::size_t(ny)*out.width+nx)*4;
-            std::copy_n(image.pixels.data()+from,4,out.pixels.data()+to);
+            std::copy_n(pixels.data()+from,4,out.pixels.data()+to);
         }
         if(document.width||document.vector||document.book){
             document.turns=(document.turns+(clockwise?1u:3u))%4;
@@ -1203,12 +1226,13 @@ void paintPhoto(HWND hwnd, HDC dc, RECT view, cpv::zoom_model::Rect photo) {
         (document.vector || document.scan || document.reduced()) && w > int(image.width) && h > int(image.height);
     SetStretchBltMode(dc, refine ? COLORONCOLOR : HALFTONE);
     SetBrushOrgEx(dc, 0, 0, nullptr);
-    const auto *display = image.pixels.data();
+    const auto& pixels=displayPixels();
+    const auto *display = pixels.data();
     if (imageHasAlpha) {
         try {
             if (alphaDisplay.empty() || alphaDisplayFull != full) {
-                alphaDisplay.resize(image.pixels.size());
-                cpv::pixel_ops::convert(image.pixels.data(), alphaDisplay.data(), image.pixels.size() / 4,
+                alphaDisplay.resize(pixels.size());
+                cpv::pixel_ops::convert(pixels.data(), alphaDisplay.data(), pixels.size() / 4,
                                         full ? cpv::pixel_ops::Op::black_canvas : cpv::pixel_ops::Op::white_canvas);
                 alphaDisplayFull = full;
             }
@@ -2447,7 +2471,7 @@ int readOnlyProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl=
             if(!check(fs::path(current)==mixedJpeg,tiff?"TIFF slideshow JPEG advance":"PNG slideshow JPEG advance"))return 70;
         }
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
-        if(!check(fs::path(current)==first&&image.pixels==original,"slideshow wrap"))return 63;
+        if(!check(fs::path(current)==first&&displayPixels()==original,"slideshow wrap"))return 63;
         SendMessageW(hwnd,WM_COMMAND,CmdExitFullscreen,0);
         if(!check(!full&&!slideshow&&!slideTimer,"slideshow stop"))return 64;
         log<<"Read-only operation probe PASS; external snapshot comparison follows after process exit\n";
@@ -2461,7 +2485,7 @@ int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         const auto first=dir/L"01.png",last=dir/L"03.PNG",bad=dir/L"02.png",mixed=dir/L"04.bmp";
         if(acl)check(verifyFixtureAccess(dir,true,log,false,true),"ACL denied handles");
         check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0,"open first animation");
-        auto initial=image.pixels;auto old=animationTimer;
+        auto initial=displayPixels();auto old=animationTimer;
         // Actual delivery of one frame timer, not just a synthetic message.
         const auto start=GetTickCount64();bool delivered=false;MSG msg{};
         while(GetTickCount64()-start<3000){
@@ -2471,17 +2495,17 @@ int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
             }else Sleep(1);
         }
         check(delivered&&animation->index()==1&&animationTimer&&animationTimer!=old,"real WM_TIMER advance");
-        auto second=image.pixels;
+        auto second=displayPixels();
         SendMessageW(hwnd,WM_TIMER,old,0);
-        check(animation->index()==1&&image.pixels==second,"stale animation timer ignored");
+        check(animation->index()==1&&displayPixels()==second,"stale animation timer ignored");
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);
         check(image.width==5&&image.height==7&&animationTurns==1,"rotate animation");
         auto timer=animationTimer;
         check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&animationTurns==1,"failed load preserves animation");
         SendMessageW(hwnd,WM_TIMER,timer,0);
-        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
+        check(animation->index()==0&&animation->completed_plays()==1&&displayPixels()==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
         SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
-        check(image.pixels==initial&&animationTurns==0,"inverse rotation");
+        check(displayPixels()==initial&&animationTurns==0,"inverse rotation");
         for(unsigned i=0;i<4;++i){check(animationTimer!=0,"finite loop timer");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
         check(animation->finished()&&!animationTimer&&animation->index()==1,"finite playback retains final frame");
         check(navigate(hwnd,1,true)&&fs::path(current)==last&&animation&&animationTimer,"skip corrupt, navigate APNG");
@@ -2491,8 +2515,8 @@ int apngGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(setFull(hwnd,false)&&!full,"exit fullscreen");
         timer=animationTimer;
         check(navigate(hwnd,1,true)&&fs::path(current)==mixed&&!animation&&!animationTimer,"navigate static cancels animation");
-        auto bmp=image.pixels;SendMessageW(hwnd,WM_TIMER,timer,0);
-        check(image.pixels==bmp,"old timer cannot change static image");
+        auto bmp=displayPixels();SendMessageW(hwnd,WM_TIMER,timer,0);
+        check(displayPixels()==bmp,"old timer cannot change static image");
         check(navigate(hwnd,-1,true)&&animation&&animationTimer,"navigate back starts animation");
         check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
         SendMessageW(hwnd,WM_TIMER,slideTimer,0);
@@ -2529,7 +2553,7 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         if(acl)check(verifyFixtureAccess(dir,true,log,false,false,true),"ACL denied handles");
         check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
         check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&image.width==9&&image.height==7&&imageHasAlpha,"open transparent infinite GIF");
-        const auto initial=image.pixels;auto old=animationTimer;
+        const auto initial=displayPixels();auto old=animationTimer;
         const auto start=GetTickCount64();bool delivered=false;MSG msg{};
         while(GetTickCount64()-start<3000){
             if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
@@ -2538,18 +2562,18 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
             }else Sleep(1);
         }
         check(delivered&&animation->index()==1&&animationTimer!=old&&animationTimer,"real WM_TIMER advance");
-        const auto second=image.pixels;SendMessageW(hwnd,WM_TIMER,old,0);
-        check(animation->index()==1&&image.pixels==second,"stale timer ignored");
+        const auto second=displayPixels();SendMessageW(hwnd,WM_TIMER,old,0);
+        check(animation->index()==1&&displayPixels()==second,"stale timer ignored");
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);
         check(image.width==7&&image.height==9&&animationTurns==1,"rotate animated GIF");
-        const auto preserved=image.pixels;const auto timer=animationTimer;
-        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&image.pixels==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
+        const auto preserved=displayPixels();const auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&displayPixels()==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
         for(unsigned i=0;i<3;++i){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
-        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
+        check(animation->index()==0&&animation->completed_plays()==1&&displayPixels()==oriented(animation->image(),1).pixels,"loop reset preserves rotation");
         SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
-        check(image.pixels==initial&&animationTurns==0,"inverse rotation");
+        check(displayPixels()==initial&&animationTurns==0,"inverse rotation");
         for(unsigned i=0;i<8;++i){check(animationTimer!=0,"repeat timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
-        check(animation->completed_plays()==3&&animation->index()==0&&image.pixels==initial&&!animation->finished(),"infinite GIF continues cycling");
+        check(animation->completed_plays()==3&&animation->index()==0&&displayPixels()==initial&&!animation->finished(),"infinite GIF continues cycling");
         // Longer sequence of real Windows timer events: no synthetic advancement.
         const auto longStart=GetTickCount64();unsigned longEvents=0;
         while(longEvents<40&&GetTickCount64()-longStart<12000){
@@ -2561,11 +2585,11 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         }
         const auto longElapsed=GetTickCount64()-longStart;
         log<<"GIF real timer 10 infinite plays: nominal_ms=2400 elapsed_ms="<<longElapsed<<" events="<<longEvents<<std::endl;
-        check(longEvents==40&&animation&&animationTimer&&animation->completed_plays()==13&&animation->index()==0&&image.pixels==initial,"10 real infinite plays exact");
+        check(longEvents==40&&animation&&animationTimer&&animation->completed_plays()==13&&animation->index()==0&&displayPixels()==initial,"10 real infinite plays exact");
         check(longElapsed>=2200&&longElapsed<=10000,"long timer duration");
         // Binary-alpha paint at actual size: test both normal and full screen.
         auto verifyGifPaint=[&](){
-            const auto before=image.pixels;
+            const auto before=displayPixels();
             SendMessageW(hwnd,WM_COMMAND,Actual,0);
             RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
             if(client.right<9||client.bottom<7||v.bottom<7||zoom!=1.0||pan.x||pan.y)return false;
@@ -2583,7 +2607,7 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
                 for(unsigned k=0;k<3;++k)if(captured.pixels[to+k]!=(alpha?before[from+k]:bg[k]))return false;
             }
             SendMessageW(hwnd,WM_COMMAND,Fit,0);
-            return transparent&&opaque&&image.pixels==before;
+            return transparent&&opaque&&displayPixels()==before;
         };
         check(verifyGifPaint(),"GIF alpha normal exact");
         check(setFull(hwnd,true)&&full&&verifyGifPaint(),"GIF alpha fullscreen exact");
@@ -2612,7 +2636,7 @@ int gifGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==0,"old APNG timer ignored");
         for(unsigned i=0;i<4;++i){check(animationTimer!=0,"once timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
         check(animation->finished()&&!animationTimer&&animation->completed_plays()==1&&animation->index()==3,"no loop extension plays once");
-        check(load(hwnd,first.wstring(),true)&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets GIF");
+        check(load(hwnd,first.wstring(),true)&&animationTimer&&animation->index()==0&&displayPixels()==initial,"reopen resets GIF");
         check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
         old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         check(fs::path(current)==finite&&animationTimer&&animationTimer!=old&&animation->index()==0&&slideshow,"slideshow replaces GIF");
@@ -2631,7 +2655,7 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check((GetFileAttributesW(first.c_str())&FILE_ATTRIBUTE_READONLY)!=0,"read-only attribute");
         check(supportedExtension(finite.wstring()),"uppercase extension");
         check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.width==6&&image.height==4&&imageHasAlpha,"open transparent infinite WebP");
-        const auto initial=image.pixels;auto old=animationTimer;
+        const auto initial=displayPixels();auto old=animationTimer;
         const auto start=GetTickCount64();bool delivered=false;MSG msg{};
         while(GetTickCount64()-start<3000){
             if(PeekMessageW(&msg,hwnd,WM_TIMER,WM_TIMER,PM_REMOVE)){
@@ -2640,18 +2664,18 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
             }else Sleep(1);
         }
         check(delivered&&animation->index()==1&&animationTimer&&animationTimer!=old,"real WM_TIMER advance");
-        const auto second=image.pixels;check(second!=initial,"changed canvas");
-        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==1&&image.pixels==second,"stale timer ignored");
+        const auto second=displayPixels();check(second!=initial,"changed canvas");
+        SendMessageW(hwnd,WM_TIMER,old,0);check(animation->index()==1&&displayPixels()==second,"stale timer ignored");
         SendMessageW(hwnd,WM_COMMAND,Rotate,0);check(image.width==4&&image.height==6&&animationTurns==1,"rotate animated WebP");
-        const auto preserved=image.pixels;const auto timer=animationTimer;
-        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&image.pixels==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
+        const auto preserved=displayPixels();const auto timer=animationTimer;
+        check(!load(hwnd,bad.wstring(),true)&&animationTimer==timer&&displayPixels()==preserved&&animationTurns==1&&fs::path(current)==first,"failed load preserves animation");
         SendMessageW(hwnd,WM_TIMER,animationTimer,0);
         SendMessageW(hwnd,WM_COMMAND,RotateBack,0);
-        check(animation->index()==0&&animation->completed_plays()==1&&image.pixels==initial&&animationTurns==0,"loop reset and inverse rotation");
+        check(animation->index()==0&&animation->completed_plays()==1&&displayPixels()==initial&&animationTurns==0,"loop reset and inverse rotation");
         for(unsigned j=0;j<6;++j){check(animationTimer!=0,"infinite timer active");SendMessageW(hwnd,WM_TIMER,animationTimer,0);}
-        check(animation->index()==0&&animation->completed_plays()==4&&image.pixels==initial&&!animation->finished(),"infinite repeated canvases");
+        check(animation->index()==0&&animation->completed_plays()==4&&displayPixels()==initial&&!animation->finished(),"infinite repeated canvases");
         auto verifyWebpPaint=[&](){
-            const auto before=image.pixels;const unsigned w=image.width,h=image.height;
+            const auto before=displayPixels();const unsigned w=image.width,h=image.height;
             SendMessageW(hwnd,WM_COMMAND,Actual,0);
             RECT client{};GetClientRect(hwnd,&client);auto v=viewRect(hwnd);
             if(client.right<int(w)||client.bottom<int(h)||v.bottom<int(h)||zoom!=1.0||pan.x||pan.y)return false;
@@ -2670,7 +2694,7 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
                 }
             }
             SendMessageW(hwnd,WM_COMMAND,Fit,0);
-            return partial&&image.pixels==before;
+            return partial&&displayPixels()==before;
         };
         check(verifyWebpPaint(),"animated alpha normal exact");
         check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"animated alpha fullscreen exact");
@@ -2691,13 +2715,13 @@ int webpGuiProbe(HWND hwnd,const fs::path& dir,const fs::path& report,bool acl){
         check(setFull(hwnd,false)&&!full,"exit fullscreen");
         check(navigate(hwnd,1,true)&&fs::path(current)==bmp&&!animation&&!animationTimer,"WebP to BMP");
         check(navigate(hwnd,1,true)&&fs::path(current)==still&&!animation&&!animationTimer&&image.width==2&&image.height==2&&imageHasAlpha,"static alpha WebP");
-        check(image.pixels==std::vector<std::uint8_t>({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}),"static BGRA exact");
+        check(displayPixels()==std::vector<std::uint8_t>({10,20,30,128,10,20,30,128,10,20,30,128,10,20,30,128}),"static BGRA exact");
         check(verifyWebpPaint(),"static alpha normal exact");
         check(setFull(hwnd,true)&&full&&verifyWebpPaint(),"static alpha fullscreen exact");
         check(setFull(hwnd,false)&&!full,"leave static fullscreen");
         check(navigate(hwnd,1,true)&&fs::path(current)==single&&!animation&&!animationTimer&&image.width==6&&image.height==4,"single ANMF static");
         check(navigate(hwnd,1,true)&&fs::path(current)==gif&&!animation&&!animationTimer,"WebP to static GIF");
-        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&image.pixels==initial,"reopen resets");
+        check(load(hwnd,first.wstring(),true)&&animation&&animationTimer&&animation->index()==0&&displayPixels()==initial,"reopen resets");
         check(startSlide(hwnd)&&slideTimer&&slideTimer!=animationTimer,"independent slideshow timer");
         old=animationTimer;SendMessageW(hwnd,WM_TIMER,slideTimer,0);
         check(fs::path(current)==finite&&animation&&animationTimer&&animationTimer!=old&&animation->index()==0&&slideshow,"slideshow replaces WebP");

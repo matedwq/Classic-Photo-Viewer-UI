@@ -3,7 +3,7 @@
 #include <utility>
 #include "heif_parallel.hpp"
 namespace cpv {
-static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,std::vector<std::uint8_t>* owned=nullptr){
+static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,std::vector<std::uint8_t>* owned=nullptr,bool compact=false){
     auto parsed=streaming?parse_webp_for_display(bytes,true):parse_webp(bytes);
     if(!parsed.animated||parsed.frames.empty())throw std::runtime_error("WebP animation required");
     constexpr std::uint64_t budget=128u*1024u*1024u;
@@ -30,10 +30,16 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         }
         return out;
     }
+    compact=compact&&!parsed.partial&&retained>=(24u<<20)&&parsed.frames.size()>=4&&
+        std::all_of(parsed.frames.begin(),parsed.frames.end(),[&](const auto& f){
+            return !f.x&&!f.y&&f.width==parsed.width&&f.height==parsed.height&&
+                   (f.no_blend||!f.alpha_hint);
+        });
     auto decode=[&](std::size_t i){
         const auto& f=parsed.frames[i];
         out.frames[i]={decode_webp_frame(bytes,f),f.x,f.y,f.duration_ms,
                        f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+        if(compact&&i)out.frames[i].rows.pack(out.frames[i].image);
     };
     if(parsed.partial){
         // The last complete ANMF range may itself contain damaged entropy.
@@ -64,7 +70,7 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         // the sequence even if a later worker has already produced pixels.
         if(!streaming||out.frames.front().image.pixels.empty())throw;
         auto stop=std::find_if(out.frames.begin(),out.frames.end(),
-            [](const auto& f){return f.image.pixels.empty();});
+            [](const auto& f){return f.image.pixels.empty()&&!f.rows.matches(f.image);});
         if(stop==out.frames.end())throw;
         out.frames.erase(stop,out.frames.end());
         out.partial=true;
@@ -74,5 +80,6 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
 }
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes){return prepare(bytes,true);}
 WebpAnimation prepare_webp_playback(std::vector<std::uint8_t>&& bytes){return prepare(bytes,true,&bytes);}
+WebpAnimation prepare_webp_viewer(std::vector<std::uint8_t>&& bytes){return prepare(bytes,true,&bytes,true);}
 WebpAnimation decode_webp_animation(std::span<const std::uint8_t> bytes){return prepare(bytes,false);}
 }

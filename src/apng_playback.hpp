@@ -8,8 +8,12 @@ class ApngPlayback {
 public:
     explicit ApngPlayback(Apng animation);
     // Only full retained replacements survive an advance unchanged.
-    bool immutable_frame() const noexcept{return !canvas_;}
-    const Image& image() const noexcept{return canvas_?canvas_->image():animation_.frames[index_].image;}
+    bool immutable_frame() const noexcept{return !canvas_&&!animation_.frames[index_].image.pixels.empty();}
+    const Image& image() const noexcept{
+        if(canvas_)return canvas_->image();
+        const auto& frame=animation_.frames[index_].image;
+        return frame.pixels.empty()?expanded_:frame;
+    }
     std::size_t index() const noexcept{return index_;}
     std::uint64_t completed_plays() const noexcept{return completed_;}
     bool finished() const noexcept{return finished_;}
@@ -25,6 +29,7 @@ public:
 private:
     Apng animation_;
     std::optional<ApngCanvas> canvas_;
+    Image expanded_;
     std::size_t index_{};
     std::uint64_t completed_{};
     bool finished_{};

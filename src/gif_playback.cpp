@@ -174,11 +174,11 @@ void GifPlayback::present(std::size_t i){
             const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
             heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
                 const auto begin=n*part/chunks,end=n*(part+1)/chunks;
-                gif_detail::expand(f.indices.data()+begin,expanded_->pixels.data()+4*begin,end-begin,f.palette);
+                gif_detail::expand_rows(f.indices.data()+begin,expanded_->pixels.data()+4*begin,end-begin,gif_.width,f.palette);
             });
         }else
 #endif
-        gif_detail::expand(f.indices.data(),expanded_->pixels.data(),n,f.palette);
+        gif_detail::expand_rows(f.indices.data(),expanded_->pixels.data(),n,gif_.width,f.palette);
 #ifdef __APPLE__
         if(!repeated_.empty())repeated_[i]=expanded_;
 #endif
