@@ -118,6 +118,27 @@ void vectors() {
             expect(smil.advance(), "SMIL step");
     }
     expect(!smil.advance(), "SMIL terminal state");
+    auto linked = bytes(R"SVG(<svg width="6" height="2"><g transform="scale(0)">
+      <rect width="1" height="1"><animate id="tail" begin="lead.end-40ms"
+        attributeName="x" dur="160ms" from="0" to="4" fill="freeze"/></rect>
+      <animateTransform type="translate" attributeName="transform"
+        values="0 0;0 0" dur="1s" repeatCount="indefinite"/></g>
+      <rect y="1" width="1" height="1"><animate id="lead" begin="0;tail.end+40ms"
+        attributeName="x" dur="160ms" from="0" to="4" fill="freeze"/></rect></svg>)SVG");
+    // Forward and backward references, a delayed start, a negative offset
+    // and a group transform following its last child. Period = 320 ms.
+    for (auto &b : {linked, gzip(linked)}) {
+        for (auto time : {200u, 520u, 3200200u}) {
+            Image frame;
+            read_svg(b, &frame, 0, time, &active);
+            expect(active && frame.pixels[11] == 255 && frame.pixels[43] == 255, "SMIL syncbase");
+        }
+    }
+    auto loop = bytes(R"SVG(<svg width="3" height="1"><rect width="1" height="1">
+      <animate id="a" begin="b.end" attributeName="x" dur="1s" to="2"/>
+      <animate id="b" begin="a.end" attributeName="x" dur="1s" to="2"/></rect></svg>)SVG");
+    read_svg(loop, &a, 0, 100, &active);
+    expect(!active && a.pixels[3] == 255, "SMIL cycle without a clock");
     auto markup = bytes("<svg width='80' height='22'><style>text.hot > .u{text-decoration:underline}</style>"
                         "<text y='16' class='hot two'><tspan class='u'>ABC</tspan></text></svg>");
     auto text = decode_image(markup);
