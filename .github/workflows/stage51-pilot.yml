@@ -1,4 +1,4 @@
-name: Stage 51 Apple startup and PNG pilot
+name: Stage 51 Apple PNG prefix pilot
 on:
   push:
     branches: ['stage51-1.4.6']
@@ -52,7 +52,7 @@ jobs:
           shasum -a 256 pixels-*.ref > pixels.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: pilot-${{ matrix.os }}
+          name: prefix-${{ matrix.os }}
           path: |
             streams.txt
             pixels.txt

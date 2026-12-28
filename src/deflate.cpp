@@ -64,16 +64,20 @@ struct Tree{
         if(left && !(allowSingle&&max==1&&off==1))bad();
         symbols.resize(off);auto next=offset;
         for(unsigned s=0;s<lengths.size();++s)if(lengths[s])symbols[next[lengths[s]]++]=s;
-        for(unsigned n=1;n<=std::min(max,9u);++n)for(unsigned j=0;j<count[n];++j){
+        expand(short_codes,lengths.size());
+    }
+    template<std::size_t N> void expand(std::array<std::uint32_t,N>& table,std::size_t alphabet)const{
+        constexpr unsigned bits=std::bit_width(N)-1;
+        for(unsigned n=1;n<=std::min(max,bits);++n)for(unsigned j=0;j<count[n];++j){
             unsigned code=first[n]+j,wire=0;
             for(unsigned k=0;k<n;++k)wire=(wire<<1)|((code>>k)&1);
             const auto sym=symbols[offset[n]+j];
             unsigned entry=(sym<<4)|n;
-            if(lengths.size()>=257&&sym>=257&&sym<=285)
+            if(alphabet>=257&&sym>=257&&sym<=285)
                 entry|=(le[sym-257]<<13)|(lb[sym-257]<<17);
-            else if(lengths.size()<=32&&sym<30)
+            else if(alphabet<=32&&sym<30)
                 entry|=(de[sym]<<13)|(db[sym]<<17);
-            for(unsigned k=wire;k<512;k+=1u<<n)short_codes[k]=entry;
+            for(unsigned k=wire;k<N;k+=1u<<n)table[k]=entry;
         }
     }
     unsigned read(Reader& r)const{
@@ -131,11 +135,16 @@ std::uint32_t adler(View b){
     update_adler(b,a,s);
     return (s<<16)|a;
 }
-template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Output& out,std::size_t expected,unsigned window){
+template<class Output,std::size_t N> void tokens(Reader& r,const Tree& lit,const Tree& dist,Output& out,
+        std::size_t expected,unsigned window,const std::array<std::uint32_t,N>& letters,
+        const std::array<std::uint32_t,N>& distances){
+    // Five literals or one length-distance pair must fit in the
+    // unaligned 64-bit window, including the initial bit offset.
+    static_assert(N<=2048 && std::has_single_bit(N));
     for(;;){
         unsigned n,d;
         // One unaligned read covers both short codes and their extra bits
-        // (7 + 9 + 5 + 9 + 13 <= 64). Commit only complete tokens.
+        // (7 + 11 + 5 + 11 + 13 <= 64). Commit only complete tokens.
         const auto byte=r.p/8;
         std::uint64_t bits=0;
         if(byte+8<=r.b.size()){
@@ -143,7 +152,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             if constexpr(std::endian::native==std::endian::big)bits=std::byteswap(bits);
             bits>>=r.p%8;
         }
-        auto entry=byte+8<=r.b.size()?unsigned(lit.short_codes[bits&511]):0u;
+        auto entry=byte+8<=r.b.size()?unsigned(letters[bits&(N-1)]):0u;
         if(entry){
             const unsigned symbol=(entry>>4)&511;
             unsigned used=entry&15;
@@ -153,7 +162,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
                 // Reuse the same checked window on literal-heavy streams.
                 // A match, end marker or long prefix remains unconsumed.
                 for(unsigned j=1;j<5&&out.size()<expected;++j){
-                    const unsigned next=lit.short_codes[(bits>>used)&511];
+                    const unsigned next=letters[(bits>>used)&(N-1)];
                     if(!next||next>=4096)break;
                     out.push_back(static_cast<std::uint8_t>(next>>4));
                     used+=next&15;
@@ -166,7 +175,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             const unsigned extra=(entry>>13)&15;
             n=(entry>>17)+(unsigned(bits>>used)&((1u<<extra)-1));
             used+=extra;
-            auto code=dist.short_codes[(bits>>used)&511];
+            auto code=distances[(bits>>used)&(N-1)];
             r.p+=used;
             if(code){
                 if(!(code>>17))bad(); // reserved distance 30 or 31
@@ -200,6 +209,21 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             }
         }else out.repeat(d,n);
     }
+}
+template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& dist,Output& out,std::size_t expected,unsigned window){
+#ifdef CPV_PNG_PIPELINE
+    // Large Apple silicon scanline streams amortise two wider tables.
+    // The compact tables still handle tiny blocks and short final reads.
+    if constexpr(!std::is_same_v<Output,Bytes>){
+        if(!decode_policy.scalar && r.b.size()-r.p/8>=65536 && (lit.max>9||dist.max>9)){
+            std::array<std::uint32_t,2048> a{},b{};
+            lit.expand(a,286);
+            dist.expand(b,32);
+            return tokens(r,lit,dist,out,expected,window,a,b);
+        }
+    }
+#endif
+    tokens(r,lit,dist,out,expected,window,lit.short_codes,dist.short_codes);
 }
 template<class Output> void dynamicBlock(Reader& r,Output& out,std::size_t expected,unsigned window){
     unsigned nl=r.get(5)+257,nd=r.get(5)+1,nc=r.get(4)+4;

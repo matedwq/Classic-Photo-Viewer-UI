@@ -665,6 +665,10 @@ BOOL drop(id,SEL,id sender){
     open_file(utf8(send<id>(url,"path")));return true;
 }
 void build(fs::path initial={}){
+    // Let the local filesystem bring in the first pages while AppKit
+    // loads. The worker still opens and validates the current file.
+    if(!initial.empty())
+        post(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),[initial]{hint_next(initial,{});});
     auto& s=ui();
     s.app=send<id>(type("NSApplication"),"sharedApplication");
     send<BOOL>(s.app,"setActivationPolicy:",0L);
