@@ -29,7 +29,7 @@ jobs:
               -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" new/tools/stage58_surface.cpp \
               "$tree/out"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -framework CoreGraphics -framework CoreFoundation -framework Foundation -o "$tree/probe"
           done
-      - name: Alternate the players and match all six inputs
+      - name: Compare the six inputs and three decoder workloads
         run: |
           set -euo pipefail
           for tree in old new new old new old old new old new new old new old old new; do

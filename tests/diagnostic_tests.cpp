@@ -74,6 +74,12 @@ void header_compatibility(const fs::path& path) {
         }
     }
     auto original=unpack(thumbnail_jpeg_fixture::pairs[0].baseline);
+    auto disguised=path.parent_path()/"PRIVATE_copy.bmp";
+    put(disguised,original);
+    auto mismatch=run(disguised);
+    check(mismatch.opened==1&&mismatch.text.contains("Extension matches signature: NO")&&
+          !mismatch.text.contains("PRIVATE"));
+    fs::remove(disguised);
     const auto dqt=original.find("\xff\xdb");
     // Report 2 from the field: COM ends at offset 91, then two
     // non-marker bytes precede DQT. No customer bytes are used.

@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.5.3
 
-Native C++23 photo viewer by **matedwq**. [Download 1.5.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage58-1.5.3/docs/STAGE_56.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.5.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage58-1.5.3/docs/STAGE_58.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -52,7 +52,11 @@ AVIF playback supports reference pictures and hidden frames, including separate 
 
 For PDF scans that store text and the background as separate images, the viewer applies explicit JBIG2 image masks. It retains the coverage of fine strokes when reducing masks for thumbnails.
 
-The viewer can show the first still in a chain of complete AVIF resources. Some damaged single-tile AVIF images, truncated 24-bit BMPs and PNGs with interrupted data open as partial images. Recognisable indexed resource fragments with a missing palette can show a greyscale index preview. These views do not restore lost pixels or colours. Arbitrary files renamed with an image extension remain unsupported.
+The viewer supports JPEG streams that define height immediately after the first scan, short OS/2 DIB headers, 8- and 16-bit ICCLab TIFF and default 8-bit ITULab TIFF. A complete WebP still can survive an interrupted trailing XMP or EXIF block. Diagnostics can report a mismatch between an extension and a recognised signature without printing the file name.
+
+Large non-interlaced PNGs can open as a 4,096-pixel overview with source-resolution detail on zoom. Limits include 134,217,728 pixels, 65,536 per side, 64 MiB encoded and 513 MiB of filtered data. On detailed images, zoom may have to read the compressed rows again.
+
+The viewer can show the first still in a chain of complete AVIF resources. Some damaged single-tile AVIF images, truncated indexed and true-colour BMPs and PNGs with interrupted data open as partial images. Recognisable indexed resource fragments with a missing palette can show a greyscale index preview. These views do not restore lost pixels or colours. Arbitrary files renamed with an image extension remain unsupported.
 
 Capture One EIP packages can open a supported camera RAW identified by the manifest. The viewer develops the original capture without applying Capture One adjustments.
 
@@ -122,7 +126,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 This build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 57 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage58-1.5.3) retains the test suites, independent-oracle provenance,
+The [stage 58 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage58-1.5.3) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
