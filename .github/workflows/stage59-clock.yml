@@ -18,7 +18,7 @@ jobs:
           grep -q '^26\.' system.txt
           sysctl machdep.cpu.brand_string | tee -a system.txt
           for tree in new old; do
-            rev=149981434e7e152961424acc0b8ad44d1cc0c5a6ea3599a972bd3da033aa0d85
+            rev=4511a20dca31393a17ef3d1807738f1c07d3b481a8a9151da274e8bdb7362dde
             if test "$tree" = old; then rev=2a12593f2178cdd4b29df8baea017d36edc29eefea65f81aaa27edfb9580d7f4; fi
             git init --object-format=sha256 "$tree"
             git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
