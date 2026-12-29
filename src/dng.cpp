@@ -1,4 +1,5 @@
 #include "dng.hpp"
+#include "tiff.hpp"
 #include "raw.hpp"
 #include "raw_parallel.hpp"
 #include "raw_jpeg.hpp"
@@ -63,14 +64,20 @@ struct Ifd {
         require(i!=fields.end()&&i->second.n&&(!count||i->second.n==count),"DNG tag size");
         return i->second;
     }
-    unsigned one(unsigned tag,unsigned fallback=0)const{return has(tag)?field(tag,1).number():fallback;}
+    unsigned one(unsigned tag,unsigned fallback=0)const{
+        if(!has(tag))return fallback;
+        const auto& f=field(tag,1);
+        // A few CinemaDNG writers encode NewSubfileType as SLONG.
+        if(tag==254&&f.type==9&&f.r.get(0)<=0x7fffffff)return f.r.get(0);
+        return f.number();
+    }
     template<class A> void read(unsigned tag,A& a)const{
         if(!has(tag))return;
         auto& f=field(tag,static_cast<unsigned>(a.size()));
         for(unsigned i=0;i<a.size();++i)a[i]=f.real(i);
     }
 };
-Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false){
+Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false,unsigned base=0){
     // Later exposures can start immediately after an odd-sized JPEG.
     require(p>=8&&(pentax||!(p&1)));
     unsigned n=r.get(p,2);
@@ -82,7 +89,7 @@ Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false){
         unsigned tag=r.get(off,2),type=r.get(off+2,2),count=r.get(off+4);
         if(type>=std::size(sizes)||!type)continue;
         U length=U(count)*sizes[type];
-        U start=length<=4?off+8:r.get(off+8);
+        U start=length<=4?off+8:U(r.get(off+8))-base;
         require(d.fields.emplace(tag,Field{{r.slice(start,length),r.le},type,count}).second,"Duplicate DNG tag");
     }
     return d;
@@ -123,10 +130,16 @@ void camera(const Ifd& d,raw::Camera& c){
 void gain_map(const Reader& body,unsigned n,raw::Sensor& s){
     const unsigned top=body.get(0),left=body.get(4),bottom=body.get(8),right=body.get(12);
     const unsigned h=body.get(32),w=body.get(36);
-    require(s.bayer&&s.channels==1&&s.curves[0].empty()&&top<2&&left<2&&
-            bottom==s.bottom-s.top&&right==s.right-s.left&&!body.get(16)&&body.get(20)==1&&
-            body.get(24)==2&&body.get(28)==2&&body.get(72)==1&&w&&h&&w<=1024&&h<=1024&&n==76+4*w*h);
-    auto& m=s.gain_maps[2*top+left];
+    const bool shared=body.get(24)==1&&body.get(28)==1;
+    const unsigned aw=s.right-s.left,ah=s.bottom-s.top;
+    require(s.bayer&&s.channels==1&&s.curves[0].empty()&&!body.get(16)&&body.get(20)==1&&
+            body.get(72)==1&&w&&h&&w<=1024&&h<=1024&&n==76+4*w*h&&!s.shared_gain);
+    if(shared){
+        require(!s.has_gains&&top<bottom&&left<right&&bottom<=ah&&right<=aw);
+        s.shared_gain=true;
+    }else require(body.get(24)==2&&body.get(28)==2&&top<2&&left<2&&bottom==ah&&right==aw);
+    auto& m=s.gain_maps[shared?0:2*top+left];
+    m.left=left;m.top=top;m.right=right;m.bottom=bottom;
     require(m.gains.empty());
     auto real=[&](unsigned p){
         auto v=std::bit_cast<double>((U(body.get(p))<<32)|body.get(p+4));
@@ -136,7 +149,7 @@ void gain_map(const Reader& body,unsigned n,raw::Sensor& s){
     auto dy=real(40),dx=real(48);
     require(dx>=1e-9&&dy>=1e-9);
     m.width=w;m.height=h;
-    m.scale_x=1./(right*dx);m.scale_y=1./(bottom*dy);
+    m.scale_x=1./(aw*dx);m.scale_y=1./(ah*dy);
     m.origin_y=real(56)/dy;m.origin_x=real(64)/dx;
     m.gains.resize(w*h);
     for(unsigned i=0;i<w*h;++i){
@@ -278,12 +291,12 @@ void sensor(const Ifd& d,raw::Sensor& s){
             s.width<=65536&&s.height<=65536&&U(s.width)*s.height<=64*Mi&&
             U(s.width)*s.height*s.channels<=150*Mi,"DNG sensor dimensions");
     auto& bits=d.field(258,s.channels);s.depth=bits.number();
-    const bool fp24=s.depth==24&&s.bayer&&d.one(339,1)==3;
-    require(((s.depth>=8&&s.depth<=16)||fp24)&&d.one(284,1)==1&&d.one(266,1)==1&&
+    const bool fp=s.bayer&&(s.depth==16||s.depth==24||s.depth==32)&&d.one(339,1)==3;
+    require(((s.depth>=8&&s.depth<=16)||fp)&&d.one(284,1)==1&&d.one(266,1)==1&&
             d.one(50975,1)==1&&!d.has(50974)&&!d.has(338));
     for(unsigned c=0;c<s.channels;++c){
         require(bits.number(c)==s.depth);
-        if(d.has(339))require(d.field(339,s.channels).number(c)==(fp24?3u:1u));
+        if(d.has(339))require(d.field(339,s.channels).number(c)==(fp?3u:1u));
     }
     if(s.bayer){
         const auto& size=d.field(33421,2);
@@ -347,28 +360,46 @@ void sensor(const Ifd& d,raw::Sensor& s){
     if(d.has(50715)){s.delta_h.resize(aw);d.read(50715,s.delta_h);}
     if(d.has(50716)){s.delta_v.resize(ah);d.read(50716,s.delta_v);}
     for(unsigned c=0;c<s.channels;++c){
-        s.white[c]=d.has(50717)?d.field(50717,s.channels).real(c):double((1u<<s.depth)-1);
+        s.white[c]=d.has(50717)?d.field(50717,s.channels).real(c):fp?1.:double((1u<<s.depth)-1);
         require(s.white[c]>0&&s.white[c]<=65535);
     }
     for(unsigned t:{51008,51009,51022})opcodes(d,t,s);
     if(s.xtrans)require(aw>=6&&ah>=6&&!s.fix_constant&&s.bad_sites.empty()&&!s.has_gains&&
                         std::ranges::all_of(s.curves,[](auto& c){return c.empty();})&&!s.warp&&!s.rgb_gain.width,"X-Trans DNG opcodes");
 }
-bool extendedFrame(B data){
-    if(data.size()<4||data[0]!=255||data[1]!=216)return false;
+B jpegFrame(B data){
+    if(data.size()<4||data[0]!=255||data[1]!=216)return {};
     size_t pos=2;
     while(pos<data.size()&&data[pos]==255){
         do{++pos;}while(pos<data.size()&&data[pos]==255);
-        if(data.size()-pos<3)return false;
+        if(data.size()-pos<3)return {};
         const auto id=data[pos++];
-        if(id==0xc1)return true;
-        if(id!=0xfe&&id!=0xdb&&id!=0xc4&&id!=0xdd&&(id<0xe0||id>0xef))return false;
+        if(id==0xc1||id==0xc3)return data.subspan(pos-1);
+        if(id!=0xfe&&id!=0xdb&&id!=0xc4&&id!=0xdd&&(id<0xe0||id>0xef))return {};
         size_t length=256u*data[pos]+data[pos+1];
-        if(length<2||length>data.size()-pos)return false;
+        if(length<2||length>data.size()-pos)return {};
         pos+=length;
     }
-    return false;
+    return {};
 }
+
+// FP16 and DNG FP24 have 10/16 explicit fraction bits and exponent
+// biases 15/63. Every finite value fits exactly in a binary32 plane.
+float sensor_float(unsigned bits,unsigned depth){
+    if(depth==32){
+        const float v=std::bit_cast<float>(bits);
+        require(std::isfinite(v),"Nonfinite DNG sensor value");
+        return v;
+    }
+    const unsigned shift=depth==16?10:16;
+    const unsigned mask=depth==16?31:127;
+    const unsigned exponent=(bits>>shift)&mask,fraction=bits&((1u<<shift)-1);
+    require(exponent!=mask,"Nonfinite DNG sensor value");
+    const float v=exponent?std::bit_cast<float>(((exponent+127-mask/2)<<23)|(fraction<<(23-shift))):
+        float(fraction)*(depth==16?0x1p-24f:0x1p-78f);
+    return bits>>(depth-1)?-v:v;
+}
+
 // GoPro GPR, SMPTE ST 2073-1 elementary stream, Part 3 Bayer image.
 // Directory tags are big endian even when the containing DNG is little endian.
 namespace vc5 {
@@ -620,7 +651,7 @@ struct Layout {
     DngInfo info{};
     std::array<B,4> shift{};
     unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
-    bool tiled=false,legacy=false;
+    bool tiled=false,legacy=false,floating=false,sigma=false;
     B block(unsigned i)const{
         auto offset=raw.field(tiled?324:273).number(i);
         auto size=raw.field(tiled?325:279).number(i);
@@ -670,10 +701,14 @@ struct Layout {
                 offsets.push_back(p);
             };
             auto& d=dirs[i];
-            if(d.next)push(d.next);
+            // A SonyIMX phone writer points the chain into a pair of
+            // ColorMatrix denominators. Keep cycle checks on real IFDs.
+            if(d.next&&!(i==0&&name=="SonyIMX"&&d.next==746&&file.get(d.next)==0x7fffffff&&
+                         file.get(U(d.next)+4)==0x7fffffff))push(d.next);
             if(d.has(330)){
                 auto& sub=d.field(330);require(sub.n<=31);
-                for(unsigned k=0;k<sub.n;++k)push(sub.number(k));
+                if(!(i==0&&name=="X8SE"&&!d.one(254)&&sub.n==1&&!sub.number()))
+                    for(unsigned k=0;k<sub.n;++k)push(sub.number(k));
             }
             while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries,pentax));
         }
@@ -703,7 +738,9 @@ struct Layout {
                 shift[i]=file.slice(start,size);end=start+size;
             }
         }
-        s.orientation=raw.one(274,main.one(274,1));require(s.orientation>=1&&s.orientation<=8);
+        s.orientation=raw.one(274,main.one(274,1));
+        if(s.orientation==9&&name=="Nexus 5X-LGE-google")s.orientation=1;
+        require(s.orientation>=1&&s.orientation<=8);
         sensor(raw,s);camera(main,s.camera);
         s.directional=s.bayer&&s.camera.matrix&&s.depth>=12;
         if(!shift[0].empty()){
@@ -714,10 +751,14 @@ struct Layout {
         info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
         info.channels=s.channels;info.orientation=s.orientation;info.depth=s.depth;info.bayer=s.bayer;
         info.compression=raw.one(259,1);predictor=raw.one(317,1);
-        if(s.depth==24){
+        sigma=name=="SIGMA fp"||name=="SIGMA fp L";
+        floating=s.bayer&&raw.one(339,1)==3;
+        if(floating){
             require(shift[0].empty()&&!s.xtrans&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
                     std::ranges::all_of(s.phase_tables,[](const auto& t){return t.empty();})&&
-                    predictor==1&&(info.compression==1||info.compression==8||info.compression==32946));
+                    ((predictor==1&&info.compression==1)||
+                     ((predictor==1||predictor==3||predictor==34894||predictor==34895)&&
+                      (info.compression==8||info.compression==32946))));
         }
         switch(info.compression){
         case 1:case 5:case 7:case 8:case 32946:case 32773:break;
@@ -737,7 +778,7 @@ struct Layout {
         case 34892:require(s.channels==3&&s.depth==8);break;
         default:require(false,"Unsupported DNG compression");
         }
-        require(predictor==1||(predictor==2&&(s.depth==8||s.depth==16)&&
+        require(floating||predictor==1||(predictor==2&&(s.depth==8||s.depth==16)&&
             (info.compression==5||info.compression==8||info.compression==32946)));
         tiled=raw.has(324);
         require(tiled!=raw.has(273)&&tiled==raw.has(325)&&tiled!=raw.has(279));
@@ -779,12 +820,13 @@ struct Layout {
             break;
         case 7:{
             unsigned precision=s.depth,w=stride,h=rows;
-            if(s.bayer&&bytes.size()>=13&&bytes[2]==255&&bytes[3]==195){
+            const auto frame=s.bayer?jpegFrame(bytes):B{};
+            if(frame.size()>=10&&frame[0]==0xc3){
                 // iPhone stores 12-bit SOF3 data in a 16-bit DNG container.
-                if(precision==16&&(bytes[6]==12||bytes[6]==14)&&s.white[0]<(1u<<bytes[6]))
-                    precision=bytes[6];
+                if(precision==16&&(frame[3]==12||frame[3]==14)&&s.white[0]<(1u<<frame[3]))
+                    precision=frame[3];
                 // Blackmagic groups adjacent sensor rows into a single scanline.
-                if(rows%2==0&&unsigned(bytes[7])*256+bytes[8]==rows/2){
+                if(rows%2==0&&unsigned(frame[4])*256+frame[5]==rows/2){
                     w*=2;h/=2;
                 }
             }
@@ -797,9 +839,17 @@ struct Layout {
                         bytes=bytes.first(bytes.size()-j+2);break;
                     }
             }
+            // The fp and fp L may include zero fill in the tile count.
+            // Stop only at a real EOI after at most one KiB of padding.
+            if(sigma&&tiled&&tw==256&&th==256&&s.depth==14&&s.bayer&&
+               frame.size()>=10&&frame[0]==0xc3&&frame[8]==2){
+                auto end=bytes.size();
+                while(end>2&&bytes.size()-end<1024&&!bytes[end-1])--end;
+                if(bytes[end-2]==255&&bytes[end-1]==217)bytes=bytes.first(end);
+            }
             // Extended sequential 12-bit CinemaDNG packs each pair of
             // Bayer rows into a single JPEG row. Do not quantize to BGRA.
-            if(s.bayer&&tiled&&s.depth==12&&s.linear.size()==4096&&extendedFrame(bytes)){
+            if(s.bayer&&tiled&&s.depth==12&&s.linear.size()==4096&&!frame.empty()&&frame[0]==0xc1){
                 require(rows%2==0);
                 jpeg=decode_jpeg_sensor(bytes,tw*2,rows/2);
             }else jpeg=raw::lossless_jpeg(bytes,w,h,precision,legacy);
@@ -815,30 +865,41 @@ struct Layout {
             // Leica includes the last partial sector in a single packed strip.
             if(!tiled&&ny==1&&s.depth==14&&bytes.size()==((size+511)/512)*512)
                 bytes=bytes.first(static_cast<std::size_t>(size));
-            // Sigma fp appends an eight-byte trailer to 8-bit linearized strips.
+            // Sigma fp appends a fixed trailer to packed strips.
             if(!tiled&&ny==1&&s.bayer&&((s.depth==8&&s.linear.size()==256&&bytes.size()==size+8)||
-               (s.depth==12&&s.warp&&s.rgb_gain.width&&bytes.size()==size+12)))
+               (((sigma&&s.depth==10)||(s.depth==12&&s.warp&&s.rgb_gain.width))&&bytes.size()==size+12)))
                 bytes=bytes.first(static_cast<std::size_t>(size));
             require(bytes.size()==size,"DNG uncompressed byte count");
         }
         if(predictor==2)undo_tiff_predictor2(buffer,row,s.depth,s.channels,file.le);
         if(!buffer.empty())bytes=buffer;
-        for(unsigned y=0;y<rows&&y+y0<s.height;++y){
-            if(s.depth==24){
-                auto p=bytes.data()+std::size_t(y)*row;
+        if(floating){
+            require(bytes.size()==size);
+            const unsigned planes=s.depth/8;
+            const unsigned step=predictor==3?1:predictor==34894?2:4;
+            for(unsigned y=0;y<rows&&y+y0<s.height;++y){
+                const auto offset=std::size_t(y)*row;
+                auto p=bytes.data()+offset;
                 auto dst=s.floating.data()+std::size_t(y+y0)*s.width+x0;
-                // DNG FP24 = sign, seven exponent bits (bias 63), 16
-                // fraction bits. Subnormal units are exactly 2^-78.
-                for(unsigned x=0;x<used;++x,p+=3){
-                    const unsigned high=p[file.le?2:0],exponent=high&127;
-                    const unsigned fraction=unsigned(p[1])*256+p[file.le?0:2];
-                    require(exponent!=127,"Nonfinite DNG sensor value");
-                    auto value=exponent?std::bit_cast<float>(((exponent+64)<<23)|(fraction<<7)):
-                                        float(fraction)*0x1p-78f;
-                    dst[x]=high&128?-value:value;
+                if(predictor!=1){
+                    // Delta history spans the MSB-first byte planes of
+                    // one padded tile row and resets at the next row.
+                    auto r=buffer.data()+offset;
+                    for(unsigned j=step;j<row;++j)r[j]=std::uint8_t(r[j]+r[j-step]);
+                    for(unsigned x=0;x<used;++x){
+                        unsigned bits=0;
+                        for(unsigned k=0;k<planes;++k)bits=(bits<<8)|p[x+k*stride];
+                        dst[x]=sensor_float(bits,s.depth);
+                    }
+                }else for(unsigned x=0;x<used;++x,p+=planes){
+                    unsigned bits=0;
+                    for(unsigned k=0;k<planes;++k)bits=(bits<<8)|p[file.le?planes-1-k:k];
+                    dst[x]=sensor_float(bits,s.depth);
                 }
-                continue;
             }
+            return;
+        }
+        for(unsigned y=0;y<rows&&y+y0<s.height;++y){
             auto dst=s.samples.data()+(std::size_t(y+y0)*s.width+x0)*s.channels;
             if(!jpeg.empty()){std::copy_n(jpeg.data()+std::size_t(y)*stride,used,dst);continue;}
             if(!lossy.pixels.empty()){
@@ -892,7 +953,7 @@ static raw::Sensor unpackLayout(Layout& layout){
        layout.info.work_pixels*3>64*Mi){
         s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3);
     }else{
-        if(s.depth==24)s.floating.resize(std::size_t(s.width)*s.height);
+        if(layout.floating)s.floating.resize(std::size_t(s.width)*s.height);
         else s.samples.resize(std::size_t(s.width)*s.height*s.channels);
         // Each mobile DNG strip/tile owns its entropy and predictor state
         // and writes a disjoint rectangle. Bound temporary storage per worker.
@@ -967,6 +1028,62 @@ Image reduced_dng(B b,unsigned edge){
     s.width=s.right=s.w=s.w/4;
     s.height=s.bottom=s.h=s.h/4;
     return raw::render_dng_thumbnail(s,edge);
+}
+// A phone or film scanner may omit previews and put the IFD after
+// the sensor rows. Admit only flat, contiguous, 16-bit row strips.
+// Keep all horizontal samples and read centred, phase-aligned bands.
+Image strip_dng_thumbnail(TiffInput source,B header,unsigned edge,DngInfo& info){
+    require(edge&&edge<=1024&&source.read&&header.size()>=8);
+    Reader first{header,header[0]=='I'};
+    const unsigned root=first.get(4);
+    require(root>=8&&root<source.length&&source.length<=256*Mi);
+    std::vector<std::uint8_t> tail;
+    unsigned base=0;
+    if(root>=header.size()){
+        require(source.length-root<=256*1024);
+        base=root-8;
+        tail.resize(std::size_t(source.length-base));
+        source.read(source.context,base,tail);
+        header=tail;
+    }
+    const auto d=directory({header,first.le},root-base,info.entries,false,base);
+    require(!d.next&&!d.one(254)&&d.has(50706)&&!d.has(330)&&!d.has(324)&&
+            (d.one(262)==32803||d.one(262)==34892)&&d.one(259,1)==1&&
+            d.one(278)==1&&d.one(317,1)==1);
+    raw::Sensor s;
+    sensor(d,s);camera(d,s.camera);
+    s.orientation=d.one(274,1);
+    require(s.depth==16&&s.orientation>=1&&s.orientation<=8&&!s.xtrans&&!s.has_gains&&
+            !s.warp&&!s.rgb_gain.width&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
+            s.delta_v.empty()&&s.black_h<=2&&!(s.y%2)&&s.h>=2&&s.w>=2&&
+            std::ranges::all_of(s.phase_tables,[](const auto& t){return t.empty();}));
+    if(d.has(339))require(d.field(339).number()==1);
+    auto& offsets=d.field(273,s.height);
+    auto& counts=d.field(279,s.height);
+    const unsigned pitch=s.width*s.channels*2;
+    const U start=offsets.number();
+    require(start>=8&&start+U(s.height)*pitch<=(base?root:source.length));
+    for(unsigned y=0;y<s.height;++y)
+        require(counts.number(y)==pitch&&offsets.number(y)==start+U(y)*pitch);
+    const auto extent=std::max(s.w,s.h);
+    auto scale=[&](unsigned n){return std::max(1u,unsigned((U(n)*edge+extent/2)/extent));};
+    const unsigned w=scale(s.w),h=scale(s.h);
+    const unsigned unit=s.bayer||s.black_h==2?2:1;
+    require(s.w/w>=unit&&s.h/h>=unit&&U(h)*pitch*unit<=60*Mi);
+    const unsigned bands=std::min({4u,s.h/h,unsigned((60*Mi)/(U(h)*pitch)),
+                                    unsigned((16*Mi)/(U(h)*s.width))})/unit*unit;
+    require(bands);
+    info.width=s.width;info.height=s.height;info.work_pixels=U(h)*bands*s.width;
+    s.samples.resize(std::size_t(h)*bands*s.width*s.channels);
+    for(unsigned j=0;j<h;++j){
+        const unsigned row=((unsigned(U(2*j+1)*s.h/h)-bands)/2)/unit*unit;
+        auto dest=reinterpret_cast<std::uint8_t*>(s.samples.data())+std::size_t(j)*bands*pitch;
+        source.read(source.context,start+U(s.y+row)*pitch,{dest,bands*pitch});
+    }
+    if(first.le!=(std::endian::native==std::endian::little))
+        for(auto& v:s.samples)v=std::uint16_t((v>>8)|(v<<8));
+    s.height=s.h=s.bottom=h*bands;s.top=s.y=0;
+    return raw::render_dng_thumbnail(s,w,h);
 }
 Image decode_dng(B b){return raw::render(raw::unpack_dng(b));}
 }

@@ -1105,7 +1105,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
 // Never interpret a partial sensor strip as a complete camera file.
 static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signature,unsigned edge,
         const ThumbnailLimits& limits,ThumbnailCancellation cancel){
-    if(source.length>256ULL*1024*1024)return {};
+    const bool large=source.length>256ULL*1024*1024;
+    if(large&&(source.length>(384ull<<20)||!starts(signature,{'I','I',42,0,8,0,0,0})))return {};
     bool tiff=starts(signature,{'I','I',42,0})||starts(signature,{'M','M',0,42});
     bool phase=starts(signature.subspan(8),{'I','I','I','I','C','w','a','R'});
     auto kind=camera_signature(signature);
@@ -1140,16 +1141,40 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     }
     // A linear DNG can store a small display JPEG before a much larger
     // sensor strip. Seek straight to it even below the shell input limit.
-    bool seekDng=false;
+    bool seekDng=false,stripRows=false;
     if(tiff&&has_dng_signature(header)){
         const bool little=header[0]=='I';
         const auto root=u32(header,4,little);
         seekDng=source.length>limits.input_bytes;
         // has_dng_signature already checked this complete IFD span.
-        for(unsigned i=0,n=u16(header,root,little);i<n&&!seekDng;++i){
+        for(unsigned i=0,n=u16(header,root,little);i<n;++i){
             unsigned pos=root+2+12*i;
+            if(u16(header,pos,little)==273&&u32(header,pos+4,little)>1024)stripRows=true;
             if(u16(header,pos,little)==259&&u16(header,pos+2,little)==3&&
                u32(header,pos+4,little)==1&&u16(header,pos+8,little)==52546)seekDng=true;
+        }
+    }
+    if(tiff&&!large&&source.length>limits.input_bytes&&
+       limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels){
+        const unsigned p=u32(header,4,header[0]=='I');
+        if(stripRows||(p<source.length&&source.length-p<=256*1024)){
+            try{
+                DngInfo d;
+                if(stripRows){
+                    header.resize(256*1024);
+                    source.read(source.context,4096,std::span(header).subspan(4096));
+                }
+                auto im=strip_dng_thumbnail(source,header,edge,d);
+                ThumbnailDecodeInfo info;
+                geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
+                if(d.work_pixels>limits.source_pixels)budget("DNG strip sample budget");
+                work(info.admitted_work_pixels,d.work_pixels,limits);
+                info.format="DNG";info.path="dng-strip-reduced";
+                info.source_width=d.width;info.source_height=d.height;
+                info.decoded_width=im.width;info.decoded_height=im.height;
+                cancel.check();
+                return DecodedThumbnail{finish_thumbnail(std::move(im),edge,1,limits,cancel),info};
+            }catch(const std::runtime_error&){cancel.check();}
         }
     }
     if(tiff&&!phase&&!has_cr2_signature(header)&&camera_signature(header).empty()&&!seekDng){
@@ -1162,7 +1187,8 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     auto cachedBytes=header.size();
     header.resize(static_cast<std::size_t>(target));
     source.read(source.context,cachedBytes,std::span(header).subspan(cachedBytes));
-    auto r=camera_preview_range(header,source.length);
+    if(large&&camera_signature(header)!="ARQ")return {};
+    auto r=camera_preview_range(header,source.length,edge);
     if(!r.size)return {};
     ThumbnailDecodeInfo info;
     info.format=r.format;

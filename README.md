@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.3/ClassicPhotoViewer-1.5.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.4/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.4/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.4/ClassicPhotoViewer-1.5.4-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,7 +39,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **248 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
+The [format registry](src/format_registry.hpp) lists **249 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
 
 ### What to expect
 
@@ -74,7 +74,7 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 | Adobe Digital Negative and GoPro | `.dng` `.gpr` |
 | Canon | `.crw` `.cr2` `.cr3` |
 | Nikon | `.nef` `.nrw` |
-| Sony | `.arw` `.sr2` `.srf` |
+| Sony | `.arw` `.arq` `.sr2` `.srf` |
 | Fujifilm | `.raf` |
 | Olympus and OM System | `.orf` `.ori` |
 | Panasonic and Leica | `.rw2` `.raw` `.rwl` |
@@ -86,6 +86,8 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 | Phase One, Leaf and Sinar | `.iiq` `.mos` `.sti` |
 | Capture One Enhanced Image Package | `.eip` |
 | ARRI still frames and Casio QV | `.ari` `.cam` |
+
+For Sony ILCE-7RM3 Pixel Shift ARQ files the viewer reads all four channels in bands and keeps both green readings through normalisation. Supported DNG layouts include 16-, 24- and 32-bit floating-point Bayer samples, paired-row CinemaDNG and selected Sigma fp and fp L captures. The thumbnail reader can seek directly to the camera preview or sample aligned bands from large uncompressed DNG files without a preview.
 
 A Capture One EIP can display the original camera RAW named by its manifest. Capture One adjustments are not applied. Supported modes include packed Nikon NEFs, high-resolution Panasonic and Olympus captures and single-channel 24-bit floating-point DNG mosaics.
 
@@ -183,4 +185,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage58-1.5.3/docs/STAGE_58.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.4_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage59-1.5.4/docs/STAGE_59.md) · [License](LICENSE)

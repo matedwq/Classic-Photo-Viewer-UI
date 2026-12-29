@@ -7,5 +7,7 @@ using DngInfo=RawInfo;
 bool has_dng_signature(DngBytes bytes) noexcept;
 DngInfo dng_info(DngBytes bytes);
 Image reduced_dng(DngBytes b,unsigned edge);
+struct TiffInput;
+Image strip_dng_thumbnail(TiffInput,DngBytes header,unsigned edge,DngInfo&);
 Image decode_dng(DngBytes bytes);
 }

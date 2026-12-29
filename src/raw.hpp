@@ -37,7 +37,7 @@ struct Sensor {
         std::vector<float> gains;
     };
     std::array<GainMap,4> gain_maps;
-    bool has_gains=false;
+    bool has_gains=false,shared_gain=false;
     bool fix_constant=false,warp=false,gain_after_warp=false;
     unsigned bad_sample{};
     std::vector<unsigned> bad_sites;
@@ -57,7 +57,7 @@ struct Sensor {
 // exposure supplies the crop, camera calibration and motion fallback.
 void combine_pentax(Sensor&,const std::array<std::vector<std::uint16_t>,4>&);
 Image render(const Sensor& sensor,const Image* guide=nullptr);
-Image render_dng_thumbnail(const Sensor&,unsigned edge);
+Image render_dng_thumbnail(const Sensor&,unsigned edge,unsigned rows_out=0);
 Image render_bayer_thumbnail(const Sensor&,unsigned edge);
 Image render_rggb_thumbnail(const Sensor& sensor);
 Sensor unpack_dng(std::span<const std::uint8_t> bytes);

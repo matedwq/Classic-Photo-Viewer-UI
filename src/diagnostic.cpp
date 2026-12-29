@@ -568,12 +568,24 @@ public:
     }
 };
 
+std::wstring_view registered(const fs::path&);
 void check_file(const fs::path& path, Result& r,Scope scope,const Progress& progress) {
     Source source(path);
     std::uint64_t n;
     source.length(n);
     if (!n) {r.error=r.thumb_error="EMPTY";return;}
-    if (n>image_input_limit) r.error="INPUT_LIMIT";
+    if (n>image_input_limit&&n<=(384ull<<20)&&registered(path)==L".arq"){
+        auto start=Clock::now();
+        try{
+            auto im=decode_sony_arq({n,&source,[](void* ctx,std::uint64_t p,std::span<std::uint8_t> dest){
+                auto& f=*static_cast<Source*>(ctx);
+                if(!f.seek(p)||f.read(dest).bytes!=dest.size())throw std::runtime_error("Read");
+            }});
+            r.width=im.width;r.height=im.height;r.view="OK";r.format="ARQ";
+            if(scope==Scope::all)r.detail="OK";
+        }catch(...){r.error=failure();}
+        r.viewer_us=elapsed(start);
+    }else if (n>image_input_limit) r.error="INPUT_LIMIT";
     else try {
         std::vector<std::uint8_t> bytes(static_cast<size_t>(n));
         if (source.read(bytes).bytes!=n) r.error="READ_ERROR";

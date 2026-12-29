@@ -782,6 +782,12 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         TiffDocument nextDocument;
         HdrState nextHdr;
         const auto extension=std::filesystem::path(absolutePath).extension().wstring();
+        if(_wcsicmp(extension.c_str(),L".arq")==0){
+            TiffFile file(absolutePath);
+            next=cpv::decode_sony_arq(file.input());
+            file.verify(absolutePath,file.snapshot);
+            nextSnapshot=file.snapshot;
+        }
         if(_wcsicmp(extension.c_str(),L".nd2")==0){
             auto file=std::make_shared<TiffFile>(absolutePath);
             if(auto stack=cpv::ScenePlayback::microscopy(file->input(),file)){
