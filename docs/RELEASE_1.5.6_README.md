@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.5.6
 
-Native C++23 photo viewer by **matedwq**. [Download 1.5.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.6) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage60-1.5.6/docs/STAGE_60.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.5.6 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.6) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage61-1.5.6/docs/STAGE_61.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -24,7 +24,7 @@ The viewer plays supported scanline and interlaced FLIF files, including palette
 
 BPG playback supports single-reference prediction, separate alpha, wavefront decoding and per-frame timing. MNG playback handles bounded loops and signed layer positions. Some formats or object operations allow only a still preview.
 
-SVG and SVGZ run offline with scripts and remote resources disabled. The renderer supports local CSS variables, text spans, selected masks and filters, and SMIL timing with local begin and end references. Complex selectors, text shaping and filters have limits. Lottie, dotLottie and TGS support selected shape repeaters, tint, fill, blur and shadows. SVGA supports local ZIP and compressed binary movies with raster and vector layers, paths and alpha mattes. Audio and external assets are excluded. dotLottie can select the active animation and follow its loop setting.
+SVG and SVGZ run offline with scripts and remote resources disabled. The renderer supports local CSS variables, text spans, selected masks and filters, and SMIL timing with local begin and end references. Complex selectors, text shaping and filters have limits. Lottie, dotLottie and TGS support selected shape repeaters, tint, fill, blur and shadows. SVGA (`.svga`) supports local ZIP and compressed binary movies with raster and vector layers, paths and alpha mattes. Audio and external assets are excluded. dotLottie can select the active animation and follow its loop setting.
 
 ## Scientific images and textures
 
@@ -123,10 +123,10 @@ The build renders the landscape icon from C++ geometry into 50 losslessly
 compressed RGBA sizes. The viewer and Setup embed the resulting resource.
 The standalone icon generator is a build tool. Windows loads the requested
 sizes directly, with system scaling for custom sizes outside the set.
-This build targets AMD64 on Windows 10 and 11.
+The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 60 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage60-1.5.6) retains the test suites, independent-oracle provenance,
+The [stage 61 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage61-1.5.6) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
