@@ -41,17 +41,6 @@ Resources resources(B data) {
     }
     return result;
 }
-void lab(Byte *p) {
-    // Photoshop Lab uses a D50 white point. Convert through D50 XYZ to sRGB.
-    float y = (p[2] * 100.f / 255 + 16) / 116;
-    auto inverse = [](float f) { return f > 6.f / 29 ? f * f * f : (f - 4.f / 29) * 108.f / 841; };
-    float x = .96422f * inverse(y + (int(p[1]) - 128) / 500.f),
-          z = .82521f * inverse(y - (int(p[0]) - 128) / 200.f);
-    y = inverse(y);
-    p[2] = srgb(3.133856f * x - 1.616867f * y - .490615f * z);
-    p[1] = srgb(-.978769f * x + 1.916142f * y + .033454f * z);
-    p[0] = srgb(.071945f * x - .228991f * y + 1.405243f * z);
-}
 } // namespace
 Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
     const auto end = photoshop_resources_end(b);
@@ -149,7 +138,7 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
                             int ab = std::bit_cast<std::int16_t>(std::uint16_t(word(record, 4 + 2*k)));
                             ink[1-k] = Byte(std::clamp(128 + ab / 100, 0, 255));
                         }
-                        lab(ink);
+                        layers::photoshop_lab(ink);
                     }
                 }
             }
@@ -227,7 +216,7 @@ Image photoshop(B b, ProfessionalInfo &info, bool render, unsigned edge) {
                     } else
                         p[2 - c] = value;
                     if (mode == 9 && c == 2)
-                        lab(p);
+                        layers::photoshop_lab(p);
                 }
             }
         }

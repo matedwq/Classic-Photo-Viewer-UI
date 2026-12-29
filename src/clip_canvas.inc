@@ -43,7 +43,7 @@ struct ClipStack {
   std::map<int, int> maps, info;
   std::map<int, Plane> planes;
   std::map<std::string, Size> chunks;
-  void load(B data) {
+  template<class Visitor> static void tables(B data, Visitor use) {
     Catalog db(data);
     std::map<std::string, std::pair<unsigned, std::string>> schema;
     db.visit = [&](Reader types, Reader values) {
@@ -94,6 +94,10 @@ struct ClipStack {
       db.walk(page, false);
       db.visit = {};
     };
+    use(table);
+  }
+  void load(B data) {
+    tables(data,[&](auto &table){
     table("Canvas", [&](const Row &r) {
       require(!root);
       w = unsigned(r("CanvasWidth").number());
@@ -148,6 +152,7 @@ struct ClipStack {
       if (key.size() == 40)
         chunks.emplace(text(key), Size(r("Offset").number()));
     });
+    });
   }
   template <class Map>
   static const auto &lookup(const Map &map, const typename Map::key_type &id) {
@@ -161,7 +166,16 @@ struct ClipStack {
     require(p.layer == id && p.w && p.h && p.w <= 100000 && p.h <= 100000 &&
             p.nx == (p.w + 255) / 256 && p.ny == (p.h + 255) / 256);
     require(layer.opacity >= 0 && layer.opacity <= 256 && !layer.mask &&
-            !layer.clip && layer.mode == 0);
+            !layer.clip);
+    // Composite codes at the start of the CLIP table are shared by paper
+    // and paint planes. Do not guess later correction/effect modes.
+    constexpr Blend modes[]{Blend::normal,Blend::darken,Blend::multiply,Blend::burn,
+                            Blend::linearBurn,Blend::subtract,Blend::lighten,Blend::screen,
+                            Blend::dodge,Blend::glow,Blend::add,Blend::add,Blend::overlay,
+                            Blend::soft,Blend::hard};
+    require(layer.mode>=0 && unsigned(layer.mode)<std::size(modes) &&
+            layer.mode!=9 && layer.mode!=11 && (id!=root || !layer.mode));
+    auto mode=modes[layer.mode];
     auto alpha = unsigned(layer.opacity * 255 + 128) / 256;
     work.use(p.w, p.h);
     if (id == root)
@@ -170,7 +184,7 @@ struct ClipStack {
       require(p.fill == 0xffffffff && p.w == w && p.h == h);
       constexpr Byte white[]{255, 255, 255, 255};
       canvas.visit(0, 0, w, h, [&](Byte *d, unsigned, unsigned) {
-        canvas.paint(d, white, alpha, Blend::normal);
+        canvas.paint(d, white, alpha, mode);
       });
       return;
     }
@@ -212,7 +226,7 @@ struct ClipStack {
                          return;
                        auto c = raw.data() + 65536 + 4 * i;
                        Byte color[]{c[0], c[1], c[2], raw[i]};
-                       canvas.paint(dst, color, alpha, Blend::normal);
+                       canvas.paint(dst, color, alpha, mode);
                      });
       }
   }
@@ -230,18 +244,32 @@ struct ClipStack {
       }
     }
     Canvas canvas(w, h, edge);
-    auto id = lookup(layers, root).child;
+    Size remaining=layers.size();
     bool any = false;
-    for (Size remaining = layers.size(); id;) {
-      require(remaining-- != 0);
-      auto &l = lookup(layers, id);
-      if ((l.visible & 1) && l.opacity) {
-        require(!l.child && (l.kind == 1 || l.kind == 1584));
-        paint(canvas, file, id, work);
-        any = true;
+    auto sequence=[&](auto &self,Canvas &dst,int id,unsigned depth)->void {
+      require(depth<=12);
+      while(id){
+        require(remaining-- != 0 && id!=root);
+        const auto &l=lookup(layers,id);
+        if((l.visible&1)&&l.opacity){
+          if(l.child){
+            require(!l.mode&&!l.clip&&!l.mask&&!l.x&&!l.y&&l.opacity>0&&l.opacity<=256);
+            require(Size(dst.image.width)*dst.image.height*(depth+2)<=(48u<<20));
+            work.use(w,h);
+            Canvas group(w,h,edge);
+            self(self,group,l.child,depth+1);
+            for(Size i=0;i<dst.image.pixels.size();i+=4)
+              dst.merge(dst.image.pixels.data()+i,group,i,unsigned(l.opacity*255+128)/256,Blend::normal);
+          }else{
+            require(l.kind==1||l.kind==1584);
+            paint(dst,file,id,work);
+            any=true;
+          }
+        }
+        id=l.next;
       }
-      id = l.next;
-    }
+    };
+    sequence(sequence,canvas,lookup(layers,root).child,0);
     require(any);
     how = Scene::Projection::layers;
     return std::move(canvas.image);

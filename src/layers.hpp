@@ -14,6 +14,17 @@ inline int coord(unsigned v) {
     return i;
 }
 inline unsigned mul(unsigned x, unsigned y) { return (x * y + 127) / 255; }
+inline void photoshop_lab(Byte *p) {
+    // Photoshop Lab uses a D50 white point. Convert through D50 XYZ to sRGB.
+    float y = (p[2] * 100.f / 255 + 16) / 116;
+    auto inverse = [](float f) { return f > 6.f / 29 ? f * f * f : (f - 4.f / 29) * 108.f / 841; };
+    float x = .96422f * inverse(y + (int(p[1]) - 128) / 500.f),
+          z = .82521f * inverse(y - (int(p[0]) - 128) / 200.f);
+    y = inverse(y);
+    p[2] = srgb(3.133856f * x - 1.616867f * y - .490615f * z);
+    p[1] = srgb(-.978769f * x + 1.916142f * y + .033454f * z);
+    p[0] = srgb(.071945f * x - .228991f * y + 1.405243f * z);
+}
 enum class Blend {
     normal,
     multiply,
@@ -86,6 +97,8 @@ struct Budget {
 bool signature(B) noexcept;
 Scene parse(B);
 Scene archive(B,unsigned edge=0);
+struct Archive;
+Scene pixelmator_canvas(std::shared_ptr<Archive>);
 Scene clip_poster(B);
 Scene medibang(B);
 Scene xcf(B);

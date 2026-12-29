@@ -273,8 +273,17 @@ Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
         pos-=doc.ref;
         auto layer=doc.resolve(ArtPlist::read(ids,pos,doc.ref));
         if(doc.integer(layer,"hidden"))continue;
-        require(!doc.integer(layer,"type")&&!doc.integer(layer,"blend")&&
-                !doc.integer(layer,"extendedBlend")&&!doc.integer(layer,"clipped"));
+        require(!doc.integer(layer,"type")&&!doc.integer(layer,"clipped"));
+        const auto legacy=doc.integer(layer,"blend");
+        const auto extended=doc.integer(layer,"extendedBlend");
+        require(!legacy||!extended||legacy==extended);
+        const auto value=extended?extended:legacy;
+        constexpr Blend modes[]{Blend::normal,Blend::multiply,Blend::screen,Blend::add,
+                                Blend::lighten,Blend::exclusion,Blend::difference,Blend::subtract,
+                                Blend::linearBurn,Blend::dodge,Blend::burn,Blend::overlay,
+                                Blend::hard,Blend::color,Blend::luminosity,Blend::hue,
+                                Blend::saturation,Blend::soft,Blend::darken};
+        require(value<std::size(modes));
         auto mask=doc.key(layer,"mask",true);
         require(mask==doc.count||doc.string(doc.resolve(mask))=="$null");
         auto field=doc.object(doc.key(layer,"opacity"));
@@ -288,7 +297,7 @@ Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
         auto image=plane.draw(a,edge);
         auto alpha=unit(opacity);
         for(Size i=0;i<image.pixels.size();i+=4)if(image.pixels[i+3])
-            canvas.paint(canvas.image.pixels.data()+i,image.pixels.data()+i,alpha,Blend::normal);
+            canvas.paint(canvas.image.pixels.data()+i,image.pixels.data()+i,alpha,modes[value]);
         ++visible;
     }
     require(visible);

@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewer-1.5.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.7/ClassicPhotoViewer-1.5.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -106,14 +106,16 @@ The viewer can combine supported layers and masks at document resolution, includ
 | Adobe Photoshop | `.psd` `.psb` |
 | GIMP, Krita and OpenRaster | `.xcf` `.xcfgz` `.xcfbz2` `.kra` `.ora` |
 | X11 window dumps | `.xwd` |
-| Sketch and Pixelmator previews | `.sketch` `.pxm` `.pxd` |
-| Procreate, Clip Studio Paint and PaintTool SAI | `.procreate` `.clip` `.sai2` |
+| Sketch and Pixelmator | `.sketch` `.pxm` `.pxd` |
+| Procreate, Clip Studio Paint and PaintTool SAI 2 | `.procreate` `.clip` `.sai2` |
 | Affinity Photo, Designer and Publisher | `.afphoto` `.afdesign` `.afpub` |
 | CorelDRAW, PHOTO-PAINT and PaintShop Pro | `.cdr` `.cpt` `.psp` `.pspimage` |
 | MediBang Paint, Paint.NET and Aseprite | `.mdp` `.pdn` `.ase` `.aseprite` |
 | GIMP brushes and patterns, Photoshop brushes | `.gbr` `.gih` `.pat` `.abr` |
 
-The viewer reads a saved Sketch preview or a named Quick Look image in a Pixelmator file. Pixelmator Pro support covers single-file projects with a supported embedded preview. A project without a usable preview may not open. Some Affinity and CorelDRAW drawings also require a saved page image.
+The viewer can draw supported Sketch artboards and open bitmap layers in some original Pixelmator projects. Pixelmator Pro requires a supported embedded preview. Some Affinity and CorelDRAW drawings also require a saved page image. PaintTool SAI 2 support includes stored DPCM composites and JSSF previews. SAI 1 files are unsupported.
+
+Photoshop layer rendering includes CMYK and Lab channels at 8 or 16 bits and grayscale or RGB at 32 bits. The viewer also supports selected high-precision Krita and GIMP layers. Fonts, colour profiles, adjustments and effects can differ from the authoring application.
 
 ### Colour and HDR
 
@@ -185,4 +187,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.6_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage61-1.5.6/docs/STAGE_61.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage62-1.5.7/docs/STAGE_62.md) · [License](LICENSE)

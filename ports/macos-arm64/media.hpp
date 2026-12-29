@@ -126,8 +126,12 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
             // Keep large HEIF files on the sparse embedded-item reader.
             const bool heic=length<=(2u<<20)&&!std::memcmp(header+4,"ftyp",4)&&
                 (!std::memcmp(header+8,"heic",4)||!std::memcmp(header+8,"heix",4)||
-                 !std::memcmp(header+8,"mif1",4));
-            if(!png&&!heic&&!has_jxl_signature(header)){
+                 !std::memcmp(header+8,"mif1",4)||!std::memcmp(header+8,"avif",4)||
+                 !std::memcmp(header+8,"avis",4));
+            const bool compact=length<=(6u<<20)&&
+                ((header[0]==255&&header[1]==216&&header[2]==255)||
+                 !std::memcmp(header,"GIF87a",6)||!std::memcmp(header,"GIF89a",6));
+            if(!png&&!heic&&!compact&&!has_jxl_signature(header)&&!has_webp_signature(header)){
                 stream.rewind();
                 return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
             }
@@ -142,7 +146,9 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
             }
             std::uint8_t extra;
             if(stream.read({&extra,1}).bytes)throw std::runtime_error("Thumbnail input changed");
-            if(!png||!has_apng_control(bytes)){
+            // A complete APNG snapshot can use the bounded default-image
+            // decoder directly, avoiding a second read of the IDAT prefix.
+            {
                 struct Entry{
                     std::unique_ptr<std::uint8_t[]> source;
                     std::size_t size;
@@ -158,8 +164,12 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     return candidate->result;
                 candidate.reset();
                 auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
-                if((decoded.info.path=="png-default-image"||decoded.info.format=="JPEG XL"||
-                    decoded.info.format=="HEIF")&&decoded.bitmap.pixels.size()<=(4u<<20)){
+                if((decoded.info.path=="png-default-image"||decoded.info.path=="apng-default-bounded"||
+                    decoded.info.format=="JPEG XL"||
+                    decoded.info.format=="HEIF"||decoded.info.format=="AVIF"||
+                    decoded.info.format=="WebP"||decoded.info.format=="JPEG"||decoded.info.format=="GIF")&&
+                   decoded.info.path.find("partial")==std::string_view::npos&&
+                   decoded.bitmap.pixels.size()<=(4u<<20)){
                     auto item=std::make_shared<Entry>(std::move(input),bytes.size(),edge,decoded.bitmap);
                     std::lock_guard guard(lock);
                     recent=std::move(item);
