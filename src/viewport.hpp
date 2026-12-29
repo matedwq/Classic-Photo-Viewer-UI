@@ -207,6 +207,7 @@ class PageHistory {
             const auto &assets=previous.page->assets;
             if(!assets.encoded.empty()) return;
             cost+=previous.page->markup.capacity()+assets.bytes+(4u<<20);
+            cost+=previous.page->text.capacity()*sizeof(SvgPage::TextRun);
             cost+=assets.outlines.capacity()*sizeof(SvgAssets::Outline);
             for(const auto &line:assets.outlines) cost+=line.commands.capacity();
         }
@@ -217,7 +218,10 @@ class PageHistory {
         size_t n=1;
         for(auto &e:recent) {
             if(!e.bytes || e.index==next.front().index) continue;
-            if(n==next.size() || e.bytes>limit-cost) break;
+            if(n==next.size())break;
+            // A large scan may not fit next to the current page. A smaller
+            // facing page further back in the history can still be kept.
+            if(e.bytes>limit-cost)continue;
             cost+=e.bytes;
             next[n++]=std::move(e);
         }

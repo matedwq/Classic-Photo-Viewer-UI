@@ -747,6 +747,9 @@ struct Paint {
             if (!e.composite) {
                 e.mac=enc=="/MacRomanEncoding" || fieldOf(enc,"/BaseEncoding")=="/MacRomanEncoding";
                 e.win=enc=="/WinAnsiEncoding" || fieldOf(enc,"/BaseEncoding")=="/WinAnsiEncoding";
+                auto baseEncoding=enc.starts_with('/')?enc:fieldOf(enc,"/BaseEncoding");
+                e.cyrillic=baseEncoding=="/WinCyrillicEncoding"||baseEncoding=="/CP1251"||
+                    baseEncoding=="/Win1251Encoding"||baseEncoding=="/Windows-1251";
                 auto d=array(file->get(fieldOf(enc,"/Differences")));
                 charge(budget,d.size());
                 U index=0;
@@ -1607,7 +1610,8 @@ void Paint::paint(S input, S resources, State st, U depth) {
             // Keep a complete Unicode fallback if outline rendering failed.
         }
         if (readable.empty()) {
-            for (unsigned char c:text) CharacterMap::append(readable,c);
+            const bool cyrillic=!file&&(st.fontKey.ends_with("-CP1251")||st.fontKey.ends_with("-Win1251"));
+            for (unsigned char c:text) CharacterMap::append(readable,cyrillic?windows_cyrillic(c):c);
         }
         auto m = st.m * st.text * Matrix{st.textScale, 0, 0, -1, 0, st.rise};
         if (st.mode!=3 && st.mode!=7) page.add("<text fill=\"" + st.fill + "\" font-size=\"" + fmt(std::abs(st.font)) + "\" opacity=\"" + fmt(st.ca) +
@@ -1658,8 +1662,8 @@ void Paint::paint(S input, S resources, State st, U depth) {
             charge(budget, states.size());
             auto params = file->get(fieldOf(states, args.back()));
             charge(budget, params.size());
-            st.ca = std::clamp(num(fieldOf(params, "/ca"), st.ca), 0., 1.);
-            st.CA = std::clamp(num(fieldOf(params, "/CA"), st.CA), 0., 1.);
+            st.ca = std::clamp(num(file->get(fieldOf(params, "/ca")), st.ca), 0., 1.);
+            st.CA = std::clamp(num(file->get(fieldOf(params, "/CA")), st.CA), 0., 1.);
         } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") &&
                    path.find_first_of("LCHV") != Str::npos) {
             check(st.clipDepth < 32);
@@ -1687,10 +1691,18 @@ void Paint::paint(S input, S resources, State st, U depth) {
         else if ((op == "d" || op == "setdash") && args.size()>=2) {
             st.dash.clear();
             auto pattern=array(args[args.size()-2]);
-            S a=token(pattern),b=token(pattern);
-            double on=num(a),off=b.empty()?on:num(b);
-            if (on>0 && off>0 && on+off>=.01 && token(pattern).empty())
-                st.dash=" stroke-dasharray=\""+fmt(on)+" "+fmt(off)+"\" stroke-dashoffset=\""+fmt(v(1))+"\"";
+            Str lengths;
+            unsigned count=0;
+            double cycle=0;
+            for(auto item=token(pattern);!item.empty();item=token(pattern)){
+                auto n=num(item,-1);
+                if(++count>32||n<0||n>=1e7){lengths.clear();break;}
+                if(count>1)lengths+=' ';
+                lengths+=fmt(n);
+                cycle+=n;
+            }
+            if(!lengths.empty()&&cycle>=.01)
+                st.dash=" stroke-dasharray=\""+lengths+"\" stroke-dashoffset=\""+fmt(v(1))+"\"";
         } else if (op == "w" || op == "setlinewidth")
             st.width = std::max(.1, v(1));
         else if (op == "rg" || op == "RG" || op == "setrgbcolor" || op == "Xa" || op == "XA")
@@ -1731,7 +1743,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
         else if (op == "BT") {
             st.text = {};
             st.line = {};
-        } else if (op == "Tf" || op == "scalefont") {
+        } else if (op == "Tf" || op == "scalefont" || (ps && op=="selectfont")) {
             st.font = v(1);
             if (args.size() >= 2)
                 st.fontKey = args[args.size() - 2];
@@ -1900,6 +1912,37 @@ static void appearances(Paint &painter, const Sheet &sheet) {
         painter.paint(view(data), res.empty() ? sheet.resources : res, st, 1);
     }
 }
+// Some page generators leave only nested save/transform/restore commands
+// on a blank verso. Never treat an unknown drawing command as an empty page.
+static bool emptySheet(S input) {
+    if (input.size() > (64u << 10)) return false;
+    U depth = 0, operands = 0;
+    while (!input.empty()) {
+        S t = token(input);
+        if (t.empty()) break;
+        if (t == "q") {
+            if (operands || depth == 128) return false;
+            ++depth;
+        } else if (t == "Q") {
+            if (operands || !depth) return false;
+            --depth;
+        } else if (t == "cm") {
+            if (operands != 6) return false;
+            operands = 0;
+        } else {
+            if (++operands > 6 || t.size() > 64) return false;
+            if (t.front() == '+' || t.front() == '-') t.remove_prefix(1);
+            bool dot = false, number = false;
+            for (char c : t) {
+                if (digit(c)) number = true;
+                else if (c == '.' && !dot) dot = true;
+                else return false;
+            }
+            if (!number) return false;
+        }
+    }
+    return !depth && !operands;
+}
 static Scene pdf(S data) {
     auto file = std::make_shared<File>(data);
     // A multi-page book may include illustrations created with Illustrator.
@@ -1940,11 +1983,10 @@ static Scene pdf(S data) {
             buffer += view(v);
             buffer += ' ';
         }
-        // A genuinely empty sheet is a valid page. A failed drawing
-        // operation must still fail instead of returning a blank success.
-        if (!lost && buffer.find_first_not_of(" \t\r\n\f") == Str::npos)
-            out.painted = true;
         p.paint(buffer, sheet.resources, initial(sheet));
+        if (!lost && !out.painted && (buffer.find_first_not_of(" \t\r\n\f") == Str::npos ||
+                                      (file->pages.size() > 1 && emptySheet(buffer))))
+            out.painted = true;
         if (detailed && !sheet.annotations.empty())
             appearances(p, sheet);
         return out.finish();

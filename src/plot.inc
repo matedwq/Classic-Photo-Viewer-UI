@@ -19,7 +19,27 @@ constexpr U cad[]={0,0xdb2020,0xa88b00,0x009000,0x009caa,0x163ec8,0xbd30b4,0,0x7
 struct Drawing {
     struct Stroke {Point a,b;U ink;};
     std::vector<Stroke> lines;
-    struct Family {Point start,normal;double pitch;};
+    struct Family {
+        Point start,normal;
+        double pitch,shift=0,period=0,solid=0;
+        // Sorted intervals in drawing units. A zero-length dash is a dot.
+        std::vector<std::pair<double,double>> ink{};
+        double coverage(Point q,double offset,double scale)const{
+            double gap=pitch*scale;
+            double weight=gap<=1?1:1-std::abs(std::remainder(offset,pitch))*scale;
+            if(weight<=0||!period)return weight;
+            if(period*scale<=1)return weight*solid/period;
+            double pos=normal.y*q.x-normal.x*q.y-std::round(offset/pitch)*shift;
+            pos=std::fmod(pos,period);
+            if(pos<0)pos+=period;
+            auto next=std::lower_bound(ink.begin(),ink.end(),pos,
+                [](auto range,double v){return range.second<v;});
+            auto begin=next==ink.end()?ink.front().first+period:next->first;
+            if(begin<=pos)return weight;
+            auto end=next==ink.begin()?ink.back().second-period:next[-1].second;
+            return weight*std::max(0.,1-scale*std::min(begin-pos,pos-end));
+        }
+    };
     struct Fill {
         size_t first,end;
         std::vector<Family> stripes{};
@@ -145,9 +165,7 @@ struct Drawing {
                                 auto q=world-line.start;
                                 double offset=line.normal.x*q.x+line.normal.y*q.y;
                                 // Distant lines blend to their area coverage at thumbnail size.
-                                double gap=line.pitch*scale;
-                                double weight=gap<=1?1:1-std::abs(std::remainder(offset,line.pitch))*scale;
-                                alpha=std::max(alpha,weight);
+                                alpha=std::max(alpha,line.coverage(q,offset,scale));
                             }
                             if(gradient){
                                 auto t=std::clamp((along(world)-start)/(finish-start),0.,1.);
@@ -489,14 +507,36 @@ struct DXF {
                 auto first=i++;
                 while(i<a.size()&&a[i].code!=53&&a[i].code!=98)++i;
                 auto family=a.subspan(first,i-first);
-                // Only continuous definitions are representable here.
-                if(integer(family,79)!=0||paint.stripes.size()>=8)return;
-                auto normal=axis(value(family,53)*pi/180).normal();
+                auto count=integer(family,79);
+                if(count<0||count>32||paint.stripes.size()>=8)return;
+                double angle=value(family,53)*pi/180;
+                auto direction=d.matrix.u*std::cos(angle)+d.matrix.v*std::sin(angle);
+                auto unit=direction.length();
+                if(!(unit>1e-12&&unit<1e15))return;
+                auto normal=(direction*(1/unit)).normal();
                 auto delta=d.matrix.u*value(family,45)+d.matrix.v*value(family,46);
-                double pitch=std::abs(normal.x*delta.x+normal.y*delta.y);
+                double spacing=normal.x*delta.x+normal.y*delta.y;
+                double pitch=std::abs(spacing);
                 auto start=d.matrix({value(family,43),value(family,44)});
                 if(!(pitch>1e-12&&pitch<1e15&&std::abs(start.x)<1e15&&std::abs(start.y)<1e15))return;
-                paint.stripes.push_back({start,normal,pitch});
+                Drawing::Family line{start,normal,pitch};
+                if(count){
+                    line.shift=(normal.y*delta.x-normal.x*delta.y)*(spacing<0?-1:1);
+                    if(!(std::abs(line.shift)<1e15))return;
+                    int used=0;
+                    for(auto field:family)if(field.code==49){
+                        if(++used>count)return;
+                        auto length=number(field.value)*unit;
+                        if(!(std::abs(length)<1e15))return;
+                        if(length>=0){
+                            line.ink.emplace_back(line.period,line.period+length);
+                            line.solid+=length;
+                        }
+                        line.period+=std::abs(length);
+                    }
+                    if(used!=count||line.ink.empty()||line.period<=1e-12)return;
+                }
+                paint.stripes.push_back(std::move(line));
             }
             if(paint.stripes.empty())return;
         }

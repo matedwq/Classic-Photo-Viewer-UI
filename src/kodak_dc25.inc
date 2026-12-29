@@ -89,7 +89,50 @@ struct DC25 {
         for(unsigned y=0;y<h;++y){
             auto t=lines(y);
             std::array rows{line(t[0].a),line(t[0].b),line(t[1].a),line(t[1].b)};
-            for(unsigned x=0;x<w;++x){
+            // Four independent CCD positions. Keep the scalar operation
+            // order through both interpolations, the matrix and rounding.
+            unsigned x=0;
+            if(!decode_policy.scalar)for(;x+4<=w;x+=4){
+                auto dst=out.pixels.data()+4*(y*w+x);
+#if defined(CPV_ARM64)
+                float32x4_t samples[4];
+                for(unsigned j:{0u,2u}){
+                    auto a=vld2q_f32(rows[j]+2*x),b=vld2q_f32(rows[j+1]+2*x);
+                    for(unsigned p=0;p<2;++p)
+                        samples[j+p]=vaddq_f32(a.val[p],vmulq_n_f32(vsubq_f32(b.val[p],a.val[p]),t[j/2].f));
+                }
+                auto channel=[&](unsigned k){
+                    auto v=vdupq_n_f32(matrix[k][4]);
+                    for(unsigned i=0;i<4;++i)v=vaddq_f32(v,vmulq_n_f32(samples[i],matrix[k][i]));
+                    v=vmaxq_f32(vaddq_f32(v,vdupq_n_f32(.5f)),vdupq_n_f32(0));
+                    return vcvtq_u32_f32(vminq_f32(v,vdupq_n_f32(255)));
+                };
+                auto bg=vorrq_u32(channel(0),vshlq_n_u32(channel(1),8));
+                auto ra=vorrq_u32(vshlq_n_u32(channel(2),16),vdupq_n_u32(0xff000000u));
+                vst1q_u8(dst,vreinterpretq_u8_u32(vorrq_u32(bg,ra)));
+#else
+                __m128 samples[4];
+                for(unsigned j:{0u,2u}){
+                    auto vertical=[&](unsigned col){
+                        auto a=_mm_loadu_ps(rows[j]+col),b=_mm_loadu_ps(rows[j+1]+col);
+                        return _mm_add_ps(a,_mm_mul_ps(_mm_set1_ps(t[j/2].f),_mm_sub_ps(b,a)));
+                    };
+                    auto left=vertical(2*x),right=vertical(2*x+4);
+                    samples[j]=_mm_shuffle_ps(left,right,_MM_SHUFFLE(2,0,2,0));
+                    samples[j+1]=_mm_shuffle_ps(left,right,_MM_SHUFFLE(3,1,3,1));
+                }
+                auto channel=[&](unsigned k){
+                    auto v=_mm_set1_ps(matrix[k][4]);
+                    for(unsigned i=0;i<4;++i)v=_mm_add_ps(v,_mm_mul_ps(samples[i],_mm_set1_ps(matrix[k][i])));
+                    v=_mm_max_ps(_mm_add_ps(v,_mm_set1_ps(.5f)),_mm_setzero_ps());
+                    return _mm_cvttps_epi32(_mm_min_ps(v,_mm_set1_ps(255)));
+                };
+                auto bg=_mm_or_si128(channel(0),_mm_slli_epi32(channel(1),8));
+                auto ra=_mm_or_si128(_mm_slli_epi32(channel(2),16),_mm_set1_epi32(-16777216));
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dst),_mm_or_si128(bg,ra));
+#endif
+            }
+            for(;x<w;++x){
                 float samples[4];
                 interpolate(x,t,rows,samples);
                 auto dst=out.pixels.data()+4*(y*w+x);
@@ -110,15 +153,26 @@ struct DC25 {
         std::vector<Patch> patches;
         patches.reserve(4800);
         const unsigned w=im.width,h=im.height;
+        // Only the first and last columns of a patch can be fractional.
+        // Factor the exact integer area integral into row and column sums.
+        // 255 * 493 * 373 fits in 32 bits.
+        struct Columns {unsigned left,right,first,last;};
+        Columns cols[80];
+        for(unsigned i=0;i<80;++i){
+            unsigned l=i*w/80,r=((i+1)*w-1)/80;
+            cols[i]={l,r,(l+1)*80-i*w,(i+1)*w-r*80};
+        }
         for(unsigned j=0;j<60;++j)for(unsigned i=0;i<80;++i){
             unsigned sum[3]{};
+            auto [l,r,first,last]=cols[i];
             for(unsigned y=j*h/60;y*60<(j+1)*h;++y){
                 unsigned dy=std::min(60*(y+1),(j+1)*h)-std::max(60*y,j*h);
-                for(unsigned x=i*w/80;x*80<(i+1)*w;++x){
-                    unsigned dx=std::min(80*(x+1),(i+1)*w)-std::max(80*x,i*w);
-                    const auto p=im.pixels.data()+4*(y*w+x);
-                    for(unsigned k=0;k<3;++k)sum[k]+=p[k]*dx*dy;
-                }
+                const auto row=im.pixels.data()+4*y*w;
+                unsigned middle[3]{};
+                for(unsigned x=l+1;x<r;++x)
+                    for(unsigned k=0;k<3;++k)middle[k]+=row[4*x+k];
+                for(unsigned k=0;k<3;++k)
+                    sum[k]+=(first*row[4*l+k]+80*middle[k]+last*row[4*r+k])*dy;
             }
             Patch patch{};
             for(unsigned k=0;k<3;++k){
@@ -195,17 +249,21 @@ struct DC25 {
             tone[k][i]=std::uint8_t(refine?std::lround(response[k](i)):i);
         // Tabulate contributions once. No per-pixel matrix solve or
         // intermediate full-size image, and alpha remains untouched.
-        int table[3][3][256];
-        for(unsigned k=0;k<3;++k)for(unsigned a=0;a<3;++a)for(unsigned v=0;v<256;++v)
-            table[k][a][v]=int(std::round(4096*v*correction[k][a]));
-        int bias[3];
-        for(unsigned k=0;k<3;++k)bias[k]=2048+int(std::round(4096*128*correction[k][3]));
+        // Store all three contributions from a source level together.
+        // Adding the identity and bias after rounding preserves the Q12 fit.
+        int table[3][256][3];
+        for(unsigned k=0;k<3;++k){
+            int bias=2048+int(std::round(4096*128*correction[k][3]));
+            for(unsigned a=0;a<3;++a)for(unsigned v=0;v<256;++v)
+                table[a][v][k]=int(std::round(4096*v*correction[k][a]))+
+                    (a==k?4096*int(v):0)+(a==0?bias:0);
+        }
         for(std::size_t i=0;i<im.pixels.size();i+=4){
             auto p=im.pixels.data()+i;
             const auto b=p[0],g=p[1],r=p[2];
             for(unsigned k=0;k<3;++k){
-                const auto sum=bias[k]+table[k][0][b]+table[k][1][g]+table[k][2][r];
-                p[k]=tone[k][std::clamp(p[k]+(sum>>12),0,255)];
+                const auto sum=table[0][b][k]+table[1][g][k]+table[2][r][k];
+                p[k]=tone[k][std::clamp(sum>>12,0,255)];
             }
         }
     }

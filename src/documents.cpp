@@ -13,6 +13,7 @@
 #include "jpeg.hpp"
 #include "png.hpp"
 #include "svg.hpp"
+#include "cyrillic.hpp"
 #include "tiff.hpp"
 #include "tiff_fax.hpp"
 #include "tiff_lzw.hpp"
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -313,8 +315,17 @@ struct Page {
     void placeImage(U id, Matrix m, double opacity, S tint = {}) {
         Str paint;
         if (!tint.empty()) paint = " data-stencil=\"1\" fill=\"" + Str(tint) + "\"";
-        add("<image href=\"#raster" + std::to_string(id) + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\"" +
-            paint + " opacity=\""+fmt(opacity)+"\""+m.svg() + "/>");
+        // This self-contained command maps the unit square through the page
+        // matrix. Exclude offscreen scans before parsing a zoomed tile.
+        auto dx=1e-7*(1+std::abs(m.e)+std::abs(m.a)+std::abs(m.c));
+        auto dy=1e-7*(1+std::abs(m.f)+std::abs(m.b)+std::abs(m.d));
+        SvgPage::TextRun bounds{};
+        bounds.left=m.e+std::min(0.,m.a)+std::min(0.,m.c)-dx;
+        bounds.right=m.e+std::max(0.,m.a)+std::max(0.,m.c)+dx;
+        bounds.top=m.f+std::min(0.,m.b)+std::min(0.,m.d)-dy;
+        bounds.bottom=m.f+std::max(0.,m.b)+std::max(0.,m.d)+dy;
+        addText("<image href=\"#raster" + std::to_string(id) + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\"" +
+            paint + " opacity=\""+fmt(opacity)+"\""+m.svg() + "/>",bounds);
     }
     void image(Image im, Matrix m, double opacity=1) {
         placeImage(storeImage(std::move(im)),m,opacity);

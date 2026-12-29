@@ -167,10 +167,11 @@ static U namedGlyph(S s) {
 struct FontCodes {
     struct Unit { U id, scalar; bool space; };
     const CharacterMap *encoding{}, *toUnicode{};
-    bool composite{}, identity{}, win{}, mac{};
+    bool composite{}, identity{}, win{}, mac{}, cyrillic{};
     std::map<U,U> differences;
     U simple(U ch) const {
         if (auto i=differences.find(ch);i!=differences.end()) return i->second;
+        if(cyrillic)return windows_cyrillic(ch);
         constexpr U roman[]={
             196,197,199,201,209,214,220,225,224,226,228,227,229,231,233,232,
             234,235,237,236,238,239,241,243,242,244,246,245,250,249,251,252,

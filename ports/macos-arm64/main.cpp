@@ -30,7 +30,7 @@ using namespace std::chrono_literals;
 enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full,Pause,PrevPage,NextPage,
     Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy,DiagnosticAll,ChangeSuite,ChangeMode};
 struct Frame{
-    Picture image;
+    Picture image,fitted;
     unsigned width{},height{},overviewEdge{},page{},pages{};
     std::uint64_t delayNS{};
     std::size_t index{};
@@ -50,7 +50,8 @@ struct State{
     // The worker owns the player. Only the UI clock publishes its snapshots.
     std::deque<Frame> ready;
     dispatch_source_t alarm{};
-    id activity{};
+    CFRunLoopSourceRef presentation{};
+    id activity{},motionLayer{};
     unsigned turns{};
     double zoom{};
     z::Point pan{};
@@ -59,7 +60,7 @@ struct State{
     Clock::time_point deadline{},refine{},armed=Clock::time_point::max();
     // Store tile edges in page space. A pending zoom or pan can draw the
     // previous detail at its new location without reusing any older page.
-    struct Patch{Picture pixels;double x0,y0,x1,y1;};
+    struct Patch{Picture pixels;double x0,y0,x1,y1;viewport::Tile key;};
     std::vector<Patch> detail;
     std::stop_source refinement,opening;
     id report{},text{},score{},instructions{},threads{},mode{},isa{},format{},tasks{},saveAs{};
@@ -79,7 +80,7 @@ void message(const std::string& title,const std::string& body){
     send<long>(alert,"runModal");send(alert,"release");
 }
 void status(std::string s){send(ui().status,"setStringValue:",string(s));}
-void redraw(){send(ui().view,"setNeedsDisplay:",BOOL(true));}
+void redraw();
 void tick(id,SEL,id);
 void prepare_next();
 void playback_activity(bool active){
@@ -114,14 +115,29 @@ void schedule(){
     }
     if(visible&&s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
     if(playing&&due!=Clock::time_point::max()){
-        // Strict one-shot on the UI queue. Recheck the absolute deadline in
-        // tick even after pause, navigation or an early dispatch wakeup.
-        if(!s.alarm){
-            s.alarm=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,dispatch_get_main_queue());
+        // A strict timer on the main dispatch queue can sit behind unrelated
+        // launch work or stop during event tracking. Only signal the run loop
+        // from the timer queue. All frame state stays on the AppKit thread.
+        if(!s.presentation){
+            CFRunLoopSourceContext context{};
+            context.perform=[](void*){
+                auto& state=ui();
+                if(state.armed==Clock::time_point::max())return;
+                state.armed=Clock::time_point::max();
+                tick(nil,nullptr,nil); // rechecks the current monotonic deadline
+            };
+            s.presentation=CFRunLoopSourceCreate(nullptr,-1,&context);
+            if(s.presentation)
+                CFRunLoopAddSource(CFRunLoopGetMain(),s.presentation,kCFRunLoopCommonModes);
+        }
+        if(!s.alarm&&s.presentation){
+            auto queue=dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0);
+            s.alarm=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,queue);
             if(s.alarm){
-                dispatch_source_set_event_handler_f(s.alarm,[](void*){
-                    ui().armed=Clock::time_point::max();
-                    tick(nil,nullptr,nil);
+                dispatch_set_context(s.alarm,s.presentation);
+                dispatch_source_set_event_handler_f(s.alarm,[](void* source){
+                    CFRunLoopSourceSignal(static_cast<CFRunLoopSourceRef>(source));
+                    CFRunLoopWakeUp(CFRunLoopGetMain());
                 });
                 dispatch_activate(s.alarm);
             }
@@ -161,6 +177,82 @@ struct Geometry{
     double zoom=std::max(fit,ui().zoom);
     z::Rect image=z::draw_rect(w,h,x,y,zoom,ui().pan);
 };
+// Use the same sRGB canvas, white background and high interpolation as
+// drawRect. Retain the original surface for zoom, rotation and inspection.
+struct FitSize{unsigned w{},h{};};
+Picture fit_animation(const Picture& src,FitSize size){
+    if(!src||!size.w||!size.h||size.w>=CGImageGetWidth(src.get())||
+       size.h>=CGImageGetHeight(src.get())||std::uint64_t(size.w)*size.h>4u*1024*1024)return {};
+    auto flags=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaPremultipliedFirst));
+    auto ctx=CGBitmapContextCreate(nullptr,size.w,size.h,8,0,display_srgb(),flags);
+    if(!ctx)return {};
+    auto rect=CGRectMake(0,0,size.w,size.h);
+    CGContextSetRGBFillColor(ctx,1,1,1,1);
+    CGContextFillRect(ctx,rect);
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+    CGContextDrawImage(ctx,rect,src.get());
+    auto image=CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image?Picture(image,CGImageRelease):Picture{};
+}
+// On macOS 26 redrawing the view's backing store for each frame can
+// synchronously wait for the preceding texture. Replace just the animated
+// layer, at the exact destination pixel dimensions, with implicit fades off.
+bool publish_animation(){
+    auto& s=ui();
+    if(!s.front.animated||!s.front.image||s.front.hdr||s.turns||!s.detail.empty())return false;
+    Geometry g;
+    const auto r=g.image;
+    const auto width=r.right-r.left,height=r.bottom-r.top;
+    if(g.zoom>1.||width<=0||height<=0||r.left<0||r.top<0||r.right>g.w||r.bottom>g.h)return false;
+    auto matches=[&](const Picture& p){
+        return p&&CGImageGetWidth(p.get())==unsigned(width)&&CGImageGetHeight(p.get())==unsigned(height);
+    };
+    auto image=s.front.image;
+    if(!matches(image)){
+        // A resize can invalidate the precomputed size between decode and display.
+        if(!matches(s.front.fitted))
+            s.front.fitted=fit_animation(image,{unsigned(width),unsigned(height)});
+        if(!matches(s.front.fitted))return false;
+        image=s.front.fitted;
+    }
+    auto canvas=send<id>(s.view,"layer");
+    if(!canvas)return false;
+    const bool entering=!s.motionLayer;
+    if(entering){
+        s.motionLayer=create("CALayer");
+        if(!s.motionLayer)return false;
+    }
+    auto tx=type("CATransaction");
+    send(tx,"begin");
+    send(tx,"setDisableActions:",BOOL(true));
+    if(send<id>(s.motionLayer,"superlayer")!=canvas)
+        send(canvas,"addSublayer:",s.motionLayer);
+    send(s.motionLayer,"setContentsScale:",g.scale);
+    send(s.motionLayer,"setFrame:",CGRectMake(r.left/g.scale,(g.h-r.bottom)/g.scale,
+                                              width/g.scale,height/g.scale));
+    send(s.motionLayer,"setContents:",image.get());
+    send(tx,"commit");
+    // Clear a previous document or photograph just once, behind the layer.
+    if(entering)send(s.view,"setNeedsDisplay:",BOOL(true));
+    return true;
+}
+void redraw(){
+    auto& s=ui();
+    if(__builtin_available(macOS 26.0,*)){
+        if(publish_animation())return;
+    }
+    if(s.motionLayer){
+        auto tx=type("CATransaction");
+        send(tx,"begin");
+        send(tx,"setDisableActions:",BOOL(true));
+        send(s.motionLayer,"removeFromSuperlayer");
+        send(s.motionLayer,"release");
+        s.motionLayer=nil;
+        send(tx,"commit");
+    }
+    send(s.view,"setNeedsDisplay:",BOOL(true));
+}
 void zoom(double factor,std::optional<z::Point> anchor={}){
     auto& s=ui();
     if(!s.front.image)return;
@@ -177,7 +269,7 @@ void draw(id,SEL,CGRect){
     Geometry g;
     CGContextSetRGBFillColor(ctx,1,1,1,1);
     CGContextFillRect(ctx,g.rect);
-    if(!s.front.image)return;
+    if(!s.front.image||s.motionLayer)return;
     auto r=g.image;
     double w=(r.right-r.left)/g.scale,h=(r.bottom-r.top)/g.scale;
     CGContextSaveGState(ctx);
@@ -380,7 +472,7 @@ void refine(){
     s.refine=Clock::time_point::max();
     if(!s.media||!s.front.refinable)return;
     Geometry g;
-    auto tiles=regions(g.image,g.w,g.h,s.turns);
+    auto tiles=regions(g.image,g.w,g.h,s.turns,bool(s.media->vector));
     if(tiles.empty()||(s.front.overviewEdge&&
        unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)){
         if(!s.detail.empty()){s.detail.clear();redraw();}
@@ -388,15 +480,26 @@ void refine(){
     }
     s.rendering=true;
     s.refinement=std::stop_source{};
-    post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),stop=s.refinement.get_token()]{
+    // reset/show invalidates detail on every new file and page. Preserve
+    // only exact matches from this page at the current scale and rotation.
+    auto previous=s.media->vector?s.detail:std::vector<State::Patch>{};
+    post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),
+                   previous=std::move(previous),stop=s.refinement.get_token()]{
         std::vector<State::Patch> detail;
         try{
+            detail.reserve(tiles.size());
             for(auto& t:tiles){
+                if(stop.stop_requested())break;
+                if(auto it=std::find_if(previous.begin(),previous.end(),[&](auto& p){return p.key==t;});
+                   it!=previous.end()){
+                    detail.push_back(*it);
+                    continue;
+                }
                 auto im=detail_region(*m,t,stop);
                 if(stop.stop_requested())break;
                 double width=g.image.right-g.image.left,height=g.image.bottom-g.image.top;
                 detail.push_back({raster(std::move(im)),t.x/width,t.y/height,
-                                  (t.x+t.w)/width,(t.y+t.h)/height});
+                                  (t.x+t.w)/width,(t.y+t.h)/height,t});
             }
         }catch(...){detail.clear();}
         main_thread([detail=std::move(detail),rev]()mutable{
@@ -421,10 +524,30 @@ void prepare_next(){
     auto& s=ui();
     s.advancing=true;
     auto previous=s.ready.empty()?s.front.image:s.ready.back().image;
-    post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous)]()mutable{
+    FitSize fit;
+    if(__builtin_available(macOS 26.0,*)){
+        if(!s.turns&&!s.front.hdr&&s.front.animated){
+            Geometry g;
+            if(g.zoom<1.){
+                const auto r=g.image;
+                fit={unsigned(r.right-r.left),unsigned(r.bottom-r.top)};
+            }
+        }
+    }
+    post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous),fit]()mutable{
         Frame next;
         const bool start=ticket==ui().request;
-        try{if(start&&m->animation->advance())next=prepare(*m,true,std::move(previous));}catch(...){}
+        try{
+            if(start&&m->animation->advance()){
+                next=prepare(*m,true,std::move(previous));
+                // Honour the existing 32 MiB lookahead allowance, including
+                // the full input and any additional fitted frame in flight.
+                const auto count=lookahead_frames(next.width,next.height,next.delayNS);
+                const auto pixels=std::uint64_t(next.width)*next.height+std::uint64_t(fit.w)*fit.h;
+                if(fit.w&&count&&pixels<=8u*1024*1024/count)
+                    next.fitted=fit_animation(next.image,fit);
+            }
+        }catch(...){}
         main_thread([m,start,next=std::move(next)]()mutable{
             auto& s=ui();
             if(m!=s.media)return;
@@ -855,6 +978,8 @@ void build(fs::path initial={}){
     for(auto sel:{"scrollWheel:","magnifyWithEvent:","mouseDown:","mouseDragged:"})method(canvas,sel,gesture,"v@:@");
     objc_registerClassPair(canvas);
     s.window=window("Classic Photo Viewer UI",1000,710);
+    // The viewer owns no persistent document window or saved frame queue.
+    send(s.window,"setRestorable:",BOOL(false));
     send(s.window,"setDelegate:",s.delegate);
     send(s.window,"setContentMinSize:",CGSizeMake(680,320));
     auto root=send<id>(s.window,"contentView");
@@ -906,7 +1031,7 @@ int main(int argc,char** argv)try{
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
                 if(s.detail.empty())return 4;
                 Geometry g;
-                auto tiles=regions(g.image,g.w,g.h,s.turns);
+                auto tiles=regions(g.image,g.w,g.h,s.turns,bool(s.media->vector));
                 if(tiles.size()!=s.detail.size())return 5;
                 for(size_t i=0;i<tiles.size();++i){
                     auto p=s.detail[i].pixels.get();

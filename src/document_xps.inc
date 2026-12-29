@@ -399,12 +399,15 @@ static Scene xps(std::shared_ptr<Zip> a) {
         std::vector<std::pair<Matrix, U>> stack;
         XGlyphs outlines;
         std::map<Str, std::shared_ptr<OutlineFont>> fonts;
+        std::map<Str,double,std::less<>> maskAlpha;
         auto groups = [&](S tag, Matrix mat, double alpha = 1.) {
             U count = 0;
             if (!detailed)
                 return count;
             double opacity = std::clamp(num(field(tag, "Opacity"), 1) * alpha, 0., 1.);
-            opacity *= xalpha(field(tag, "OpacityMask"));
+            auto mask=field(tag,"OpacityMask");
+            auto found=maskAlpha.find(resourceKey(mask));
+            opacity*=found==maskAlpha.end()?xalpha(mask):found->second;
             if (opacity != 1) {
                 out.add("<g opacity=\"" + fmt(opacity) + "\">");
                 ++count;
@@ -447,8 +450,12 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 }
             }
             if(tag.starts_with("SolidColorBrush ")){
-                if(fills.emplace(Str(key),Str(field(tag,"Color"))).second)
-                    brushAlpha.emplace(Str(key),std::clamp(num(field(tag,"Opacity"),1),0.,1.));
+                auto color=field(tag,"Color");
+                if(fills.emplace(Str(key),Str(color)).second){
+                    double opacity=std::clamp(num(field(tag,"Opacity"),1),0.,1.);
+                    brushAlpha.emplace(Str(key),opacity);
+                    maskAlpha.emplace(Str(key),opacity*xalpha(color));
+                }
             }
             if(tag.starts_with("RadialGradientBrush ") || tag.starts_with("LinearGradientBrush ")){
                 auto paint=paintGradient(tag,body);
@@ -461,6 +468,28 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 charge(budget,tag.size()+base.size());
                 brushes.emplace(Str(id),std::pair{Str(tag),Str(base)});
             }
+        };
+        // Resolve nested dictionaries relative to their own package part.
+        // Visit each part once, including cycles. No external URI fetches.
+        std::set<Str> loaded;
+        auto importPart=[&](auto&& self,S base,S source,unsigned depth)->void{
+            if(depth>=12||loaded.size()>=128)return;
+            try{
+                auto key=folded(relative(base,source));
+                auto part=parts.find(key);
+                if(part==parts.end()||!loaded.emplace(key).second)return;
+                auto xml=xmlBytes(a->get(part->second,2u<<20));
+                charge(budget,xml.size());
+                S tail=xml;
+                while(!tail.empty()){
+                    auto item=localTag(element(tail));
+                    if(item.empty())break;
+                    if(item.starts_with("ResourceDictionary ")&&!field(item,"Source").empty())
+                        self(self,part->second,field(item,"Source"),depth+1);
+                    else if(item.starts_with("ImageBrush "))remember(item,part->second);
+                    else resource(item,tail);
+                }
+            }catch(const std::runtime_error&){ /* Retain other usable page resources. */ }
         };
         auto brush=[&](S tag,S base,Matrix mat) {
             auto ref=field(tag,"ImageSource");
@@ -513,19 +542,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             if (closing && kind=="Canvas") kind="/Canvas";
             if (closing && kind!="/Canvas") continue;
             if (kind=="ResourceDictionary" && !field(t,"Source").empty()) {
-                try {
-                    auto part=parts.find(folded(relative(name,field(t,"Source"))));
-                    if (part!=parts.end()) {
-                        auto source=xmlBytes(a->get(part->second,2u<<20));
-                        S q=source;
-                        while (!q.empty()) {
-                            S item=localTag(element(q));
-                            if (item.empty()) break;
-                            if (item.starts_with("ImageBrush ")) remember(item,part->second);
-                            else resource(item,q);
-                        }
-                    }
-                } catch (const std::runtime_error &) {}
+                importPart(importPart,name,field(t,"Source"),0);
                 continue;
             }
             if (kind == "/Canvas") {
