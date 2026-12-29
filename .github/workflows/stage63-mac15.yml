@@ -427,3 +427,5 @@ jobs:
           if-no-files-found: error
 
 # Include the sparse stroke regression fix in this comparison.
+
+# Include the blank verso regression in the release application and source kit.

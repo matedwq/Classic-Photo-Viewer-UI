@@ -44,7 +44,7 @@ void kodak(bool high){
 void pdf(){
     auto b=bytes(R"(%PDF-1.5
 1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
-2 0 obj <</Type/Pages/Kids[3 0 R 7 0 R]/Count 2/MediaBox[0 0 96 96]>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R 9 0 R 7 0 R 11 0 R 13 0 R]/Count 5/MediaBox[0 0 96 96]>>endobj
 3 0 obj <</Type/Page/Contents 4 0 R/Resources<</Font<</F 5 0 R>>/ExtGState<</A <</ca 6 0 R>>>>>> >>endobj
 4 0 obj <<>>stream
 /A gs 0 0 0 rg 0 0 96 32 re f BT /F 10 Tf 3 65 Td <C0A8B8FFC1> Tj ET
@@ -57,14 +57,38 @@ endobj
 1 0 0 rg 0 0 96 96 re f
 endstream
 endobj
+9 0 obj <</Type/Page/Contents 10 0 R>>endobj
+10 0 obj <<>>stream
+q 1 0 0 -1 0 96.0 cm q 1 0 0 1 +3 .25 cm Q Q
+endstream
+endobj
+11 0 obj <</Type/Page/Contents 12 0 R>>endobj
+12 0 obj <<>>stream
+q /Missing Do Q
+endstream
+endobj
+13 0 obj <</Type/Page/Contents 14 0 R>>endobj
+14 0 obj <<>>stream
+q 1 0 0 1 0 cm Q
+endstream
+endobj
 %%EOF)");
     auto s=parse_scene(b);
     std::shared_ptr<SvgPage> p;
     auto im=s.prepare(0,0,&p);
-    check(s.pages==2&&p&&p->markup.find("\xd0\x90\xd0\x81\xd1\x91\xd1\x8f\xd0\x96")!=std::string::npos,
+    check(s.pages==5&&p&&p->markup.find("\xd0\x90\xd0\x81\xd1\x91\xd1\x8f\xd0\x96")!=std::string::npos,
           "Cyrillic base and Differences precedence");
     check(at(im,32,im.height-8)>=125&&at(im,32,im.height-8)<=130,"Indirect PDF opacity");
-    auto red=s.draw(1,0);
+    auto blank=s.draw(1,0);
+    check(blank.width==im.width&&blank.height==im.height&&
+          std::all_of(blank.pixels.begin(),blank.pixels.end(),[](auto c){return c==255;}),
+          "Blank verso with transforms");
+    for(auto index:{3u,4u}){
+        bool rejected=false;
+        try{(void)s.draw(index,0);}catch(const std::runtime_error&){rejected=true;}
+        check(rejected,"Invalid commands cannot substitute a blank page");
+    }
+    auto red=s.draw(2,0);
     check(at(red,32,32)==0&&at(red,32,32,2)==255&&s.draw(0,0).pixels==im.pixels,"Adjacent pages");
     auto full=viewport::vector_region(*p,{387,387,0,0,387,387},{});
     auto part=viewport::vector_region(*p,{387,387,7,94,73,255},{});

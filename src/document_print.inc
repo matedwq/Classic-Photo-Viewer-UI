@@ -1912,6 +1912,37 @@ static void appearances(Paint &painter, const Sheet &sheet) {
         painter.paint(view(data), res.empty() ? sheet.resources : res, st, 1);
     }
 }
+// Some page generators leave only nested save/transform/restore commands
+// on a blank verso. Never treat an unknown drawing command as an empty page.
+static bool emptySheet(S input) {
+    if (input.size() > (64u << 10)) return false;
+    U depth = 0, operands = 0;
+    while (!input.empty()) {
+        S t = token(input);
+        if (t.empty()) break;
+        if (t == "q") {
+            if (operands || depth == 128) return false;
+            ++depth;
+        } else if (t == "Q") {
+            if (operands || !depth) return false;
+            --depth;
+        } else if (t == "cm") {
+            if (operands != 6) return false;
+            operands = 0;
+        } else {
+            if (++operands > 6 || t.size() > 64) return false;
+            if (t.front() == '+' || t.front() == '-') t.remove_prefix(1);
+            bool dot = false, number = false;
+            for (char c : t) {
+                if (digit(c)) number = true;
+                else if (c == '.' && !dot) dot = true;
+                else return false;
+            }
+            if (!number) return false;
+        }
+    }
+    return !depth && !operands;
+}
 static Scene pdf(S data) {
     auto file = std::make_shared<File>(data);
     // A multi-page book may include illustrations created with Illustrator.
@@ -1952,11 +1983,10 @@ static Scene pdf(S data) {
             buffer += view(v);
             buffer += ' ';
         }
-        // A genuinely empty sheet is a valid page. A failed drawing
-        // operation must still fail instead of returning a blank success.
-        if (!lost && buffer.find_first_not_of(" \t\r\n\f") == Str::npos)
-            out.painted = true;
         p.paint(buffer, sheet.resources, initial(sheet));
+        if (!lost && !out.painted && (buffer.find_first_not_of(" \t\r\n\f") == Str::npos ||
+                                      (file->pages.size() > 1 && emptySheet(buffer))))
+            out.painted = true;
         if (detailed && !sheet.annotations.empty())
             appearances(p, sheet);
         return out.finish();
