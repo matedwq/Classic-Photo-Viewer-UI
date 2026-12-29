@@ -19,8 +19,12 @@ def compare(index):
 
         def probe(name, *args):
             result = subprocess.run([Path('build', name), *args], input=data, timeout=1200,
-                                    capture_output=True, check=True)
-            return result.stdout.decode().split()
+                                    capture_output=True)
+            output = result.stdout.decode().split()
+            if result.returncode == 1 and 'rejection' in entry:
+                return ['failed', result.stderr.decode()[:80], output]
+            result.check_returncode()
+            return output
 
         if 'hash131' in entry:
             output = probe('stage42_replay', '--compare-memory')

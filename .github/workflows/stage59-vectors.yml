@@ -2,7 +2,7 @@ name: Stage 59 vector and motion replay
 on:
   push:
     branches: ['stage59-1.5.4']
-    paths: ['.github/workflows/stage59-vectors.yml']
+    paths: ['.github/workflows/stage59-vectors.yml','tools/stage59_vectors.py']
 permissions:
   contents: read
 jobs:
