@@ -51,7 +51,17 @@ def compare(row, old, new):
         a, b = [], []
         for exe in (old, new, new, old, new, old, old, new):
             result = capture(exe, file, "--view")
-            if a:
+            if n == 1111 and Path("docs/stage60-colour.json").exists():
+                # The DP0 Quattro has an intentional display response change.
+                # Both expected fingerprints come from the independent replay.
+                data = json.loads(Path("docs/stage60-colour.json").read_text())
+                ref = next(r for r in data if r["sha256"] == row["sha"])
+                expected = ref["before"] if exe == old else ref["hashes"][0]
+                assert result[4] == expected, (n, expected, result)
+                assert result[7] == ref["hashes"][3]
+                if a:
+                    assert a[0][2:4] + a[0][5:8] == result[2:4] + result[5:8]
+            elif a:
                 assert a[0][2:8] == result[2:8], (n, a[0], result)
             (a if exe == old else b).append(result)
         out.update(before=a, after=b)

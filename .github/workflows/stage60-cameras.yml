@@ -2,7 +2,7 @@ name: Stage 60 camera sensor and speed comparison
 on:
   push:
     branches: ['stage60-1.5.5']
-    paths: ['.github/workflows/stage60-cameras.yml','tools/stage59_cameras.py']
+    paths: ['.github/workflows/stage60-cameras.yml','tools/stage59_cameras.py','tools/stage60_kodak.py']
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,8 @@ jobs:
           - os: windows-11-arm
             arch: ARM64
           - os: macos-15
+            arch: arm64
+          - os: macos-latest
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
@@ -38,7 +40,25 @@ jobs:
             fi
             cmake --build "$tree/out" --target stage49_camera --config Release --parallel 4
           done
+      - name: Verify K25 before and after the camera response change
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage60_kodak.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe > kodak.jsonl
+          else
+            sw_vers -productVersion > system.txt
+            python3 tools/stage60_kodak.py old/out/stage49_camera out/stage49_camera > kodak.jsonl
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kodak-${{ matrix.os }}
+          path: |
+            kodak.jsonl
+            system.txt
+          if-no-files-found: error
       - name: Check sensor planes and time the viewer and thumbnail
+        if: always()
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
