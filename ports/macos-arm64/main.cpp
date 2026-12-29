@@ -51,7 +51,7 @@ struct State{
     std::deque<Frame> ready;
     dispatch_source_t alarm{};
     CFRunLoopSourceRef presentation{};
-    id activity{};
+    id activity{},motionLayer{};
     unsigned turns{};
     double zoom{};
     z::Point pan{};
@@ -80,7 +80,7 @@ void message(const std::string& title,const std::string& body){
     send<long>(alert,"runModal");send(alert,"release");
 }
 void status(std::string s){send(ui().status,"setStringValue:",string(s));}
-void redraw(){send(ui().view,"setNeedsDisplay:",BOOL(true));}
+void redraw();
 void tick(id,SEL,id);
 void prepare_next();
 void playback_activity(bool active){
@@ -177,6 +177,56 @@ struct Geometry{
     double zoom=std::max(fit,ui().zoom);
     z::Rect image=z::draw_rect(w,h,x,y,zoom,ui().pan);
 };
+// On macOS 26 drawing every frame into the view's backing store can
+// synchronously wait for the preceding texture. At native scale the frame
+// already has exactly the pixels required by the compositor. Keep the white
+// canvas and replace only the immutable image, without a fade or resampling.
+bool publish_native_frame(){
+    auto& s=ui();
+    if(!s.front.animated||!s.front.image||s.front.hdr||s.turns||!s.detail.empty())return false;
+    Geometry g;
+    const auto r=g.image;
+    const auto width=r.right-r.left,height=r.bottom-r.top;
+    if(g.zoom!=1.||width<=0||height<=0||r.left<0||r.top<0||r.right>g.w||r.bottom>g.h||
+       CGImageGetWidth(s.front.image.get())!=unsigned(width)||
+       CGImageGetHeight(s.front.image.get())!=unsigned(height))return false;
+    auto canvas=send<id>(s.view,"layer");
+    if(!canvas)return false;
+    const bool entering=!s.motionLayer;
+    if(entering){
+        s.motionLayer=create("CALayer");
+        if(!s.motionLayer)return false;
+    }
+    auto tx=type("CATransaction");
+    send(tx,"begin");
+    send(tx,"setDisableActions:",BOOL(true));
+    if(send<id>(s.motionLayer,"superlayer")!=canvas)
+        send(canvas,"addSublayer:",s.motionLayer);
+    send(s.motionLayer,"setContentsScale:",g.scale);
+    send(s.motionLayer,"setFrame:",CGRectMake(r.left/g.scale,(g.h-r.bottom)/g.scale,
+                                              width/g.scale,height/g.scale));
+    send(s.motionLayer,"setContents:",s.front.image.get());
+    send(tx,"commit");
+    // Clear a previous document or photograph just once, behind the layer.
+    if(entering)send(s.view,"setNeedsDisplay:",BOOL(true));
+    return true;
+}
+void redraw(){
+    auto& s=ui();
+    if(__builtin_available(macOS 26.0,*)){
+        if(publish_native_frame())return;
+    }
+    if(s.motionLayer){
+        auto tx=type("CATransaction");
+        send(tx,"begin");
+        send(tx,"setDisableActions:",BOOL(true));
+        send(s.motionLayer,"removeFromSuperlayer");
+        send(s.motionLayer,"release");
+        s.motionLayer=nil;
+        send(tx,"commit");
+    }
+    send(s.view,"setNeedsDisplay:",BOOL(true));
+}
 void zoom(double factor,std::optional<z::Point> anchor={}){
     auto& s=ui();
     if(!s.front.image)return;
@@ -193,7 +243,7 @@ void draw(id,SEL,CGRect){
     Geometry g;
     CGContextSetRGBFillColor(ctx,1,1,1,1);
     CGContextFillRect(ctx,g.rect);
-    if(!s.front.image)return;
+    if(!s.front.image||s.motionLayer)return;
     auto r=g.image;
     double w=(r.right-r.left)/g.scale,h=(r.bottom-r.top)/g.scale;
     CGContextSaveGState(ctx);
