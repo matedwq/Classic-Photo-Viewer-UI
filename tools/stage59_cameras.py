@@ -32,7 +32,10 @@ def capture(exe, file, mode, arq=False):
 
 def compare(row, old, new):
     n = row["id"]
-    assert row["url"].startswith(f"https://raw.pixls.us/getfile.php/{n}/")
+    if row.get("mirror"):
+        assert row["url"].startswith("https://raw.githubusercontent.com/")
+    else:
+        assert row["url"].startswith(f"https://raw.pixls.us/getfile.php/{n}/")
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / ("sensor." + row["ext"])
         subprocess.run(["curl", "--proto", "=https", "-fsSL", "--retry", "2",
@@ -42,7 +45,7 @@ def compare(row, old, new):
         arq = row["ext"] == "ARQ"
         samples = capture(new, file, "--samples", arq)
         out = dict(id=n, sensor=samples, size=file.stat().st_size)
-        if n in {885, 2204, 6949, 7273, 7282, 3472, 3721, 3255}:
+        if not row.get("mirror") and n in {885, 2204, 6949, 7273, 7282, 3472, 3721, 3255}:
             out["added"] = capture(new, file, "--view", arq)
             if n in {3472, 3721, 6949, 3255}:
                 out["thumbnails"] = capture(new, file, "--sizes", arq)
@@ -69,12 +72,15 @@ def compare(row, old, new):
 
 
 if __name__ == "__main__":
-    rows = Path("docs/stage59-camera-inputs.jsonl").read_text().splitlines()
+    mirrored = sys.argv[3:] == ["--mirrors"]
+    manifest = "stage60-camera-inputs.jsonl" if mirrored else "stage59-camera-inputs.jsonl"
+    rows = (Path("docs") / manifest).read_text().splitlines()
     errors = []
     for line in rows:
         row = json.loads(line)
         try:
-            print(json.dumps(compare(row, *sys.argv[1:])), flush=True)
+            row["mirror"] = mirrored
+            print(json.dumps(compare(row, *sys.argv[1:3])), flush=True)
         except Exception as exc:
             errors.append((row["id"], str(exc)))
             print(row["id"], str(exc), file=sys.stderr, flush=True)

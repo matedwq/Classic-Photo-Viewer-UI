@@ -1,4 +1,4 @@
-name: Stage 60 camera sensor and speed comparison
+name: Stage 60 colour and mirrored camera comparisons
 on:
   push:
     branches: ['stage60-1.5.5']
@@ -57,14 +57,14 @@ jobs:
             kodak.jsonl
             system.txt
           if-no-files-found: error
-      - name: Check sensor planes and time the viewer and thumbnail
+      - name: Check mirrored sensor planes and time the viewer and thumbnail
         if: always()
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
-            python tools/stage59_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe > cameras.jsonl
+            python tools/stage59_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe --mirrors > cameras.jsonl
           else
-            python3 tools/stage59_cameras.py old/out/stage49_camera out/stage49_camera > cameras.jsonl
+            python3 tools/stage59_cameras.py old/out/stage49_camera out/stage49_camera --mirrors > cameras.jsonl
           fi
       - uses: actions/upload-artifact@v4
         if: always()
