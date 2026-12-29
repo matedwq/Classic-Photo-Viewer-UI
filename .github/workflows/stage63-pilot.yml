@@ -1,0 +1,61 @@
+name: Stage 63 paired file open and thumbnail verification
+on:
+  push:
+    branches: ['stage63-1.5.8']
+    paths: ['.github/workflows/stage63-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  files:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - name: Build the same file probes for both releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 83589741c59f7c719a979431d5231361fd0b78bb346c7fc10b7fadbea1965b70
+          git -C old checkout --detach FETCH_HEAD
+          for tree in old .; do
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --target cpv_thumbnail_core cpv_benchmark_inputs --parallel 4
+            xcrun clang++ -std=c++23 -O3 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage25_mac_io.cpp "$tree/out"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$tree/io"
+          done
+      - name: Compare first opens in alternating processes and compare five thumbnail sizes
+        run: |
+          set -euo pipefail
+          sw_vers > host.txt
+          ./io prepare
+          for pass in 1 2 3 4; do
+            order="old ."
+            if [[ $pass == 2 || $pass == 3 ]]; then order=". old"; fi
+            for tree in $order; do
+              version=after
+              if [[ $tree = old ]]; then version=before; fi
+              for id in {0..17}; do
+                "$tree/io" "$version" "$id" >> "$version-$pass.txt"
+              done
+            done
+            for pixels in pixels-*-before; do cmp "$pixels" "${pixels%-before}-after"; done
+            diff <(awk '/^first-ms/{print $3,$5}' before-$pass.txt) <(awk '/^first-ms/{print $3,$5}' after-$pass.txt)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: io-${{ matrix.os }}
+          path: |
+            before-*.txt
+            after-*.txt
+            host.txt
+          retention-days: 3
