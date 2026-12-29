@@ -30,7 +30,7 @@ def capture(exe, file, mode, arq=False):
         return [int(image[3]), int(t[3]), *image[1:3], image[4], *t[4:], t[1], int(t[2])]
 
 
-def compare(row, old, new):
+def compare(row, old, new, same_colour=False):
     n = row["id"]
     if row.get("mirror"):
         assert row["url"].startswith("https://raw.githubusercontent.com/")
@@ -59,7 +59,7 @@ def compare(row, old, new):
                 # Both expected fingerprints come from the independent replay.
                 data = json.loads(Path("docs/stage60-colour.json").read_text())
                 ref = next(r for r in data if r["sha256"] == row["sha"])
-                expected = ref["before"] if exe == old else ref["hashes"][0]
+                expected = ref["before"] if exe == old and not same_colour else ref["hashes"][0]
                 assert result[4] == expected, (n, expected, result)
                 assert result[7] == ref["hashes"][3]
                 if a:
@@ -72,7 +72,7 @@ def compare(row, old, new):
 
 
 if __name__ == "__main__":
-    mirrored = sys.argv[3:] == ["--mirrors"]
+    mirrored = "--mirrors" in sys.argv[3:]
     manifest = "stage60-camera-inputs.jsonl" if mirrored else "stage59-camera-inputs.jsonl"
     rows = (Path("docs") / manifest).read_text().splitlines()
     errors = []
@@ -80,7 +80,7 @@ if __name__ == "__main__":
         row = json.loads(line)
         try:
             row["mirror"] = mirrored
-            print(json.dumps(compare(row, *sys.argv[1:3])), flush=True)
+            print(json.dumps(compare(row, *sys.argv[1:3], same_colour="--same-colour" in sys.argv[3:])), flush=True)
         except Exception as exc:
             errors.append((row["id"], str(exc)))
             print(row["id"], str(exc), file=sys.stderr, flush=True)

@@ -40,14 +40,14 @@ jobs:
             fi
             cmake --build "$tree/out" --target stage49_camera --config Release --parallel 4
           done
-      - name: Verify K25 before and after the camera response change
+      - name: Check both revisions against the calibrated 1.5.5 K25 response
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
-            python tools/stage60_kodak.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe > kodak.jsonl
+            python tools/stage60_kodak.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe --same-colour > kodak.jsonl
           else
             sw_vers -productVersion > system.txt
-            python3 tools/stage60_kodak.py old/out/stage49_camera out/stage49_camera > kodak.jsonl
+            python3 tools/stage60_kodak.py old/out/stage49_camera out/stage49_camera --same-colour > kodak.jsonl
           fi
       - uses: actions/upload-artifact@v4
         if: always()
@@ -62,9 +62,9 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
-            python tools/stage59_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe --mirrors > cameras.jsonl
+            python tools/stage59_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe --mirrors --same-colour > cameras.jsonl
           else
-            python3 tools/stage59_cameras.py old/out/stage49_camera out/stage49_camera --mirrors > cameras.jsonl
+            python3 tools/stage59_cameras.py old/out/stage49_camera out/stage49_camera --mirrors --same-colour > cameras.jsonl
           fi
       - uses: actions/upload-artifact@v4
         if: always()

@@ -9,7 +9,7 @@ import tempfile
 from stage59_cameras import capture
 
 
-def compare(row, old, new):
+def compare(row, old, new, same_colour=False):
     assert row["source"].startswith("https://sembiance.com/fileFormatSamples/image/kodakK25/")
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "sensor.K25"
@@ -26,7 +26,9 @@ def compare(row, old, new):
             bucket.append(result)
         print(json.dumps(dict(sha256=row["sha256"], before=a, after=b)), flush=True)
         assert a[0][2:4] == b[0][2:4] and a[0][5:7] == b[0][5:7]
-        assert a[0][4] == row["before"]
+        assert a[0][4] == (row["hashes"][0] if same_colour else row["before"])
+        if same_colour:
+            assert a[0][2:] == b[0][2:]
         assert b[0][4] == row["hashes"][0] and b[0][7] == row["hashes"][3]
 
 
@@ -36,7 +38,7 @@ if __name__ == "__main__":
     for row in cases:
         if "holdout_mae" in row:
             try:
-                compare(row, *sys.argv[1:])
+                compare(row, *sys.argv[1:3], same_colour="--same-colour" in sys.argv[3:])
             except Exception as exc:
                 errors.append((row["sha256"], repr(exc)))
     if errors:
