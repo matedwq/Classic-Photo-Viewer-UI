@@ -115,7 +115,7 @@ int main()try{
                 std::cout<<edge<<" px "<<detail::now()-start<<" ms\n";
                 auto size=cpv::thumbnail_size(c.w,c.h,edge);
                 if(pixels.width!=size.width||pixels.height!=size.height)return 3;
-                if((i==7||i==11)&&cpv::mac::thumbnail(file,edge).pixels!=pixels.pixels)return 17;
+                if(bytes.size()<=(6u<<20)&&cpv::mac::thumbnail(file,edge).pixels!=pixels.pixels)return 17;
                 if(edge==256){
                     detail::Digest digest;
                     digest.observe(pixels.pixels);
@@ -123,7 +123,7 @@ int main()try{
                     ++checks;
                 }
             }
-            if(i==7||i==11){
+            if(i==7||i==11||i==0||i==6||i==9){
                 // Same name, length and timestamp, but no valid payload.
                 // A path- or stat-only cache would return the last bitmap.
                 auto stamp=std::filesystem::last_write_time(file);

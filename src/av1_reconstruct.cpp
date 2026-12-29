@@ -58,7 +58,7 @@ Av1PredictionPlane Av1TileReconstruction::plane(unsigned p)const{
 void Av1TileReconstruction::begin(const Av1LeafPrefix& l){
     if(next_!=plan_.size())throw std::runtime_error("AV1 reconstruction incomplete leaf");
     row_=l.geometry.row;col_=l.geometry.col;next_=0;
-    plan_=av1_residual_plan(s_,f_,l);
+    av1_residual_plan_into(plan_,s_,f_,l);
     if(plan_.empty())throw std::runtime_error("AV1 reconstruction empty leaf");
     for(unsigned p=0;p<(s_.mono?1u:3u);++p){
         auto& a=planes_[p];a.intrabc.clear();
@@ -89,6 +89,7 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         // Clear only the active rectangle, including the nominal edge padding.
         std::array<std::uint16_t,4096> prediction;
         auto dst=std::span(prediction).first(w*h);
+        bool constant=false;
         std::fill(dst.begin(),dst.end(),0);
         if(l.reference){
             av1_predict_reference(s_,f_,l,t,dst);
@@ -105,7 +106,9 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
             if(w*h>ac.size())throw std::runtime_error("AV1 reconstruction CfL extent");
             av1_predict_decoded_cfl(plane(0),plane(t.plane),s_,l,t,std::span(ac).first(w*h),dst);
         }else{
-            av1_predict_decoded_intra(plane(t.plane),s_,l,t,dst);
+            const auto m=av1_predict_decoded_intra(plane(t.plane),s_,l,t,dst).mode;
+            using M=Av1PreparedMode;
+            constant=!decode_policy.scalar&&(m==M::dc||m==M::dc_top||m==M::dc_left||m==M::dc_mid);
         }
         // DC-only DCTs need a single quantizer and two rounded rotations.
         // Validate the entire coefficient tail even for synthetic callers.
@@ -113,10 +116,14 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
            std::none_of(c.values.begin()+1,c.values.end(),[](auto v){return v!=0;})){
             const auto delta=av1_inverse_dc(s_.depth,w,h,av1_dequant_dc(s_,q_,l.block,t.plane,c));
             const int maximum=(1<<s_.depth)-1;
-            if(*std::max_element(dst.begin(),dst.end())>maximum)
+            // A validated DC predictor has identical samples. Round the
+            // inverse exactly once and broadcast the final clipped sample.
+            auto active=constant?dst.first(1):dst;
+            if(*std::max_element(active.begin(),active.end())>maximum)
                 throw std::runtime_error("AV1 reconstruction prediction range");
-            for(auto& v:dst)v=static_cast<std::uint16_t>(std::clamp(v+delta,0,maximum));
+            for(auto& v:active)v=static_cast<std::uint16_t>(std::clamp(v+delta,0,maximum));
         }else if(c.eob){
+            constant=false;
             const auto dq=av1_dequantize(s_,q_,l.block,t.plane,c);
             // All inverse transforms overwrite the full destination span.
             std::array<std::int32_t,4096> residual;
@@ -132,12 +139,15 @@ void Av1TileReconstruction::write(const Av1LeafPrefix& l,const Av1ResidualUnit& 
         }else{
             if(std::any_of(c.values.begin(),c.values.end(),[](auto v){return v!=0;}))
                 throw std::runtime_error("AV1 reconstruction zero EOB coefficients");
-            av1_reconstruct_samples(s_.depth,dst,{},dst);
+            if(!constant)av1_reconstruct_samples(s_.depth,dst,{},dst);
         }
         // Store the full nominal TX, including frame-edge padding for CfL.
         // Only reconstructed cells become available to subsequent predictors.
-        for(unsigned j=0;j<h;++j)
-            std::copy_n(dst.begin()+j*w,w,a.pixels.begin()+std::size_t(y+j)*a.w+x);
+        for(unsigned j=0;j<h;++j){
+            auto line=a.pixels.data()+std::size_t(y+j)*a.w+x;
+            if(constant)std::fill_n(line,w,dst[0]);
+            else std::copy_n(dst.data()+j*w,w,line);
+        }
         for(unsigned j=0;j<h;j+=4)for(unsigned i=0;i<w;i+=4)
             a.ready[std::size_t((y+j)/4)*(a.w/4)+(x+i)/4]=1;
         ++next_;

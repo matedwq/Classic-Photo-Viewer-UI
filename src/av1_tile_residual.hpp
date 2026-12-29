@@ -7,6 +7,8 @@ struct Av1ResidualTx {
     unsigned plane{},row{},col{},size{},visible_width{},visible_height{};
     unsigned block_width{},block_height{}; // complete plane block, in pixels
 };
+// Keep the bounded transform scratch per tile, not per leaf.
+void av1_residual_plan_into(std::vector<Av1ResidualTx>&,const Av1Sequence&,const Av1FramePrefix&,const Av1LeafPrefix&);
 std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence&,const Av1FramePrefix&,const Av1LeafPrefix&);
 // Nominal extension permissions for an ordinary intra prediction TX.
 // The raster layer separately checks tile boundaries and readiness.
@@ -29,6 +31,8 @@ class Av1ResidualState {
     bool active_{},failed_{};
     std::array<Plane,3> planes_;
     Av1ResidualCdfs bank_;
+    std::vector<Av1ResidualTx> plan_;
+    std::vector<int> types_;
 public:
     using Visitor=std::function<void(const Av1LeafPrefix&,const Av1ResidualUnit&)>;
     Av1ResidualState(const Av1Sequence&,const Av1FramePrefix&,const Av1Quantization&,const Av1FilterHeader&,unsigned r0,unsigned r1,unsigned c0,unsigned c1);

@@ -21,6 +21,11 @@ unsigned chroma_tx(unsigned b){
 }
 } // namespace
 std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1FramePrefix& f,const Av1LeafPrefix& l){
+    std::vector<Av1ResidualTx> out;
+    av1_residual_plan_into(out,s,f,l);
+    return out;
+}
+void av1_residual_plan_into(std::vector<Av1ResidualTx>& out,const Av1Sequence& s,const Av1FramePrefix& f,const Av1LeafPrefix& l){
     const auto& p=l.geometry;const auto& b=l.block;
     if(s.sx>1||s.sy>1||s.mono>1||s.sb128>1||!f.mi_rows||!f.mi_cols||f.mi_rows>16384||f.mi_cols>16384||
        p.row>=f.mi_rows||p.col>=f.mi_cols||p.width!=b.mi_width||p.height!=b.mi_height||
@@ -41,7 +46,7 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
         throw std::runtime_error("AV1 residual inter TX map");
     const unsigned nx=std::max(1u,p.width/16),ny=std::max(1u,p.height/16);
     const unsigned chunk=nx>1||ny>1?12u:block;
-    std::vector<Av1ResidualTx> out;
+    out.clear();
     for(unsigned cy=0;cy<ny;++cy)for(unsigned cx=0;cx<nx;++cx)for(unsigned plane=0;plane<(has_chroma?3u:1u);++plane){
         const unsigned sx=plane?s.sx:0,sy=plane?s.sy:0;
         const unsigned pb=plane_size(block,sx,sy),pc=plane_size(chunk,sx,sy);
@@ -82,7 +87,6 @@ std::vector<Av1ResidualTx> av1_residual_plan(const Av1Sequence& s,const Av1Frame
             out.push_back({plane,row,col,sz,std::min(tw,c1-col),std::min(th,r1-row),blocks[pb][0]*4,blocks[pb][1]*4});
         }
     }
-    return out;
 }
 Av1TransformEdges av1_transform_edges(const Av1Sequence& s,const Av1LeafPrefix& l,const Av1ResidualTx& t){
     const auto& p=l.geometry;
@@ -144,13 +148,14 @@ void Av1ResidualState::read(Av1RangeDecoder& d,const Av1LeafPrefix& l,const Visi
         const auto& p=l.geometry;
         if(p.row<sr_||p.col<sc_||p.row>=std::min(sr_+sb_,r1_)||p.col>=std::min(sc_+sb_,c1_))
             throw std::runtime_error("AV1 residual leaf outside SB");
-        const auto plan=av1_residual_plan(s_,f_,l);
+        av1_residual_plan_into(plan_,s_,f_,l);
         const unsigned q=av1_residual_qindex(q_,l.block,true);
         const bool inter=l.reference||l.modes.use_intrabc!=0;
         // Transform types are local to this leaf; chroma references luma
         // already decoded in the current chunk (shared 4x4 chroma clamped).
-        std::vector<int> types(inter?p.width*p.height:0,-1);
-        for(const auto& t:plan){
+        auto& types=types_;
+        types.assign(inter?p.width*p.height:0,-1);
+        for(const auto& t:plan_){
             auto& a=planes_[t.plane];
             if(t.row<a.sb_row||t.col<a.col0||t.row>=a.row1||t.col>=a.col1||t.row-a.sb_row+t.visible_height>a.left.size()||
                t.col-a.col0+t.visible_width>a.above.size())
