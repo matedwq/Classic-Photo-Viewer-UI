@@ -30,7 +30,8 @@ jobs:
             grep -q 'record_presentation(reset);' "$dir/viewer.cpp"
             cp new/tools/stage55_clock.cpp "$dir/main.cpp"
             if test "$tree" = new; then
-              sed -i '' 's/if(countShown!=frames.size())return 4;/if(countShown!=frames.size())return 4; if(inputId==13){if(!s.motionLayer||send<CGImageRef>(s.motionLayer,"contents")!=s.front.image.get())return 15;}else if(Geometry{}.zoom<1.\&\&s.motionLayer)return 16;/' "$dir/main.cpp"
+              sed -i '' '/^        if(countShown!=frames.size())return 4;/r new/tools/stage63_layer.inc' "$dir/main.cpp"
+              grep -q 'CPV_VERIFY_LAYER' "$dir/main.cpp"
             fi
             cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
             cmake --build "$tree/out" --parallel 4 --target ClassicPhotoViewer
@@ -89,3 +90,8 @@ jobs:
           name: long-k25-26
           path: quicklook.jsonl
           if-no-files-found: error
+
+      - name: Verify unscaled contents and the scaling fallback outside the timed runs
+        run: |
+          CPV_VERIFY_LAYER=1 new/out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer > check.txt
+          test "$(grep -c '^present ' check.txt)" -eq 72
