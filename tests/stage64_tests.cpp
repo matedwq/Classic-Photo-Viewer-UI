@@ -67,6 +67,38 @@ void nitf(){
     verify(b,2,2,3);
     auto im=decode_image(b);
     check(im.pixels[1]==1&&im.pixels[2]==0&&im.pixels[12]==12,"band order");
+    auto multi=b;
+    put(multi,base+352,"MULTI   ");
+    for(unsigned i=0;i<3;++i)multi[base+376+13*i]="RGB"[i];
+    check(decode_image(multi).pixels==im.pixels,"labelled MULTI colour");
+    auto mask=b;
+    put(mask,base+373,"NM");
+    put(mask,369,"0000000015");
+    mask.resize(base+500);
+    mask.insert(mask.end(),{0,0,0,15,0,4,0,0,0,8,127,255,255,255,255});
+    verify(mask,2,2,127);
+    // The single-component 16 x 16 wavelet fixture from stage 57
+    // reconstructs index 128. Only the enclosing image has a palette.
+    const V wavelet{
+        255,79,255,81,0,41,0,0,0,0,0,16,0,0,0,16,0,0,0,0,0,0,0,0,
+        0,0,0,16,0,0,0,16,0,0,0,0,0,0,0,0,0,1,7,1,1,
+        255,82,0,12,0,0,0,1,0,1,4,4,0,1,
+        255,92,0,7,32,64,72,72,80,
+        255,93,0,8,0,64,64,72,72,80,
+        255,144,0,10,0,0,0,0,0,16,0,1,255,147,0,0,255,217};
+    V indexed(base+1250,' ');
+    put(indexed,0,"NITF02.10");indexed[296]='0';
+    put(indexed,342,"0000000017500004040010012500000000096");
+    put(indexed,base,"IM");indexed[base+290]='0';
+    put(indexed,base+333,"0000001600000016INTRGB/LUT VIS     08R 0C8N0001LU      N   300256");
+    indexed[base+398+128]=20;
+    indexed[base+398+256+128]=40;
+    indexed[base+398+512+128]=60;
+    put(indexed,base+1166,"0B000100010016001608");
+    indexed.insert(indexed.end(),wavelet.begin(),wavelet.end());
+    verify(indexed,16,16,60);
+    auto tiny=decode_thumbnail(indexed,1).bitmap;
+    check(tiny.pixels[0]==60&&tiny.pixels[1]==40&&tiny.pixels[2]==20,"C8 mapped colour");
     auto v2=b;
     put(v2,0,"NITF02.00");v2[base+371]='N';
     check(decode_image(v2).pixels==im.pixels,"2.0 ICORDS");

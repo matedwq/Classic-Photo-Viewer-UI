@@ -43,8 +43,10 @@ struct Segment {
         }
         bands=c.decimal(1);if(!bands&&!legacy)bands=c.decimal(5);
         check(bands&&bands<=256);
+        std::array<S,3> names{};
         for(U i=0;i<bands;++i){
-            c.take(12);
+            auto name=trim(c.take(2));c.take(10);
+            if(i<names.size())names[i]=name;
             auto tables=c.decimal(1);
             if(!tables)continue;
             auto n=c.decimal(5);
@@ -70,7 +72,12 @@ struct Segment {
         if(type=="SI")p.kind=Kind::sint;
         else if(type=="R"){check(depth==32);p.kind=Kind::floating;}
         else check(type=="INT"||type=="B");
-        if(space=="RGB"||space=="YCbCr601"){
+        // True-colour images are also stored as MULTI with explicit
+        // IREPBAND labels. Never infer RGB from the band count alone.
+        if(space=="MULTI"&&bands==3&&names[1]=="G"&&
+           ((names[0]=="R"&&names[2]=="B")||(names[0]=="B"&&names[2]=="R"))){
+            p.channels=3;p.bgr=names[0]=="B";
+        }else if(space=="RGB"||space=="YCbCr601"){
             check(bands==3);p.channels=3;p.ybr=space=="YCbCr601";
         }else check(space=="MONO"||space=="MULTI"||space=="RGB/LUT"||space=="NODISPLY");
         if(p.kind==Kind::uint){
@@ -85,7 +92,17 @@ struct Segment {
         V tmp;
         auto src=fetch(input,p.offset,length,tmp);
         if(coding==wavelet){
-            check(j2k_size(src)==std::pair{p.w,p.h});
+            auto info=j2k_info(src);
+            check(info.width==p.w&&info.height==p.h);
+            // A JP2 may duplicate the NITF lookup table. Apply it just
+            // once. Reducing a plane of indices would invent colours.
+            if(p.palette&&!info.indexed){
+                check(info.precision==8&&depth==8&&bands==1);
+                auto im=decode_j2k(src);
+                V indices(p.bytesPerPlane());
+                for(size_t i=0;i<indices.size();++i)indices[i]=im.pixels[4*i];
+                return render(p,indices,edge);
+            }
             return decode_j2k(src,edge);
         }
         if(coding==jpeg){
@@ -110,11 +127,13 @@ struct Segment {
         const auto blockSize=(mul(mul(samples,depth),mode=='S'?1:bands)+7)/8;
         check(blockSize<=(256u<<20));
         B index;
+        uint8_t missing=0;
         if(coding==masked){
             Header mask{src,true};
             auto first=mask.u32(0),bytes=mask.u16(4),pad=mask.u16(6),start=10+(mask.u16(8)+7)/8;
             const Size entries=blocks*(mode=='S'?bands:1);
             check((bytes==4||bytes==0)&&(pad==0||pad==4)&&first<=src.size()&&start+entries*(bytes+pad)<=first);
+            if(depth==8&&mask.u16(8)==8)missing=src[10];
             index=src.subspan(start,size_t(entries)*bytes);
             src=src.subspan(first);
         }
@@ -124,7 +143,7 @@ struct Segment {
             auto q=p;q.planar=mode!='P';
             return render(q,src.first(q.bytesPerPlane()),edge);
         }
-        V pixels(p.bytesPerPlane());
+        V pixels(p.bytesPerPlane(),missing);
         for(U tile=0;tile<blocks;++tile)for(U k=0;k<p.channels;++k){
             U b=band+k,slot=mode=='S'?b*blocks+tile:tile;
             Size offset=slot*blockSize;
