@@ -104,14 +104,16 @@ struct Archive {
         return data;
     }
     Str format() {
-        if(entries.contains("previews/preview.png")&&entries.contains("document.json")&&
-           entries.contains("meta.json"))return "Sketch";
+        if(entries.contains("document.json")&&entries.contains("meta.json")){
+            auto p=entries.lower_bound("pages/");
+            if(entries.contains("previews/preview.png")||
+               (p!=entries.end()&&p->first.starts_with("pages/")))return "Sketch";
+        }
         if(entries.contains("metadata.info")&&entries.at("metadata.info").size>=16)
             for(auto ext:{".heic",".webp",".tiff"})
                 if(entries.contains(std::string("QuickLook/Thumbnail")+ext)&&
                    entries.contains(std::string("QuickLook/Icon")+ext))return "PXD";
-        if(entries.contains("document/info")&&(entries.contains("QuickLook/Preview.tiff")||
-           entries.contains("QuickLook/Thumbnail.tiff"))&&match(read(0,8),"PXMDMETA"))return "PXM";
+        if(entries.contains("document/info")&&match(read(0,8),"PXMDMETA"))return "PXM";
         if(entries.contains("Document.archive") &&
            (entries.contains("QuickLook/Thumbnail.png") ||
             std::any_of(entries.begin(),entries.end(),[](const auto& entry){

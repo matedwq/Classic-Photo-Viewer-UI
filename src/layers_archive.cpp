@@ -1,4 +1,7 @@
 #include "read_number.hpp"
+#include "json_reader.hpp"
+#include "jpeg.hpp"
+#include "color_precision.hpp"
 #include "documents.hpp"
 #include "document_zip.hpp"
 #include "deflate.hpp"
@@ -160,9 +163,15 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         if (attr(tag, "visible") == "0") continue;
         bool adjustment = type == "adjustmentlayer" && attr(tag,"filtername") == "invert" && mode == Blend::normal;
         require(type == "paintlayer" || adjustment);
-        auto color = attr(tag, "colorspacename", "RGBA");
-        require(color == "RGBA" || color == "GRAYAF32");
-        unsigned step = color == "RGBA" ? 4 : 8;
+        const auto model = attr(tag, "colorspacename", "RGBA");
+        const bool gray = model.starts_with("GRAYA");
+        require(gray || model.starts_with("RGBA"));
+        const auto precision = model.substr(gray ? 5 : 4);
+        const bool fp = precision == "F16" || precision == "F32";
+        require(fp || precision.empty() || precision == "16" || precision == "8");
+        const unsigned bytesPerChannel = precision == "F32" ? 4 :
+                                         precision == "16" || fp ? 2 : 1;
+        const unsigned step = bytesPerChannel * (gray ? 2 : 4);
         std::string suffix = "/layers/" + std::string(attr(tag, "filename"));
         if (adjustment) suffix += ".selection";
         auto file = std::find_if(a.entries.begin(), a.entries.end(),
@@ -219,7 +228,7 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         Bytes bg(step);
         if (modern) {
             require(field('\n') == "TILEWIDTH 64" && field('\n') == "TILEHEIGHT 64");
-            require(field('\n') == (step == 4 ? "PIXELSIZE 4" : "PIXELSIZE 8"));
+            require(field('\n') == "PIXELSIZE " + std::to_string(step));
             first = field('\n');
             require(first.starts_with("DATA "));
             first.remove_prefix(5);
@@ -230,12 +239,23 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         int n = number<int>(first);
         require(n >= 0 && n <= 16384);
         auto put = [&](Byte *dst, B src) {
-            if (step == 4)
+            // Integer paint devices use BGRA, floating point devices linear
+            // RGBA. Coverage is always linear, including on gray devices.
+            if (step == 4 && !gray) {
                 std::copy_n(src.data(), 4, dst);
-            else {
-                dst[0] = dst[1] = dst[2] = srgb(std::bit_cast<float>(le(src, 0)));
-                dst[3] = unit(std::bit_cast<float>(le(src, 4)));
+                return;
             }
+            auto component = [&](unsigned c, bool alpha) -> Byte {
+                unsigned p = c * bytesPerChannel;
+                if (bytesPerChannel == 1) return src[p];
+                if (!fp) return Byte((le(src,p,2) + 128) / 257);
+                float v = bytesPerChannel == 2 ? color::halfValue(le(src,p,2)) :
+                                                 std::bit_cast<float>(le(src,p));
+                return alpha ? unit(v) : srgb(v);
+            };
+            if (gray) dst[0] = dst[1] = dst[2] = component(0,false);
+            else for (unsigned k=0;k<3;++k) dst[k] = component(fp ? 2-k : k,false);
+            dst[3] = component(gray ? 1 : 3,true);
         };
         Byte fill[4];
         put(fill, bg);
@@ -265,7 +285,7 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
             if (modern) {
                 require(field(',') == "LZF");
                 auto len = number<int>(field('\n'));
-                require(len > 0 && len <= 65536);
+                require(len > 0 && len <= 65537);
                 decoded = tile(r.take(len), step * 4096);
                 pixels = decoded;
             } else {
@@ -432,6 +452,29 @@ Scene drawing(std::shared_ptr<Archive> a){
         if(!a->entries.contains(name))break;
         pages.push_back(name);
     }
+    if(pages.empty()&&!a->entries.contains(thumb)&&a->entries.contains("content/root.dat")){
+        // No proof bitmap. Keep the stricter object reader and use the
+        // page's physical dimensions, including its independent X/Y DPI.
+        auto page=std::make_shared<CorelPage>(*a,1);
+        Scene s{{"CDR",page->w,page->h}};
+        while(s.pages<4096&&a->entries.contains("content/data/page"+std::to_string(s.pages+1)+".dat"))
+            ++s.pages;
+        s.draw=[page,a,count=s.pages](unsigned index,unsigned edge){
+            require(index<count);
+            auto current=page;
+            if(index){
+                auto local=*a;
+                current=std::make_shared<CorelPage>(local,index+1);
+            }
+            auto w=current->w,h=current->h,m=std::max(w,h);
+            if(edge&&m>edge*2ull){
+                w=std::max(1u,unsigned((Size(w)*edge*2+m/2)/m));
+                h=std::max(1u,unsigned((Size(h)*edge*2+m/2)/m));
+            }
+            return current->render(w,h);
+        };
+        return s;
+    }
     if(pages.empty())pages.push_back(thumb);
     auto first=a->get(pages[0],32<<20);
     unsigned w=pngPages?dword(first,16):le(first,18);
@@ -459,6 +502,7 @@ Scene drawing(std::shared_ptr<Archive> a){
     return s;
 }
 
+#include "sketch_canvas.inc"
 #include "design_preview.inc"
 #include "procreate.inc"
 Scene procreate(Archive& a){
@@ -494,8 +538,15 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
     Archive a(input);
     auto format = a.format();
     if(format=="Sketch"||format=="PXM"||format=="PXD"){
-        auto s=design_preview(a,format,edge);
-        return Quick{s.poster(edge),format,s.info.width,s.info.height};
+        try{
+            auto s=design_preview(a,format,edge);
+            return Quick{s.poster(edge),format,s.info.width,s.info.height};
+        }catch(const std::runtime_error&){
+            if(format=="PXD")throw;
+            auto dir=std::make_shared<Archive>(std::move(a));
+            auto s=format=="PXM"?pixelmator_canvas(dir):sketch_canvas(dir);
+            return Quick{s.poster(edge),format,s.info.width,s.info.height};
+        }
     }
     if(format=="Procreate"){
         try{
@@ -524,10 +575,18 @@ Scene archive(B b,unsigned requested) {
     auto a = std::make_shared<Archive>(TiffInput(b));
     if(a->entries.contains("movie.spec")||a->entries.contains("movie.binary"))return scene::svga_movie({},a.get());
     auto format = a->format();
-    if(format=="Sketch")return design_preview(*a,format,0);
+    if(format=="Sketch"){
+        try{return design_preview(*a,format,0);}
+        catch(const std::runtime_error&){return sketch_canvas(a);}
+    }
     if(format=="PXM"||format=="PXD"){
-        if(requested)return design_preview(*a,format,requested);
-        auto scene=design_preview(*a,format,0);
+        Scene scene;
+        try{scene=design_preview(*a,format,requested);}
+        catch(const std::runtime_error&){
+            if(format!="PXM")throw;
+            return pixelmator_canvas(a);
+        }
+        if(requested)return scene;
         scene.draw=[a,format,draw=std::move(scene.draw)](unsigned page,unsigned edge){
             if(edge&&edge<=256){
                 auto local=*a;

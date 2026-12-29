@@ -10,7 +10,7 @@ struct PaintRaster {
         Size offset=le(bytes,52);
         require(index<le(bytes,40)&&offset>=60&&le(bytes,offset+index*8+4)==0);
         Size plane=le(bytes,offset+index*8);
-        channels=kind==4?1:kind==1&&le(bytes,plane+16)==8?1:3;
+        channels=kind==4||le(bytes,plane+16)==8?1:3;
         coverage=kind==4;
         require(plane>=offset+Size(le(bytes,40))*8);
         w=le(bytes,plane);h=le(bytes,plane+4);
@@ -115,14 +115,40 @@ Image object_stack(B data,unsigned w,unsigned h,unsigned edge){
         if(mask)++i;
         if(le(meta,64)||!opacity)continue;
         budget.use(rgb.w,rgb.h);
-        auto image=rgb.draw(0);
+        std::optional<PaintRaster> alpha;
         if(mask){
-            PaintRaster alpha(data,i,4);
-            require(alpha.w==rgb.w && alpha.h==rgb.h);
-            auto coverage=alpha.draw(0);
-            for(Size k=3;k<image.pixels.size();k+=4)image.pixels[k]=coverage.pixels[k];
+            alpha.emplace(data,i,4);
+            require(alpha->w==rgb.w && alpha->h==rgb.h);
         }
-        canvas.place(image,left,top,(opacity*255+50)/100,Blend::normal);
+        const auto amount=(opacity*255+50)/100;
+        if(!alpha||(alpha->tw==rgb.tw&&alpha->th==rgb.th)){
+            // Work in destination coordinates. Reading just the contributing
+            // bottom-up tiles also avoids two full object-sized bitmaps.
+            Bytes pixels(Size(rgb.stride)*rgb.th),coverage;
+            if(alpha)coverage.resize(Size(alpha->stride)*alpha->th);
+            for(unsigned j=0;j<rgb.ny;++j)for(unsigned k=0;k<rgb.nx;++k){
+                auto tw=std::min(rgb.tw,rgb.w-k*rgb.tw);
+                auto th=std::min(rgb.th,rgb.h-j*rgb.th);
+                bool ready=false;
+                canvas.visit(left+int(k*rgb.tw),top+int(rgb.h-j*rgb.th-th),tw,th,
+                    [&](Byte* dst,unsigned x,unsigned y){
+                        if(!ready){
+                            rgb.tile(j*rgb.nx+k,pixels);
+                            if(alpha)alpha->tile(j*rgb.nx+k,coverage);
+                            ready=true;
+                        }
+                        auto row=th-y-1;
+                        auto p=pixels.data()+row*rgb.stride+x*rgb.channels;
+                        Byte c[]{p[0],p[rgb.channels==3?1:0],p[rgb.channels-1],255};
+                        if(alpha)c[3]=coverage[row*alpha->stride+x];
+                        canvas.paint(dst,c,amount,Blend::normal);
+                    });
+            }
+        }else{
+            auto image=rgb.draw(0),coverage=alpha->draw(0);
+            for(Size k=3;k<image.pixels.size();k+=4)image.pixels[k]=coverage.pixels[k];
+            canvas.place(image,left,top,amount,Blend::normal);
+        }
         painted=true;
     }
     require(painted);

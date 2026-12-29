@@ -68,7 +68,7 @@ struct Layer {
     std::optional<std::array<Byte, 4>> solid;
 };
 #include "psd_effects.inc"
-Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false) {
+Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false, bool alpha=false) {
     Reader input{b};
     auto method = input.u16();
     require(method <= 3);
@@ -85,9 +85,10 @@ Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false) {
         }
     } else if (method >= 2) {
         data = deflate::inflate_zlib(input.data, n);
+        require(data.size()==n);
         if (method == 3)
             for (Size p = 0; p < n; p += row) {
-                if (depth == 8)
+                if (depth != 16)
                     for (Size i = p + 1; i < p + row; ++i)
                         data[i] += data[i - 1];
                 else {
@@ -102,6 +103,20 @@ Bytes plane(B b, const Rect &r, unsigned depth, bool large, bool raw=false) {
     } else {
         auto bytes = input.take(n);
         data.assign(bytes.begin(), bytes.end());
+    }
+    if (depth == 32) {
+        // ZIP prediction differentiates byte planes within each row.
+        // Consume a complete row before replacing it by display samples.
+        Bytes samples(n/4);
+        for (Size y=0;y<r.h;++y) for (Size x=0;x<r.w;++x) {
+            unsigned v=0;
+            if (method==3) for (unsigned k=0;k<4;++k)
+                v=(v<<8)|data[y*row+k*r.w+x];
+            else v=dword(data,y*row+x*4);
+            float value=std::bit_cast<float>(v);
+            samples[y*r.w+x]=alpha||!raw ? unit(value) : srgb(value);
+        }
+        return samples;
     }
     if (depth == 16 && !raw) {
         for (Size i = 0; i < n / 2; ++i)
@@ -317,7 +332,8 @@ Bytes vector_mask(const Layer& layer,const Canvas& canvas,Budget& budget){
 } // namespace
 Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mode, bool large,
                        unsigned edge) {
-    require((mode == 1 || mode == 3) && (depth == 8 || depth == 16), "Unsupported Photoshop layer model");
+    require(((mode == 1 || mode == 3 || mode == 4 || mode == 9) && (depth == 8 || depth == 16)) ||
+            ((mode == 1 || mode == 3) && depth == 32), "Unsupported Photoshop layer model");
     Reader section{b};
     auto bytes = section.take(large ? section.u64() : section.u32());
     if (bytes.empty() && section.data.size() >= 4) {
@@ -327,7 +343,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             bool wide = tag == "8B64" ||
                         (large && (key == "Lr16" || key == "Layr" || key == "Lr32" || key == "LMsk"));
             auto block = section.take(wide ? section.u64() : section.u32());
-            if (key == "Lr16" || key == "Layr") {
+            if (key == "Layr" || (depth == 16 && key == "Lr16") || (depth == 32 && key == "Lr32")) {
                 bytes = block;
                 break;
             }
@@ -427,20 +443,21 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             continue;
         budget.use(box.w, box.h);
         auto m = blend(l.mode);
-        Bytes channels[4], mask;
+        Bytes channels[4], mask, black;
         for (auto &p : l.planes) {
             if (p.id == -2 && !(l.flags & 2) && l.mask.w && l.mask.h) {
                 budget.use(l.mask.w, l.mask.h);
                 mask = plane(p.bytes, l.mask, depth, large);
                 soften(mask,l.mask.w,l.mask.h,l.feather,l.background,budget);
-            } else if (!fill && !adjustment && (p.id == -1 || (p.id >= 0 && p.id < (mode == 3 ? 3 : 1)))) {
-                auto &c = channels[p.id == -1 ? 3 : p.id];
+            } else if (!fill && !adjustment && (p.id == -1 || (p.id >= 0 && p.id < (mode == 1 ? 1 : mode == 4 ? 4 : 3)))) {
+                auto &c = p.id == 3 ? black : channels[p.id == -1 ? 3 : p.id];
                 require(c.empty());
-                c = plane(p.bytes, box, depth, large, true);
+                c = plane(p.bytes, box, depth, large, true, p.id == -1);
             }
         }
         if (!fill && !adjustment)
-            require(!channels[0].empty() && (mode == 1 || (!channels[1].empty() && !channels[2].empty())));
+            require(!channels[0].empty() && (mode == 1 || (!channels[1].empty() && !channels[2].empty())) &&
+                    (mode != 4 || !black.empty()));
         // A rendered -2 channel already includes the vector coverage.
         auto shape=mask.empty()?vector_mask(l,g.canvas,budget):Bytes{};
         if(!adjustment)raster=true;
@@ -511,6 +528,16 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                     precise[k]=line.empty()?255.:word(line,pos*2)/257.;
                     s[k]=Byte(precise[k]+.5);
                 }
+            }
+            if(!fill&&mode==4){
+                // Photoshop saves inverse CMYK. Combine K before rounding.
+                if(depth==16){
+                    double k=word(black,2*pos)/65535.;
+                    for(unsigned i=0;i<3;++i)s[i]=Byte((precise[i]*=k)+.5);
+                }else for(unsigned i=0;i<3;++i)s[i]=Byte(mul(s[i],black[pos]));
+            }else if(!fill&&mode==9){
+                photoshop_lab(s);
+                for(unsigned i=0;i<3;++i)precise[i]=s[i];
             }
             s[3]=Byte(coverage(dst,x,y,s[3]));
             l.effect(s);

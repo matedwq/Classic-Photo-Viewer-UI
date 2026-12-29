@@ -195,6 +195,16 @@ void cdr() {
          {"content/dataFileList.dat", bytes("page1.dat")},
          {"content/data/page1.dat", page}});
   };
+  auto bare = zip({{"mimetype", bytes("application/x-vnd.corel.draw.document+zip")},
+                   {"content/root.dat", chunk("RIFF", root)},
+                   {"META-INF/metadata.xml", meta},
+                   {"content/dataFileList.dat", bytes("page1.dat")},
+                   {"content/data/page1.dat", page}});
+  ScenePlayback noPreview(bare);
+  expect(!noPreview.preview() && noPreview.image().width == 12 &&
+         noPreview.image().pixels.front() == 12 &&
+         decode_thumbnail(bare, 96).bitmap.pixels == noPreview.image().pixels,
+         "Corel page without preview");
   auto preview = bmp(4, 4);
   ScenePlayback c(doc(preview));
   expect(c.image().width == 12 && !c.preview() &&

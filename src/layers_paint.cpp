@@ -2,6 +2,8 @@
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "layers.hpp"
+#include "document_zip.hpp"
+#include <charconv>
 #include "png.hpp"
 #include <map>
 
@@ -188,7 +190,7 @@ Scene clip(B b,bool poster=false) {
 }
 // SAI2 JSSF stores one independent baseline scan per eight rows. Restore
 // JPEG framing in memory and reuse the same strict entropy and IDCT path.
-Scene sai2(B b) {
+Scene sai_poster(B b) {
     geometry(le(b,20),le(b,24));
     const unsigned n=le(b,32);
     require(n&&n<=65536&&64+16*Size(n)<=b.size());
@@ -231,6 +233,7 @@ Scene sai2(B b) {
     s.draw=[data=std::move(jpg)](unsigned,unsigned edge){return picture(data,edge);};
     return s;
 }
+#include "sai2.inc"
 #include "affinity.inc"
 Scene affinity(B b) {
     // A saved document may contain an older thumbnail and a later one.
@@ -470,6 +473,7 @@ Scene psp(B b) {
     return s;
 }
 } // namespace
+#include "pixelmator.inc"
 Scene clip_poster(B b){return clip(b,true);}
 Scene pdn(B);
 Scene paint(B b) {

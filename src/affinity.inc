@@ -62,6 +62,19 @@ struct AffinityShapes {
             auto visible=part(bytes(s),find(s,")isiV"),1)[0];
             return visible?unitValue(s,find(s,"\tcapO"))*unitValue(s,find(s,"\tcpOF")):0.f;
         };
+        auto transform=[&](Str node){
+            std::string matrix;
+            auto tr=node.find("(mrfX");
+            if(tr!=Str::npos){
+                tr+=5;
+                // The two stored matrix rows map to SVG's column order.
+                matrix=" transform='matrix(";
+                for(auto offset:{0,24,8,32,16,40})
+                    matrix+=std::to_string(real(node,tr+offset))+" ";
+                matrix+=")'";
+            }
+            return matrix;
+        };
         svg="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+
             "'><rect width='"+std::to_string(w)+"' height='"+std::to_string(h)+"' fill='white'/>";
         std::map<unsigned,std::string> fills;
@@ -78,12 +91,12 @@ struct AffinityShapes {
             auto node=branch.substr(0,next);
             if(groupPos<shapePos){
                 auto alpha=opacity(node);
-                require(node.find("(mrfX")==Str::npos);
+                auto matrix=transform(node);
                 auto n=children(branch);
                 require(n&&n<=budget);
                 std::vector<std::string> items;
                 for(unsigned j=0;j<n;++j)items.push_back(self(self,depth+1));
-                std::string out="<g opacity='"+std::to_string(alpha)+"'>";
+                std::string out="<g"+matrix+" opacity='"+std::to_string(alpha)+"'>";
                 for(auto it=items.rbegin();it!=items.rend();++it)out+=*it;
                 return out+"</g>";
             }
@@ -97,16 +110,7 @@ struct AffinityShapes {
             double x=real(node,rect),y=real(node,rect+8);
             double dx=real(node,rect+16)-x,dy=real(node,rect+24)-y;
             require(dx>0&&dy>0);
-            std::string matrix;
-            auto tr=node.find("(mrfX");
-            if(tr!=Str::npos){
-                tr+=5;
-                // The two stored matrix rows map to SVG's column order.
-                matrix=" transform='matrix(";
-                for(auto offset:{0,24,8,32,16,40})
-                    matrix+=std::to_string(real(node,tr+offset))+" ";
-                matrix+=")'";
-            }
+            auto matrix=transform(node);
             auto p=node.find("1liFB");
             if(p==Str::npos){
                 p=find(node,"\xb1""lFFB");

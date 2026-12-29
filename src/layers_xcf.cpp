@@ -157,7 +157,7 @@ struct Header {
         }
         return out;
     }
-    Byte sample(B data, bool color) const {
+    double native_sample(B data) const {
         double v;
         switch (precision / 100) {
         case 1:
@@ -188,6 +188,11 @@ struct Header {
         default:
             fail("XCF precision");
         }
+        return !(v>0) ? 0 : std::min(v,1.);
+    }
+    Byte sample(B data, bool color) const {
+        if(precision==150)return data[0];
+        auto v=native_sample(data);
         return color && precision % 100 == 0 ? srgb(float(v)) : unit(float(v));
     }
     void raster(Size pos, unsigned width, unsigned height, unsigned type, Canvas &dst, int x, int y,
@@ -238,11 +243,12 @@ struct Header {
                     if(m>=Blend::erase && m<=Blend::dissolve){
                         mix(d,s,alpha,m,tx+u,ty+v);
                         dst.reset_pixel(d);
-                    }else if(p==2 && precision%100!=0 && type<4){
+                    }else if(p>=2 && precision%100!=0 && type<4){
+                        // Retain fractional channels until after alpha/mask composition.
                         double precise[4];
                         for(unsigned k=0;k<3;++k)
-                            precise[k]=word(src,type<2?(2-k)*step:0)/257.;
-                        precise[3]=(type&1)?word(src,bytes-step)/257.:255.;
+                            precise[k]=255.*native_sample(src.subspan(type<2?(2-k)*step:0));
+                        precise[3]=(type&1)?255.*native_sample(src.last(step)):255.;
                         if(!mask.empty())precise[3]*=mask[d-dst.image.pixels.data()+3]/255.;
                         dst.paint(d,s,alpha,m,precise);
                     }else dst.paint(d,s,alpha,m);
