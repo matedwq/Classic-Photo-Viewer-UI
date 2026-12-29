@@ -431,3 +431,5 @@ jobs:
 # Include the blank verso regression in the release application and source kit.
 
 # Rebuild the package with native-size animated image presentation.
+
+# Confirm high-quality fitted animation surfaces in both deployment builds.
