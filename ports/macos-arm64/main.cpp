@@ -30,7 +30,7 @@ using namespace std::chrono_literals;
 enum Action:long {Open=1,Previous,Next,ZoomOut,ZoomIn,Fit,Actual,Left,Right,Full,Pause,PrevPage,NextPage,
     Properties,Checksums,Diagnostic,About,Run,Cancel,Export,Compare,Bench,Quit,Reveal,Copy,DiagnosticAll,ChangeSuite,ChangeMode};
 struct Frame{
-    Picture image;
+    Picture image,fitted;
     unsigned width{},height{},overviewEdge{},page{},pages{};
     std::uint64_t delayNS{};
     std::size_t index{};
@@ -177,19 +177,45 @@ struct Geometry{
     double zoom=std::max(fit,ui().zoom);
     z::Rect image=z::draw_rect(w,h,x,y,zoom,ui().pan);
 };
-// On macOS 26 drawing every frame into the view's backing store can
-// synchronously wait for the preceding texture. At native scale the frame
-// already has exactly the pixels required by the compositor. Keep the white
-// canvas and replace only the immutable image, without a fade or resampling.
-bool publish_native_frame(){
+// Use the same sRGB canvas, white background and high interpolation as
+// drawRect. Retain the original surface for zoom, rotation and inspection.
+struct FitSize{unsigned w{},h{};};
+Picture fit_animation(const Picture& src,FitSize size){
+    if(!src||!size.w||!size.h||size.w>=CGImageGetWidth(src.get())||
+       size.h>=CGImageGetHeight(src.get())||std::uint64_t(size.w)*size.h>4u*1024*1024)return {};
+    auto flags=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaPremultipliedFirst));
+    auto ctx=CGBitmapContextCreate(nullptr,size.w,size.h,8,0,display_srgb(),flags);
+    if(!ctx)return {};
+    auto rect=CGRectMake(0,0,size.w,size.h);
+    CGContextSetRGBFillColor(ctx,1,1,1,1);
+    CGContextFillRect(ctx,rect);
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+    CGContextDrawImage(ctx,rect,src.get());
+    auto image=CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image?Picture(image,CGImageRelease):Picture{};
+}
+// On macOS 26 redrawing the view's backing store for each frame can
+// synchronously wait for the preceding texture. Replace just the animated
+// layer, at the exact destination pixel dimensions, with implicit fades off.
+bool publish_animation(){
     auto& s=ui();
     if(!s.front.animated||!s.front.image||s.front.hdr||s.turns||!s.detail.empty())return false;
     Geometry g;
     const auto r=g.image;
     const auto width=r.right-r.left,height=r.bottom-r.top;
-    if(g.zoom!=1.||width<=0||height<=0||r.left<0||r.top<0||r.right>g.w||r.bottom>g.h||
-       CGImageGetWidth(s.front.image.get())!=unsigned(width)||
-       CGImageGetHeight(s.front.image.get())!=unsigned(height))return false;
+    if(g.zoom>1.||width<=0||height<=0||r.left<0||r.top<0||r.right>g.w||r.bottom>g.h)return false;
+    auto matches=[&](const Picture& p){
+        return p&&CGImageGetWidth(p.get())==unsigned(width)&&CGImageGetHeight(p.get())==unsigned(height);
+    };
+    auto image=s.front.image;
+    if(!matches(image)){
+        // A resize can invalidate the precomputed size between decode and display.
+        if(!matches(s.front.fitted))
+            s.front.fitted=fit_animation(image,{unsigned(width),unsigned(height)});
+        if(!matches(s.front.fitted))return false;
+        image=s.front.fitted;
+    }
     auto canvas=send<id>(s.view,"layer");
     if(!canvas)return false;
     const bool entering=!s.motionLayer;
@@ -205,7 +231,7 @@ bool publish_native_frame(){
     send(s.motionLayer,"setContentsScale:",g.scale);
     send(s.motionLayer,"setFrame:",CGRectMake(r.left/g.scale,(g.h-r.bottom)/g.scale,
                                               width/g.scale,height/g.scale));
-    send(s.motionLayer,"setContents:",s.front.image.get());
+    send(s.motionLayer,"setContents:",image.get());
     send(tx,"commit");
     // Clear a previous document or photograph just once, behind the layer.
     if(entering)send(s.view,"setNeedsDisplay:",BOOL(true));
@@ -214,7 +240,7 @@ bool publish_native_frame(){
 void redraw(){
     auto& s=ui();
     if(__builtin_available(macOS 26.0,*)){
-        if(publish_native_frame())return;
+        if(publish_animation())return;
     }
     if(s.motionLayer){
         auto tx=type("CATransaction");
@@ -498,10 +524,30 @@ void prepare_next(){
     auto& s=ui();
     s.advancing=true;
     auto previous=s.ready.empty()?s.front.image:s.ready.back().image;
-    post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous)]()mutable{
+    FitSize fit;
+    if(__builtin_available(macOS 26.0,*)){
+        if(!s.turns&&!s.front.hdr&&s.front.animated){
+            Geometry g;
+            if(g.zoom<1.){
+                const auto r=g.image;
+                fit={unsigned(r.right-r.left),unsigned(r.bottom-r.top)};
+            }
+        }
+    }
+    post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous),fit]()mutable{
         Frame next;
         const bool start=ticket==ui().request;
-        try{if(start&&m->animation->advance())next=prepare(*m,true,std::move(previous));}catch(...){}
+        try{
+            if(start&&m->animation->advance()){
+                next=prepare(*m,true,std::move(previous));
+                // Honour the existing 32 MiB lookahead allowance, including
+                // the full input and any additional fitted frame in flight.
+                const auto count=lookahead_frames(next.width,next.height,next.delayNS);
+                const auto pixels=std::uint64_t(next.width)*next.height+std::uint64_t(fit.w)*fit.h;
+                if(fit.w&&count&&pixels<=8u*1024*1024/count)
+                    next.fitted=fit_animation(next.image,fit);
+            }
+        }catch(...){}
         main_thread([m,start,next=std::move(next)]()mutable{
             auto& s=ui();
             if(m!=s.media)return;

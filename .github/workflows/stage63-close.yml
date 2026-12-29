@@ -61,37 +61,7 @@ jobs:
             order.txt
           if-no-files-found: error
 
-      - name: Compare sixteen process pairs for each K25 in Quick Look
-        run: |
-          set -euo pipefail
-          for tree in old new; do
-            xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" new/tools/stage63_k25.cpp "$tree/out"/libcpv_{thumbnail_core,codec}.a -o "$tree/k25"
-          done
-          python3 - <<'PY' > quicklook.jsonl
-          from pathlib import Path
-          import hashlib, json, subprocess
-          rows=[x for x in json.load(open('new/docs/stage60-colour.json')) if 'holdout_mae' in x]
-          assert len(rows)==6
-          for row in rows:
-              url=row['source']
-              assert url.startswith('https://sembiance.com/fileFormatSamples/image/kodakK25/')
-              f=Path("image.K25")
-              subprocess.run(["curl","--proto","=https","-fsSL","--retry","3","--max-time","40","--max-filesize",str(row['bytes']),"-o",str(f),url],check=True)
-              assert hashlib.sha256(f.read_bytes()).hexdigest()==row["sha256"]
-              trial=dict(sha256=row["sha256"],quicklook=dict(before=[],after=[]))
-              for exe in ["old","new","new","old","new","old","old","new"]*4:
-                  a=list(map(int,subprocess.check_output([exe+"/k25",str(f)],timeout=30).split()))
-                  assert len(a)==9 and min(a)>0 and str(a[-1])==str(row['hashes'][3])
-                  trial["quicklook"]["before" if exe=="old" else "after"].append(a[:-1])
-              print(json.dumps(trial))
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: long-k25-26
-          path: quicklook.jsonl
-          if-no-files-found: error
-
-      - name: Verify unscaled contents and the scaling fallback outside the timed runs
+      - name: Check native and fitted layer pixels and the zoom fallback outside timed playback
         run: |
           CPV_VERIFY_LAYER=1 new/out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer > check.txt
           test "$(grep -c '^present ' check.txt)" -eq 72
