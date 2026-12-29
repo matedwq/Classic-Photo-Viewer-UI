@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.5.9
 
-Native C++23 photo viewer by **matedwq**. [Download 1.5.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage63-1.5.9/docs/STAGE_63.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.5.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage64-1.5.9/docs/STAGE_63.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -32,9 +32,13 @@ Open Nikon ND2 microscopy stacks directly from disk, loading only the selected p
 
 Open monolithic XISF 1.0 grayscale and RGB images with inline, embedded or attached samples and page through multidimensional arrays. LZ4, LZ4HC, zlib and Zstandard blocks can use byte shuffling and multiple subblocks. Shell thumbnails can read uncompressed single-plane UInt16 grayscale attachments in strips or use a stored preview. Large files and individual planes remain subject to memory and pixel limits. Inspect complex XISF magnitudes, tiled FITS spectra, PLIO masks, selected Rice-compressed floating point images, spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. JPEG-LS includes integral component subsampling with separate or line-interleaved scans. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
 
-Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices in KTX2 and Basis images with different mip chains. ECW, MrSID and WSQ are unsupported.
+Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices in KTX2 and Basis images with different mip chains. The reader also handles DXT2 and DXT4 alpha, and can identify a direct ASTC level from a KTX2 data format descriptor.
 
-DICOM supports selected JPEG XL frames, per-frame Deflate, RLE palette images and segmented colour lookup tables. The viewer is intended for inspection only. It is unsuitable for clinical diagnosis. DDS integer surfaces and signed or unsigned KTX RGB layouts are displayed as 8-bit colour.
+Leica LIF supports uncompressed, separately addressable acquisition planes. Image Cytometry Standard files support local same-stem ICS 1.0 and IDS pairs and single-file ICS 2.0 with raw or gzip samples. Only a self-contained file can produce a thumbnail in an isolated stream. The viewer ignores paths in metadata.
+
+NITF 2.1 and NSIF 1.0 support selected image segments. PGF supports non-ROI grayscale and RGB wavelet pyramids. WSQ supports the odd-length symmetric filter bank for grayscale display. This viewer has no biometric identification functions. JPEG AI, ECW and MrSID remain unsupported.
+
+DICOM supports single-channel lossless predictive JPEG, selected JPEG XL frames, per-frame Deflate, RLE palette images and segmented colour lookup tables. The viewer is intended for inspection only. It is unsuitable for clinical diagnosis. DDS integer surfaces and signed or unsigned KTX RGB layouts are displayed as 8-bit colour.
 
 ## Layered artwork
 
@@ -126,7 +130,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 62 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage63-1.5.9) retains the test suites, independent-oracle provenance,
+The [stage 64 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage64-1.5.9) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

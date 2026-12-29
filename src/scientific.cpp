@@ -5,6 +5,8 @@
 #include "lz4_block.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
+#include "raw_jpeg.hpp"
+#include "heif_parallel.hpp"
 #include "tiff_fax.hpp"
 #include "jxr.hpp"
 #include "jxl.hpp"
@@ -249,13 +251,16 @@ Image render(const Plane &p, B data, U edge) {
     const U longest = std::max(p.w, p.h);
     if (!edge || edge >= longest || edge > 1024) {
         Image im{p.w, p.h, V(pixels * 4)};
-        for (U y = 0; y < p.h; ++y) {
+        // The extrema and transfer table are fixed before any row runs.
+        // Workers have disjoint destinations even with axis reversal.
+        heif_parallel_for(0,p.h,pixels>=262144?4:1,[&](size_t rowIndex){
+            const U y=U(rowIndex);
             auto row = im.pixels.data() + size_t(p.flip ? p.h - y - 1 : y) * p.w * 4;
             for (U x = 0; x < p.w; ++x) {
                 auto v = pixel(size_t(y) * p.w + x);
                 std::memcpy(row + size_t(p.mirror ? p.w - x - 1 : x) * 4, v.data(), 4);
             }
-        }
+        });
         return im;
     }
     U w = std::max(1u, (p.w * edge + longest / 2) / longest), h = std::max(1u, (p.h * edge + longest / 2) / longest);
@@ -270,7 +275,8 @@ Image render(const Plane &p, B data, U edge) {
     for (U x = 0; x < w; ++x)
         cols[x] = span(x, p.w, w);
     Image im{w, h, V(size_t(w) * h * 4)};
-    for (U y = 0; y < h; ++y) {
+    heif_parallel_for(0,h,pixels>=524288?2:1,[&](size_t rowIndex){
+        const U y=U(rowIndex);
         auto row = im.pixels.data() + size_t(p.flip ? h - y - 1 : y) * w * 4;
         auto r = span(y, p.h, h);
         for (U x = 0; x < w; ++x) {
@@ -318,7 +324,7 @@ Image render(const Plane &p, B data, U edge) {
                 dst[c] = uint8_t((premul * 255 + alpha / 2) / alpha);
             }
         }
-    }
+    });
     return im;
 }
 Scene volume(S format, TiffInput input, std::vector<Plane> planes, std::shared_ptr<V> storage = {}) {
@@ -353,6 +359,7 @@ Scene volume(S format, TiffInput input, std::vector<Plane> planes, std::shared_p
 #include "scientific_stacks.inc"
 #include "scientific_nitf.inc"
 #include "scientific_wsq.inc"
+#include "scientific_pgf.inc"
 } // namespace
 
 bool paired(B b) noexcept {
@@ -396,7 +403,7 @@ bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
     auto s = text(b);
-    if (wsq::matches(b)||nitf::matches(s)||stacks::lif(s)||stacks::ics(s))return true;
+    if (pgf::matches(s)||wsq::matches(b)||nitf::matches(s)||stacks::lif(s)||stacks::ics(s))return true;
     if (nd_stack(b) || nikon::matches(s) || s.starts_with("XISF0100") || s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
         s.starts_with("PDS_VERSION_ID"))
         return true;
@@ -428,6 +435,7 @@ Scene parse(TiffInput input,bool* flat16) {
     V tmp;
     auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
     auto s = text(head);
+    if (pgf::matches(s))return pgf::open(input);
     if (wsq::matches(head))return wsq::open(input);
     if (nitf::matches(s))return nitf::open(input);
     if (stacks::lif(s))return stacks::leica(input);

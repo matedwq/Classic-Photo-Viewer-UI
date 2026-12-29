@@ -743,7 +743,7 @@ Scene fits(TiffInput input) {
         int depth = 0;
         Size params = 0, groups = 1;
         std::array<U, 10> dims{};
-        bool image = !unit, end = false, spectral = false;
+        bool image = !unit, end = false, spectral = false, randomGroups = false;
         size_t i = 0;
         for (; i + 80 <= block.size(); i += 80) {
             S card = text(block.subspan(i, 80)), key = trim(card.substr(0, 8));
@@ -768,6 +768,8 @@ Scene fits(TiffInput input) {
                 dims[key[5] - '0'] = number<U>(value);
             else if (key=="CTYPE3")
                 spectral=!value.starts_with("'RGB")&&!value.starts_with("'COLOR")&&value!="''";
+            else if (key == "GROUPS")
+                randomGroups=value=="T";
             else if (key == "PCOUNT")
                 params = number<U>(value);
             else if (key == "GCOUNT")
@@ -783,14 +785,29 @@ Scene fits(TiffInput input) {
         p.offset = pos + (i / 2880 + 1) * 2880;
         check(p.offset <= input.length);
         Size samples = axes ? 1 : 0;
-        for (U j = 1; j <= axes; j++)
+        if(randomGroups)check(!unit&&axes>=2&&!dims[1]&&groups&&groups<=65536);
+        for (U j = randomGroups?2:1; j <= axes; j++)
             samples = mul(samples, dims[j]);
         check(samples <= input.length);
         p.bytes = U(std::abs(depth)) / 8;
         p.kind = depth < 0 ? Kind::floating : depth == 8 ? Kind::uint : Kind::sint;
         Size size = mul(mul(samples + params, groups), p.bytes);
         check(size <= input.length - p.offset);
-        if (image && axes >= 1 && samples && !params && groups == 1) {
+        if(randomGroups&&samples){
+            // FITS random groups start with PCOUNT parameter words. Skip
+            // them independently in every group, retaining singleton axes.
+            p.w=dims[2];p.h=axes>2?dims[3]:1;
+            auto count=samples/p.w/p.h;
+            check(count<=65536/groups);
+            p.count=U(count);
+            std::vector<Plane> list;
+            for(U k=0;k<groups;++k){
+                auto q=p;
+                q.offset+=((params+samples)*k+params)*p.bytes;
+                list.push_back(q);
+            }
+            images.push_back(volume("FITS",input,std::move(list)));
+        }else if (image && axes >= 1 && samples && !params && groups == 1) {
             p.w = dims[1];
             p.h = axes==1?1:dims[2];
             p.channels = !spectral && axes == 3 && dims[3] == 3 ? 3 : 1;

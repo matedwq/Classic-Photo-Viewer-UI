@@ -409,16 +409,21 @@ void surface(Output &o, B b, U w, U h, Codec f, U align = 1) {
         size_t y = by * f.y;
         for (U bx = 0; bx < cols; bx++) {
             auto block = b.subspan((by * cols + bx) * bytes, bytes);
-            if (t < ETC)
-                classic(block, t, pixels);
-            else if (t == ASTC)
-                astc(block, pixels, f.x, f.y);
-            else if (t == UASTC)
-                uastc(block, pixels);
-            else if (t >= ATC)
-                atc(block, pixels, t);
-            else
-                mobile(block, pixels, t);
+            // Adjacent texels in empty or solid regions often repeat a
+            // complete encoded block. Reuse its decoded tile within this
+            // worker only. Partial edge tiles still clip independently.
+            if(!bx||std::memcmp(block.data(),block.data()-bytes,bytes)!=0){
+                if (t < ETC)
+                    classic(block, t, pixels);
+                else if (t == ASTC)
+                    astc(block, pixels, f.x, f.y);
+                else if (t == UASTC)
+                    uastc(block, pixels);
+                else if (t >= ATC)
+                    atc(block, pixels, t);
+                else
+                    mobile(block, pixels, t);
+            }
             U x = bx * f.x;
             for (U j = 0; j < f.y && y + j < h; j++)
                 std::memcpy(o.im.pixels.data() + 4 * ((y + j) * w + x), pixels + j * f.x,
@@ -778,6 +783,22 @@ void ktx(B b, Output &o, bool second) {
     U format = le(b, 12);
     auto dfd = slice(b, le(b, 48), le(b, 52));
     check(dfd.size() >= 16);
+    // Some exporters supply only the Khronos ASTC data format
+    // descriptor. Require a single 16-byte block and a known footprint.
+    if(!format&&dfd[12]==162&&compression!=1){
+        check(dfd.size()>=28&&le(dfd,0)==dfd.size()&&le(dfd,10,2)>=24&&
+              dfd[19]==0&&dfd[20]==16);
+        for(U k=21;k<28;++k)check(!dfd[k]);
+        const U x=dfd[16]+1,y=dfd[17]+1,z=dfd[18]+1;
+        if(z==1){
+            for(U i=0;i<std::size(footprints);++i)
+                if(x==footprints[i][0]&&y==footprints[i][1])format=157+2*i;
+        }else{
+            for(U i=0;i<std::size(grids);++i)
+                if(x==grids[i][0]&&y==grids[i][1]&&z==grids[i][2])format=1000288000+3*i;
+        }
+        check(format!=0);
+    }
     // VK_EXT_texture_compression_astc_3d. Only the slab containing
     // the requested Z slice needs to be read for a raw level.
     if(format>=1000288000&&format<1000288030){

@@ -629,6 +629,7 @@ void dds(B b, Output &o) {
     check(le(b, 4) == 124 && le(b, 76) == 32);
     auto w = le(b, 16), h = le(b, 12), flags = le(b, 80), bits = le(b, 88);
     unsigned bc = 0;
+    bool associated=false;
     texture::Codec codec{};
     bool snorm = false;
     size_t offset = 128;
@@ -663,10 +664,11 @@ void dds(B b, Output &o) {
         snorm = is(code, "BC4S") || is(code, "BC5S");
         if (is(code, "DXT1"))
             bc = 1;
-        else if (is(code, "DXT3"))
-            bc = 2;
-        else if (is(code, "DXT5"))
-            bc = 3;
+        else if (is(code, "DXT2")||is(code, "DXT3")){
+            bc=2;associated=code[3]=='2';
+        }else if (is(code, "DXT4")||is(code, "DXT5")){
+            bc=3;associated=code[3]=='4';
+        }
         else if (is(code, "ATI1") || is(code, "BC4U") || is(code, "BC4S"))
             bc = 4;
         else if (is(code, "ATI2") || is(code, "BC5U") || is(code, "BC5S"))
@@ -675,7 +677,9 @@ void dds(B b, Output &o) {
             auto dx = le(b, 128);
             offset += 20;
             snorm = dx == 81 || dx == 84;
-            check((le(b, 132) == 3 || le(b,132)==4 || !le(b, 132)) && (le(b, 144) & 7) != 2);
+            check(le(b,132)==3||le(b,132)==4||!le(b,132));
+            associated=(le(b,144)&7)==2;
+            if(associated)check((dx>=70&&dx<=78)||(dx>=97&&dx<=99));
             if (dx==6) codec={texture::RGB32F};
             else if (dx==13||dx==14) codec={texture::RGBA16S};
             else if (dx==31||dx==32) codec={texture::RGBA8S};
@@ -796,6 +800,16 @@ void dds(B b, Output &o) {
         w = texture::dim(w, mip);
         h = texture::dim(h, mip);
         texture::surface(o, o.payload(b, offset, codec.size(w, h)), w, h, codec);
+        if(associated){
+            // DXT2/4 and explicitly associated DX10 blocks store RGB
+            // after alpha. The area integrator expects straight pixels.
+            for(size_t i=0;i<o.im.pixels.size();i+=4){
+                auto* p=o.im.pixels.data()+i;
+                U a=p[3];
+                if(a==255)continue;
+                for(U k=0;k<3;++k)p[k]=a?byte(std::min(255u,(p[k]*255u+a/2)/a)):0;
+            }
+        }
         return;
     }
     {
