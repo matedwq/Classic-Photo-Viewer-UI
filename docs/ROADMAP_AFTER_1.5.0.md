@@ -14,7 +14,7 @@ One version per stage. Every stage covers Windows x64 (AMD64), Windows ARM64 and
 | 61 | 1.5.6 | SVG and SVGZ, SMIL, safe CSS, masks and filters, Lottie, dotLottie and TGS effects, FLIF, MNG, JNG, BPG and SVGA. Evaluate Rive subject to specifications. Keep scripts and external downloads disabled. |
 | 62 | 1.5.7 | Layer composition and colour in PSD, PSB, XCF, Krita, Affinity, CorelDRAW, PHOTO-PAINT, Procreate, Clip Studio, Sketch, Pixelmator and SAI 1 and 2. Test with the saved preview removed. Report merged and preview results separately. |
 | 63 | 1.5.8 | PDF, DjVu, PostScript, EPS and XPS, embedded fonts, Cyrillic, transparency and shared dictionaries. Refine visible regions and adjacent pages without flashes. Improve DXF, EMF and WMF. Page Up and Page Down turn pages. Arrows and navigation buttons change files. |
-| 64 | 1.5.9 | Basis, ASTC, DDS and KTX2, FITS, XISF, DICOM, JPEG-LS, ND2, CZI, SVS, OME-TIFF, Leica LIF, ICS and IDS, PGF, NITF and WSQ. Investigate JPEG AI, ECW, MrSID and legacy formats after checking specifications, implementation rights and original samples. |
+| 64 | [1.5.9](STAGE_64.md) | Basis, ASTC, DDS and KTX2, FITS, XISF, DICOM, JPEG-LS, ND2, CZI, SVS, OME-TIFF, Leica LIF, ICS and IDS, PGF, NITF and WSQ. Investigate JPEG AI, ECW, MrSID and legacy formats after checking specifications, implementation rights and original samples. |
 | 65 | 1.6.0 | Compare the complete cycle against 1.5.0. Tune AMD64 SSE4.1, AVX2, FMA, BMI2, AVX-512 and VNNI with feature checks, Windows ARM64 NEON and dot product on Snapdragon, and Apple silicon core and cache use. Check peak memory and binary size. Sign and notarise only with available identities. |
 
 ## Targets and limits
