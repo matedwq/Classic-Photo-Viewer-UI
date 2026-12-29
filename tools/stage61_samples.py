@@ -6,11 +6,13 @@ import subprocess
 import sys
 import tempfile
 
-rows = [json.loads(line) for line in Path('docs/stage61-svga.jsonl').read_text().splitlines()]
-assert len(set(row['sha256'] for row in rows)) == len(rows) == 35
+extended = '--all' in sys.argv
+manifest = 'docs/stage61-svga-all.jsonl' if extended else 'docs/stage61-svga.jsonl'
+rows = [json.loads(line) for line in Path(manifest).read_text().splitlines()]
+assert len(set(row['sha256'] for row in rows)) == len(rows) == (111 if extended else 35)
 with tempfile.TemporaryDirectory(dir='.') as temp:
     for index, row in enumerate(rows):
-        assert row['url'].startswith('https://raw.githubusercontent.com/svga/SVGAPlayer-')
+        assert row['url'].startswith('https://raw.githubusercontent.com/')
         path = Path(temp) / f'{index}.svga'
         subprocess.run(['curl', '--proto', '=https', '-fsSL', '--retry', '3', '--max-time', '90',
                         '--max-filesize', str(row['bytes']), '-o', str(path), row['url']], check=True)
