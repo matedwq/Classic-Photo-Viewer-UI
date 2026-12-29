@@ -49,3 +49,5 @@ jobs:
           if-no-files-found: error
       - name: Require a local recheck for changed or unavailable inputs
         run: '! grep -q " ERR " results.txt'
+
+# Include the sparse stroke regression fix in this comparison.

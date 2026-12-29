@@ -51,6 +51,15 @@ def compare(index):
 
 if __name__ == '__main__':
     cases = list(map(json.loads, Path('docs/stage51-vectors.jsonl').read_text().splitlines()))
+    # Keep the historical rejection manifest intact. Each newly supported
+    # input has a pinned viewer result and all five thumbnail fingerprints.
+    updates = json.loads(Path('docs/stage63-vector-changes.json').read_text())
+    for index, expected in updates.items():
+        original = cases[int(index)]
+        assert original['sha256'] == expected['sha256'] and 'rejection' in original
+        assert len(expected['hash131']) == 6
+        del original['rejection']
+        original.update(expected)
     part = int(sys.argv[1])
     assert 0 <= part < 4 and len(cases) == 1443
     order = sorted(range(len(cases)), key=lambda i: -cases[i]['bytes'])

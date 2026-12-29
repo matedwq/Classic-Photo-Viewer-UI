@@ -109,6 +109,24 @@ void xps(){
     check(at(im,30,20,2)==255&&at(im,30,20)>=189&&at(im,30,20)<=193&&at(im,30,98)==0,
           "Nested XPS dictionaries and alpha");
 }
+void dashed(){
+    auto data=bytes(R"(<svg width="96" height="16" xmlns="http://www.w3.org/2000/svg">
+<path d="M0 8 H96" fill="none" stroke="red" stroke-width="4" stroke-dasharray="10 4 2 4"/>
+</svg>)");
+    auto im=decode_image(data);
+    for(unsigned x=0;x<96;++x){
+        unsigned pos=x%20;
+        check(at(im,x,8,3)==(pos<10||(pos>=14&&pos<16)?255:0),"Four-part SVG dash");
+    }
+    // Dense, disjoint pen strokes. No row intersects every dash.
+    std::string lines="<svg width='900' height='600'>";
+    for(unsigned i=0;i<120;++i)
+        lines+="<path d='M"+std::to_string(i*2)+" 0 l600 600' stroke='black' "
+               "stroke-width='1' stroke-dasharray='1 2' fill='none'/>";
+    auto dense=bytes(lines+"</svg>");
+    check(decode_image(dense).width==900&&decode_thumbnail(dense,512).bitmap.width==512,
+          "Sparse edge budget for diagonal pen strokes");
+}
 void cad(){
     auto dxf=bytes("0\nSECTION\n2\nENTITIES\n0\nHATCH\n91\n1\n92\n2\n93\n4\n10\n0\n20\n0\n"
         "10\n100\n20\n0\n10\n100\n20\n100\n10\n0\n20\n100\n97\n0\n75\n0\n70\n0\n78\n1\n"
@@ -141,6 +159,6 @@ void cad(){
 }
 }
 int main()try{
-    kodak(true);kodak(false);pdf();print();xps();cad();
+    kodak(true);kodak(false);pdf();print();xps();cad();dashed();
     std::cout<<"Stage 63 document and sensor tests passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

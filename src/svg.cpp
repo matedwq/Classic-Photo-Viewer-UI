@@ -5,6 +5,7 @@
 #include "jpeg.hpp"
 #include "webp_alpha.hpp"
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -835,7 +836,13 @@ struct Canvas {
         if (y0 >= y1 || x0 >= x1)
             return;
         if(!mask)painted.include(x0,y0,x1,y1);
-        charge(std::uint64_t(y1 - y0) * (edges.size() * 4 + x1 - x0));
+        // Long dashed strokes can have thousands of disjoint short edges.
+        // The sweep visits each input once and tests only active edges per
+        // row. Account for sorting and those tests under the same work cap.
+        const bool sweep=edges.size()>=24&&y1-y0>8;
+        if(sweep)
+            charge(std::uint64_t(y1-y0)*(x1-x0)+edges.size()*(4+std::bit_width(edges.size())));
+        else charge(std::uint64_t(y1-y0)*(edges.size()*4+x1-x0));
         // Page backgrounds and solid rectangular masks often cover the
         // entire tile. Only take the fast path for full subpixel coverage.
         if (edges.size() == 2 && !gradient && !clip && c[3] == 255 && opacity == 1 && left <= x0 && right >= x1 &&
@@ -904,7 +911,6 @@ struct Canvas {
         std::vector<unsigned> coverage(x1 - x0);
         // For long paths use an active edge list. Keep original endpoints
         // for identical subpixel intersections and winding at shared vertices.
-        const bool sweep=edges.size()>=24&&y1-y0>8;
         std::vector<Edge> active;
         if(sweep){
             std::sort(edges.begin(),edges.end(),[](const Edge& a,const Edge& b){
@@ -920,6 +926,7 @@ struct Canvas {
                     if(std::max(e.a.y,e.b.y)>y)active.push_back(e);
                 }
                 if(active.empty())continue;
+                charge(4*active.size());
             }
             std::fill(coverage.begin(), coverage.end(), 0u);
             for (auto &row : rows)

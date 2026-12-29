@@ -425,3 +425,5 @@ jobs:
           name: real-${{ matrix.os }}
           path: pairs.txt
           if-no-files-found: error
+
+# Include the sparse stroke regression fix in this comparison.
