@@ -1,3 +1,4 @@
+# Include both generations of NITF image segment headers.
 # Qualify the append-only 257-extension registry in both app and extension.
 # Include the host icon compiler in the deployment-target check.
 name: Stage 64 macos-15 Apple qualification and performance tests

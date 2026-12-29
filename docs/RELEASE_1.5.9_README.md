@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.5.9
 
-Native C++23 photo viewer by **matedwq**. [Download 1.5.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage64-1.5.9/docs/STAGE_63.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.5.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.5.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.5.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage64-1.5.9/docs/STAGE_64.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -36,7 +36,7 @@ Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices
 
 Leica LIF supports uncompressed, separately addressable acquisition planes. Image Cytometry Standard files support local same-stem ICS 1.0 and IDS pairs and single-file ICS 2.0 with raw or gzip samples. Only a self-contained file can produce a thumbnail in an isolated stream. The viewer ignores paths in metadata.
 
-NITF 2.1 and NSIF 1.0 support selected image segments. PGF supports non-ROI grayscale and RGB wavelet pyramids. WSQ supports the odd-length symmetric filter bank for grayscale display. This viewer has no biometric identification functions. JPEG AI, ECW and MrSID remain unsupported.
+NITF 2.0, NITF 2.1 and NSIF 1.0 support selected image segments. PGF supports non-ROI grayscale and RGB wavelet pyramids. WSQ supports the odd-length symmetric filter bank for grayscale display. This viewer has no biometric identification functions. JPEG AI, ECW and MrSID remain unsupported.
 
 DICOM supports single-channel lossless predictive JPEG, selected JPEG XL frames, per-frame Deflate, RLE palette images and segmented colour lookup tables. The viewer is intended for inspection only. It is unsuitable for clinical diagnosis. DDS integer surfaces and signed or unsigned KTX RGB layouts are displayed as 8-bit colour.
 

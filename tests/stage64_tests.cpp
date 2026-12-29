@@ -67,6 +67,16 @@ void nitf(){
     verify(b,2,2,3);
     auto im=decode_image(b);
     check(im.pixels[1]==1&&im.pixels[2]==0&&im.pixels[12]==12,"band order");
+    auto v2=b;
+    put(v2,0,"NITF02.00");v2[base+371]='N';
+    check(decode_image(v2).pixels==im.pixels,"2.0 ICORDS");
+    put(v2,280,"999998");put(v2,base+284,"999998");
+    v2.insert(v2.begin()+base+290,40,' ');
+    v2.insert(v2.begin()+286,40,' ');
+    put(v2,342+40,"000000000996000444001000540");
+    verify(v2,2,2,3);
+    check(decode_image(v2).pixels==im.pixels,"2.0 security field offsets");
+    v2[base+40+40+290]='1';reject(v2);
     b.pop_back();reject(b);
 }
 void marker(V& b,unsigned tag,const V& v){

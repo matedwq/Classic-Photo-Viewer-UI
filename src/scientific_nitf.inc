@@ -1,7 +1,7 @@
-// NITF 2.1 / NSIF 1.0. Image segment lengths delimit raster data;
+// NITF 2.0, 2.1 / NSIF 1.0. Image segment lengths delimit raster data;
 // text, TREs, graphics, file links and other segments are never interpreted.
 namespace nitf {
-bool matches(S head){return head.starts_with("NITF02.10")||head.starts_with("NSIF01.00");}
+bool matches(S head){return head.starts_with("NITF02.00")||head.starts_with("NITF02.10")||head.starts_with("NSIF01.00");}
 struct Cursor {
     S s;
     S take(size_t n){
@@ -17,16 +17,20 @@ struct Segment {
     U columns{},rows{},w{},h{},depth{},bands{},band{};
     char mode{};
     enum Coding{raw,masked,wavelet,jpeg,fax} coding{};
-    void parse(B header){
+    void parse(B header,bool legacy){
         auto s=text(header);
-        check(s.starts_with("IM")&&s.size()>380&&s[290]=='0');
-        Cursor c{s.substr(333)};
+        check(s.starts_with("IM")&&s.size()>380);
+        // In 2.0 ISDWNG may insert an independent 40-byte event field.
+        U event=legacy&&s.substr(284,6)=="999998"?40:0;
+        check(s.size()>380+event&&s[290+event]=='0');
+        Cursor c{s.substr(333+event)};
         p.h=c.decimal(8);p.w=c.decimal(8);
         auto type=trim(c.take(3)),space=trim(c.take(8));
         c.take(8);
         auto used=c.decimal(2);
         bool left=c.take(1)=="L";
-        if(c.take(1)!=" ")c.take(60);
+        // N is "no coordinates" in 2.0, north UTM in 2.1.
+        if(c.take(1)!=(legacy?"N":" "))c.take(60);
         c.take(c.decimal(1)*80);
         auto code=c.take(2);
         if(code=="NC")coding=raw;
@@ -37,7 +41,7 @@ struct Segment {
             else if(code=="C3")coding=jpeg;
             else{check(code=="C1");coding=fax;}
         }
-        bands=c.decimal(1);if(!bands)bands=c.decimal(5);
+        bands=c.decimal(1);if(!bands&&!legacy)bands=c.decimal(5);
         check(bands&&bands<=256);
         for(U i=0;i<bands;++i){
             c.take(12);
@@ -154,12 +158,16 @@ struct Segment {
 Scene open(TiffInput input){
     V tmp;
     auto head=text(fetch(input,0,363,tmp));
-    check(matches(head)&&head[296]=='0');
-    auto count=number<U>(head.substr(360,3));
-    Size pos=number<U>(head.substr(354,6));
-    check(count&&count<=999&&pos>=363+16*count&&pos<=input.length);
+    check(matches(head));
+    const bool legacy=head.starts_with("NITF02.00");
+    U event=legacy&&head.substr(280,6)=="999998"?40:0;
+    if(event)head=text(fetch(input,0,363+event,tmp));
+    check(head[296+event]=='0');
+    auto count=number<U>(head.substr(360+event,3));
+    Size pos=number<U>(head.substr(354+event,6));
+    check(count&&count<=999&&pos>=363+event+16*count&&pos<=input.length);
     V directory;
-    Cursor table{text(fetch(input,363,16*count,directory))};
+    Cursor table{text(fetch(input,363+event,16*count,directory))};
     std::vector<Segment> parts;
     for(U i=0;i<count;++i){
         auto n=table.decimal(6);
@@ -169,7 +177,7 @@ Scene open(TiffInput input){
         if(length==9999999999ULL&&count==1)length=input.length-pos;
         check(length&&length<=input.length-pos);
         Segment part;
-        part.parse(header);
+        part.parse(header,legacy);
         part.p.offset=pos;part.length=length;
         for(U b=0;b<part.bands;b+=part.p.channels){
             check(parts.size()<65536);
