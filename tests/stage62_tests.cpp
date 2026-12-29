@@ -67,8 +67,12 @@ void sketch(){
         auto blurred=zip({{"document.json",bytes(R"({"pages":[{"_ref":"pages/a"}]})")},
                           {"meta.json",bytes("{}")},{"pages/a.json",bytes(page)},{"images/a.png",png()}});
         auto layer=decode_image(blurred);
-        expect(layer.width==5&&layer.height==4&&layer.pixels[23]&&
-               layer.pixels==decode_thumbnail(blurred,256).bitmap.pixels,"Bitmap halo");
+        expect(layer.width==5&&layer.height==4&&layer.pixels[23],"Bitmap halo");
+        // Display pixels are straight BGRA. The shell uses premultiplied BGRA.
+        for(std::size_t i=0;i<layer.pixels.size();i+=4)
+            for(unsigned k=0;k<3;++k)
+                layer.pixels[i+k]=std::uint8_t((layer.pixels[i+k]*layer.pixels[i+3]+127)/255);
+        expect(layer.pixels==decode_thumbnail(blurred,256).bitmap.pixels,"Thumbnail coverage");
     }
     reject([&]{auto bad=doc(R"({"_class":"text","frame":{"width":1,"height":1}})");decode_image(bad);});
 }
