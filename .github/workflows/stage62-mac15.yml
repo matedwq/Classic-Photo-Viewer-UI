@@ -1,3 +1,4 @@
+# Include filtered Sketch artboards in the layer tests.
 # Qualify the append-only 250-extension registry in both app and extension.
 # Include the host icon compiler in the deployment-target check.
 name: Stage 62 macos-15 Apple qualification and performance tests

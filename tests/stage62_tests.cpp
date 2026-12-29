@@ -61,6 +61,15 @@ void sketch(){
     expect(!board.preview&&board.info.format=="Sketch","Artboard selection");
     expect(board.poster(0).pixels==Bytes{255,0,0,255,0,0,255,255},"Artboard coordinates");
     expect(decode_thumbnail(b,96).bitmap.pixels==board.poster(0).pixels,"Sketch poster");
+    for(auto kind:{"0","1"}){
+        std::string page=R"({"_class":"page","layers":[{"_class":"artboard","frame":{"width":5,"height":4},"layers":[{"_class":"bitmap","frame":{"x":1,"y":1,"width":3,"height":2},"image":{"_ref":"images/a.png"},"style":{"blur":{"isEnabled":true,"radius":1,"type":)";
+        page+=kind;page+="}}}]}]}";
+        auto blurred=zip({{"document.json",bytes(R"({"pages":[{"_ref":"pages/a"}]})")},
+                          {"meta.json",bytes("{}")},{"pages/a.json",bytes(page)},{"images/a.png",png()}});
+        auto layer=decode_image(blurred);
+        expect(layer.width==5&&layer.height==4&&layer.pixels[23]&&
+               layer.pixels==decode_thumbnail(blurred,256).bitmap.pixels,"Bitmap halo");
+    }
     reject([&]{auto bad=doc(R"({"_class":"text","frame":{"width":1,"height":1}})");decode_image(bad);});
 }
 void sai(){

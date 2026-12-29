@@ -1,4 +1,4 @@
-name: Stage 62 paired file open and thumbnail pilot
+name: Stage 62 paired file open and thumbnail verification
 on:
   push:
     branches: ['stage62-1.5.7']
@@ -54,5 +54,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: io-${{ matrix.os }}
-          path: '*.txt'
+          path: |
+            before-*.txt
+            after-*.txt
+            host.txt
           retention-days: 3

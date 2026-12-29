@@ -44,6 +44,8 @@ struct SketchBoard {
         bool oval{};
         Blend mode=Blend::normal;
         std::string bitmap;
+        double radius{},angle{};
+        bool motion{};
     };
     unsigned width{},height{};
     std::vector<Mark> marks;
@@ -61,7 +63,9 @@ struct SketchBoard {
         if(!opacity)return;
         for(auto key:{"shadows","innerShadows","borders"})
             for(auto& v:field(style,key).array)require(!flag(v,"isEnabled",true));
-        require(!flag(field(style,"blur"),"isEnabled"));
+        const auto& blur=field(style,"blur");
+        const bool filtered=flag(blur,"isEnabled");
+        require(!filtered||type=="bitmap");
         if(type=="group"){
             require(opacity==1&&!scalar(context,"blendMode"));
             for(auto& c:json::member(j,"layers",K::array).array)add(c,x,y,depth+1);
@@ -79,6 +83,14 @@ struct SketchBoard {
         m.mode=modes[unsigned(blendMode)];
         if(type=="bitmap"){
             m.bitmap=reference(field(j,"image"),"images/");
+            if(filtered){
+                auto kind=scalar(blur,"type");
+                require((kind==0||kind==1)&&scalar(blur,"saturation",1)==1);
+                m.motion=kind==1;
+                m.radius=scalar(blur,"radius");
+                m.angle=scalar(blur,"motionAngle");
+                require(m.radius>=0&&m.radius<=64);
+            }
             for(auto& v:field(style,"fills").array)require(!flag(v,"isEnabled",true));
             marks.push_back(std::move(m));
         }else{
@@ -103,10 +115,65 @@ struct SketchBoard {
         for(auto& j:json::member(board,"layers",K::array).array)add(j,0,0,0);
         require(!marks.empty());
     }
+    // Blur transparent pixels in premultiplied space. Keep the halo
+    // outside the source rectangle and clip only against the artboard.
+    static int filter(Image& image,const Mark& m,Size& budget){
+        if(!m.radius)return 0;
+        require(m.w==image.width&&m.h==image.height);
+        using Color=std::array<double,4>;
+        int radius=int(std::ceil(m.motion?m.radius:1.5*m.radius));
+        auto w=image.width+2*radius,h=image.height+2*radius;
+        Size cost=Size(w)*h*(2*radius+1);
+        require(Size(w)*h<=(3u<<20)&&cost<=budget);
+        budget-=cost;
+        std::vector<Color> pixels(Size(w)*h);
+        for(unsigned y=0;y<image.height;++y)for(unsigned x=0;x<image.width;++x){
+            auto src=image.pixels.data()+4*(Size(y)*image.width+x);
+            auto& pixel=pixels[Size(y+radius)*w+x+radius];
+            for(unsigned k=0;k<3;++k)pixel[k]=src[k]*src[3];
+            pixel[3]=src[3];
+        }
+        auto pass=[&](double dx,double dy){
+            std::vector<Color> out(pixels.size());
+            double total=0;
+            for(int step=-radius;step<=radius;++step){
+                double weight=m.motion||!step?1.:std::exp(-2.*step*step/(m.radius*m.radius));
+                total+=weight;
+                double x=step*dx,y=step*dy;
+                int u=int(std::floor(x)),v=int(std::floor(y));
+                for(int i=0;i<=1;++i)for(int j=0;j<=1;++j){
+                    double a=weight*(1-std::abs(x-u-i))*(1-std::abs(y-v-j));
+                    if(a<=0)continue;
+                    int ox=u+i,oy=v+j;
+                    for(int row=std::max(0,-oy);row<std::min(int(h),int(h)-oy);++row){
+                        auto src=pixels.data()+Size(row+oy)*w;
+                        auto dst=out.data()+Size(row)*w;
+                        for(int col=std::max(0,-ox);col<std::min(int(w),int(w)-ox);++col)
+                            for(unsigned k=0;k<4;++k)dst[col][k]+=a*src[col+ox][k];
+                    }
+                }
+            }
+            for(auto& p:out)for(auto& c:p)c/=total;
+            pixels.swap(out);
+        };
+        if(m.motion){
+            double angle=m.angle*3.141592653589793/180;
+            pass(std::cos(angle),std::sin(angle));
+        }else{pass(1,0);pass(0,1);}
+        image={w,h,Bytes(Size(w)*h*4)};
+        for(Size i=0;i<pixels.size();++i){
+            auto& p=pixels[i];
+            auto d=image.pixels.data()+4*i;
+            d[3]=Byte(std::clamp(p[3]+.5,0.,255.));
+            if(d[3])for(unsigned k=0;k<3;++k)d[k]=Byte(std::clamp(p[k]/p[3]+.5,0.,255.));
+        }
+        return radius;
+    }
     Image draw(Archive& a,unsigned edge)const{
         Canvas dst(width,height,edge);
         Budget cost;
-        for(const auto& m:marks){
+        Size filterBudget=64u<<20;
+        for(auto m:marks){
             Image bitmap;
             if(!m.bitmap.empty()){
                 auto b=a.get(m.bitmap,32u<<20);
@@ -118,6 +185,8 @@ struct SketchBoard {
                     bitmap=decode_jpeg(b);
                     cost.use(bitmap.width,bitmap.height);
                 }
+                auto extra=filter(bitmap,m,filterBudget);
+                m.x-=extra;m.y-=extra;m.w+=2*extra;m.h+=2*extra;
             }
             int left=int(std::floor(m.x)),top=int(std::floor(m.y));
             unsigned w=unsigned(std::ceil(m.x+m.w)-left),h=unsigned(std::ceil(m.y+m.h)-top);

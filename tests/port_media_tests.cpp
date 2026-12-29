@@ -115,7 +115,7 @@ int main()try{
                 std::cout<<edge<<" px "<<detail::now()-start<<" ms\n";
                 auto size=cpv::thumbnail_size(c.w,c.h,edge);
                 if(pixels.width!=size.width||pixels.height!=size.height)return 3;
-                if(bytes.size()<=(6u<<20)&&cpv::mac::thumbnail(file,edge).pixels!=pixels.pixels)return 17;
+                if(bytes.size()<=(12u<<20)&&cpv::mac::thumbnail(file,edge).pixels!=pixels.pixels)return 17;
                 if(edge==256){
                     detail::Digest digest;
                     digest.observe(pixels.pixels);
