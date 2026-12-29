@@ -5,6 +5,7 @@
 #include "lz4_block.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
+#include "tiff_fax.hpp"
 #include "jxr.hpp"
 #include "jxl.hpp"
 #include "j2k.hpp"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -348,6 +350,9 @@ Scene volume(S format, TiffInput input, std::vector<Plane> planes, std::shared_p
 #include "scientific_microscopy.inc"
 #include "scientific_xisf.inc"
 #include "scientific_nd2.inc"
+#include "scientific_stacks.inc"
+#include "scientific_nitf.inc"
+#include "scientific_wsq.inc"
 } // namespace
 
 bool paired(B b) noexcept {
@@ -391,6 +396,7 @@ bool signature(B b) noexcept {
     if (b.size() < 8)
         return false;
     auto s = text(b);
+    if (wsq::matches(b)||nitf::matches(s)||stacks::lif(s)||stacks::ics(s))return true;
     if (nd_stack(b) || nikon::matches(s) || s.starts_with("XISF0100") || s.starts_with("SIMPLE  =") || s.starts_with("NRRD000") || s.starts_with("ZISRAWFILE") ||
         s.starts_with("PDS_VERSION_ID"))
         return true;
@@ -422,6 +428,10 @@ Scene parse(TiffInput input,bool* flat16) {
     V tmp;
     auto head = fetch(input, 0, std::min<Size>(input.length, 4096), tmp);
     auto s = text(head);
+    if (wsq::matches(head))return wsq::open(input);
+    if (nitf::matches(s))return nitf::open(input);
+    if (stacks::lif(s))return stacks::leica(input);
+    if (stacks::ics(s))return stacks::cytometry(input);
     if (nd_legacy_head(head))return nikon::legacy(input,input.read!=nullptr);
     if (nikon::matches(s))return nikon::open(input);
     if (s.starts_with("XISF0100"))
@@ -461,10 +471,10 @@ std::unique_ptr<ScenePlayback> ScenePlayback::microscopy(TiffInput input,std::sh
         std::array<std::uint8_t,40> footer;
         input.read(input.context,input.length-40,footer);
         if(!science::nd_footer(footer,true))return {};
-    }else if(!science::nikon::matches(science::text(head)))return {};
+    }else if(!science::stacks::lif(science::text(head))&&!science::nikon::matches(science::text(head)))return {};
     auto book=std::unique_ptr<ScenePlayback>(new ScenePlayback);
     auto& scene=book->scene_;
-    scene=legacy?science::nikon::legacy(input,false):science::nikon::open(input);
+    scene=legacy?science::nikon::legacy(input,false):science::parse(input);
     scene.draw=[draw=std::move(scene.draw),file=std::move(owner)](unsigned page,unsigned edge){
         (void)file;
         return draw(page,edge);

@@ -1,0 +1,44 @@
+name: Stage 64 additional four paired macOS 15 measurements
+on:
+  push:
+    branches: ['stage64-1.5.9']
+    paths: ['.github/workflows/stage64-more15.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Build the same native benchmarks in two disposable checkouts
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^15\.' system.txt
+          sysctl machdep.cpu.brand_string | tee -a system.txt
+          for tree in new old; do
+            rev="$GITHUB_SHA"
+            if test "$tree" = old; then rev=36ccb0edadabbaaee81c99e702c182c13a2f5a7b7c98fb6810cec17834544562; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target benchmark_tests
+          done
+      - name: Alternate benchmark process order and keep all observations
+        run: |
+          set -euo pipefail
+          mkdir scores
+          j=0
+          for tree in old new new old new old old new; do
+            j=$((j+1))
+            "$tree/out/benchmark_tests" "scores/$j-$tree.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repeat-15
+          path: |
+            scores/*.json
+            system.txt

@@ -788,7 +788,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             file.verify(absolutePath,file.snapshot);
             nextSnapshot=file.snapshot;
         }
-        if(_wcsicmp(extension.c_str(),L".nd2")==0){
+        if(_wcsicmp(extension.c_str(),L".nd2")==0||_wcsicmp(extension.c_str(),L".lif")==0){
             auto file=std::make_shared<TiffFile>(absolutePath);
             if(auto stack=cpv::ScenePlayback::microscopy(file->input(),file)){
                 file->verify(absolutePath,file->snapshot);

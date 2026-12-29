@@ -479,7 +479,7 @@ struct Media {
                 knownOpaque=true;
                 return;
             }
-            if(suffix==".nd2"&&fs::is_regular_file(path)){
+            if((suffix==".nd2"||suffix==".lif")&&fs::is_regular_file(path)){
                 auto fileSource=std::make_shared<FileRaster>(path);
                 fileSource->stop=stop;
                 if(auto volume=ScenePlayback::microscopy(fileSource->input(),fileSource)){
