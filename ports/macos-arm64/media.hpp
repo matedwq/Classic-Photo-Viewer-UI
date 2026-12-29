@@ -131,7 +131,12 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
             const bool compact=length<=(6u<<20)&&
                 ((header[0]==255&&header[1]==216&&header[2]==255)||
                  !std::memcmp(header,"GIF87a",6)||!std::memcmp(header,"GIF89a",6));
-            if(!png&&!heic&&!compact&&!has_jxl_signature(header)&&!has_webp_signature(header)){
+            // DC25 has a small fixed sensor strip. Limit the snapshot path
+            // to compact K25 requests and still validate the actual codec.
+            const bool dc25=length<=(256u<<10)&&
+                (!std::memcmp(header,"MM\0*",4)||!std::memcmp(header,"II*\0",4))&&
+                (file.native().ends_with(".k25")||file.native().ends_with(".K25"));
+            if(!png&&!heic&&!compact&&!dc25&&!has_jxl_signature(header)&&!has_webp_signature(header)){
                 stream.rewind();
                 return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
             }
@@ -165,7 +170,7 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 candidate.reset();
                 auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
                 if((decoded.info.path=="png-default-image"||decoded.info.path=="apng-default-bounded"||
-                    decoded.info.format=="JPEG XL"||
+                    (dc25&&decoded.info.format=="K25")||decoded.info.format=="JPEG XL"||
                     decoded.info.format=="HEIF"||decoded.info.format=="AVIF"||
                     decoded.info.format=="WebP"||decoded.info.format=="JPEG"||decoded.info.format=="GIF")&&
                    decoded.info.path.find("partial")==std::string_view::npos&&
