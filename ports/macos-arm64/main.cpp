@@ -50,6 +50,7 @@ struct State{
     // The worker owns the player. Only the UI clock publishes its snapshots.
     std::deque<Frame> ready;
     dispatch_source_t alarm{};
+    CFRunLoopSourceRef presentation{};
     id activity{};
     unsigned turns{};
     double zoom{};
@@ -114,14 +115,29 @@ void schedule(){
     }
     if(visible&&s.front.refinable&&!s.rendering)due=std::min(due,s.refine);
     if(playing&&due!=Clock::time_point::max()){
-        // Strict one-shot on the UI queue. Recheck the absolute deadline in
-        // tick even after pause, navigation or an early dispatch wakeup.
-        if(!s.alarm){
-            s.alarm=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,dispatch_get_main_queue());
+        // A strict timer on the main dispatch queue can sit behind unrelated
+        // launch work or stop during event tracking. Only signal the run loop
+        // from the timer queue. All frame state stays on the AppKit thread.
+        if(!s.presentation){
+            CFRunLoopSourceContext context{};
+            context.perform=[](void*){
+                auto& state=ui();
+                if(state.armed==Clock::time_point::max())return;
+                state.armed=Clock::time_point::max();
+                tick(nil,nullptr,nil); // rechecks the current monotonic deadline
+            };
+            s.presentation=CFRunLoopSourceCreate(nullptr,-1,&context);
+            if(s.presentation)
+                CFRunLoopAddSource(CFRunLoopGetMain(),s.presentation,kCFRunLoopCommonModes);
+        }
+        if(!s.alarm&&s.presentation){
+            auto queue=dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0);
+            s.alarm=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,DISPATCH_TIMER_STRICT,queue);
             if(s.alarm){
-                dispatch_source_set_event_handler_f(s.alarm,[](void*){
-                    ui().armed=Clock::time_point::max();
-                    tick(nil,nullptr,nil);
+                dispatch_set_context(s.alarm,s.presentation);
+                dispatch_source_set_event_handler_f(s.alarm,[](void* source){
+                    CFRunLoopSourceSignal(static_cast<CFRunLoopSourceRef>(source));
+                    CFRunLoopWakeUp(CFRunLoopGetMain());
                 });
                 dispatch_activate(s.alarm);
             }
@@ -855,6 +871,8 @@ void build(fs::path initial={}){
     for(auto sel:{"scrollWheel:","magnifyWithEvent:","mouseDown:","mouseDragged:"})method(canvas,sel,gesture,"v@:@");
     objc_registerClassPair(canvas);
     s.window=window("Classic Photo Viewer UI",1000,710);
+    // The viewer owns no persistent document window or saved frame queue.
+    send(s.window,"setRestorable:",BOOL(false));
     send(s.window,"setDelegate:",s.delegate);
     send(s.window,"setContentMinSize:",CGSizeMake(680,320));
     auto root=send<id>(s.window,"contentView");
