@@ -3,6 +3,8 @@
 #include "read_number.hpp"
 #include "professional_internal.hpp"
 #include <charconv>
+#include <cstring>
+#include "decode_policy.hpp"
 #include "jpeg.hpp"
 #include "jxr.hpp"
 #include "heif_alpha.hpp"
@@ -767,7 +769,45 @@ Image gainImage(B b,ProfessionalView view) {
     std::array<std::array<float,256>,3> factors;
     if(direct)for(unsigned c=0;c<(shared?1u:3u);++c)
         for(unsigned i=0;i<256;++i)factors[c][i]=multiplier(c,i/255.f);
-    heif_parallel_for(0,src.height,Size(src.width)*src.height>=262144?4:1,[&](Size rowIndex){
+    const auto workers=Size(src.width)*src.height>=262144?4u:1u;
+    // A full-sized map in the base sRGB primaries needs no interpolation
+    // or matrix product. Keep the exact transfer, offsets and exposure.
+    // Scalar mode remains an independent reference including signed zero.
+    if(direct&&!alternate&&g.icc.empty()&&!decode_policy.scalar){
+        auto render=[&]<bool mono>(){
+            heif_parallel_for(0,src.height,workers,[&](Size row){
+                const auto begin=row*src.width*4;
+                auto p=src.pixels.data()+begin;
+                auto m=gain.pixels.data()+begin;
+                std::uint32_t previous=0,previousMap=0;
+                for(unsigned x=0;x<src.width;++x,p+=4,m+=4){
+                    std::uint32_t pixel,map;
+                    std::memcpy(&pixel,p,4);
+                    std::memcpy(&map,m,4);
+                    if(x&&previous==pixel&&previousMap==map){
+                        std::memcpy(p,p-4,4);
+                        if(view.linear){
+                            auto q=view.linear->data()+begin+4*x;
+                            std::memcpy(q,q-4,4*sizeof(float));
+                        }
+                        continue;
+                    }
+                    previous=pixel;previousMap=map;
+                    auto channel=[&](unsigned c){
+                        const auto& k=g.channels[c];
+                        const auto i=mono?0u:c;
+                        const auto value=(transfer[c][p[2-c]]+k.base)*factors[i][m[2-i]]-k.alternate;
+                        return 0.f+value;
+                    };
+                    display.store(p,channel(0),channel(1),channel(2));
+                }
+            });
+        };
+        if(shared)render.template operator()<true>();
+        else render.template operator()<false>();
+        return src;
+    }
+    heif_parallel_for(0,src.height,workers,[&](Size rowIndex){
         const unsigned y=unsigned(rowIndex);
         auto v=columns.empty()?Sample{}:sample(y,src.height,gain.height);
         for(unsigned x=0;x<src.width;++x){

@@ -415,30 +415,23 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       std::vector<std::size_t> ends(sums.size());
       for(unsigned x=0;x<ends.size();++x)ends[x]=((x+1)*w+image.width/2)/image.width;
       std::size_t y=0,dy=0;
-      // A Sub scanline is independent of the preceding scanline. In an
-      // animation with repeated rows, retain at most one residual row.
-      const bool reuseSub=!frame.empty()&&!recover&&!edge&&!native&&!wide&&!interlace&&
-                          depth==8&&color==6&&row>=512&&row<=32768;
-      Bytes previousSub;
-      bool hadSub=false;
+      // Reuse the inflater's byte comparison (including the filter).
+      // Only None/Sub are independent of the pixels on the previous row.
+      bool repeated=false;
+      const bool reuseRow=streaming&&!frame.empty()&&!recover&&!edge&&!native&&!wide&&!interlace&&
+                          depth==8&&color==6&&row>=512&&row<32768&&!decode_policy.scalar;
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
       bool previousInImage=false;
 #endif
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
-        if(reuseSub&&!decode_policy.scalar){
-            if(f==1){
-                if(hadSub&&!std::memcmp(previousSub.data(),bytes.data()+1,row)){
-                    if(sink)(*sink)(line);
-                    else{
-                        auto dst=image.pixels.data()+row*y;
-                        std::memcpy(dst,dst-row,row);
-                    }
-                    ++y;return;
-                }
-                previousSub.assign(bytes.begin()+1,bytes.end());
+        if(repeated&&f<=1){
+            if(sink)(*sink)(line);
+            else{
+                auto dst=image.pixels.data()+row*y;
+                std::memcpy(dst,dst-row,row);
             }
-            hadSub=f==1;
+            ++y;return;
         }
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
         // Consecutive Sub rows only need the left pixel. Recover RGBA from
@@ -588,7 +581,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         ++y;
         prev.swap(current);
       };
-      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline);
+      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline,reuseRow?&repeated:nullptr);
       else while(y<pass.h){
           consume(View(filtered).subspan(offset,row+1));
           if(!interlace&&recover&&image.height!=h)return image;

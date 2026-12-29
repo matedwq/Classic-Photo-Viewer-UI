@@ -530,7 +530,8 @@ struct RowFlight {
 };
 #endif
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
-                       [[maybe_unused]] bool allowWorker){
+                       [[maybe_unused]] bool allowWorker,bool* identicalToPrevious){
+    if(identicalToPrevious)*identicalToPrevious=false;
     if(!stride||stride>1024*1024||!rows||rows>513u*1024*1024/stride||!row)bad();
     struct Sink{
         const std::function<void(View)>& emit;
@@ -541,6 +542,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
         unsigned priorA=1,priorB=0;
+        bool* identical{};
 #ifdef CPV_PNG_PIPELINE
         std::size_t first=0;
         std::optional<RowFlight> flight;
@@ -580,8 +582,10 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // in the starting A. Compare every byte, including the filter.
             // Compaction always preserves 32768 bytes of history.
             const auto startA=a,startB=b;
-            if(stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
-               !std::memcmp(line.data(),line.data()-stride,stride)){
+            const bool same=stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
+                            !std::memcmp(line.data(),line.data()-stride,stride);
+            if(identical)*identical=same;
+            if(same){
                 constexpr unsigned mod=65521;
                 const auto delta=(a+mod-priorA)%mod;
                 b=(b+b+mod-priorB+unsigned(stride)*delta)%mod;
@@ -731,7 +735,8 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
 #endif
             return ((b%65521)<<16)|(a%65521);
         }
-    } sink{row,stride,stride*rows,allowWorker};
+    } sink{row,stride,stride*rows,allowWorker&&!identicalToPrevious};
+    sink.identical=identicalToPrevious;
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
