@@ -107,7 +107,6 @@ inline constexpr std::array<RegisteredFormat,250> registered_formats{{
     {L".mng",L"video/x-mng",L"Multiple-image Network Graphics",true},
     {L".jng",L"image/x-jng",L"JPEG Network Graphics",true},
     {L".lottie",L"application/zip+dotlottie",L"dotLottie animation",true},
-    {L".svga",L"application/x-svga",L"SVGA animation",true},
     {L".tgs",L"application/x-tgsticker",L"Telegram animated sticker",true},
     {L".ori",L"image/x-olympus-orf",L"Olympus original RAW (ORI)",true},
     {L".raw",L"image/x-panasonic-raw",L"Panasonic and Leica RAW (RAW)",true},
@@ -263,6 +262,7 @@ inline constexpr std::array<RegisteredFormat,250> registered_formats{{
     {L".pxd",L"image/x-pixelmator-pro",L"Pixelmator Pro preview",true},
     {L".nd2",L"image/x-nikon-nd2",L"Nikon microscopy",true},
     {L".arq",L"image/x-sony-arq",L"Sony Pixel Shift (ARQ)",true},
+    {L".svga",L"application/x-svga",L"SVGA animation",true},
 }};
 inline bool registered_extension(std::wstring_view extension) noexcept {
     constexpr auto bucket=[](std::wstring_view ext){
