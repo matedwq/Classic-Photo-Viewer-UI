@@ -190,14 +190,22 @@ static constexpr std::array<uint8_t, 8> pngMagic{137, 80, 78, 71, 13, 10, 26, 10
 static Image jng(B b, unsigned edge) {
     auto h = take(b).data;
     unsigned w = be(h, 0), height = be(h, 4);
-    require(h.size() == 16 && (h[8] == 8 || h[8] == 10 || h[8] == 12 || h[8] == 14) && h[9] == 8 && h[10] == 8);
+    require(h.size() == 16 && (h[8] == 8 || h[8] == 10 || h[8] == 12 || h[8] == 14) &&
+            (h[9]==8||h[9]==20) && h[10]==8 && (h[11]==0||h[11]==8));
     bool alpha = h[8] >= 12;
     V image, mask;
+    // Depth 20 includes a complete 8-bit JPEG before JSEP and a second
+    // 12-bit stream. Chunk bounds and CRCs apply to both renditions.
+    bool second=false,extra=false;
     while (!b.empty()) {
         auto c = take(b);
-        if (c.tag == "JDAT")
-            append(image, c.data);
-        else if (c.tag == "IDAT") {
+        if (c.tag == "JDAT"){
+            if(!second)append(image,c.data);
+            else if(!c.data.empty())extra=true;
+        }else if(c.tag=="JSEP"){
+            require(h[9]==20&&!second&&!image.empty()&&c.data.empty());
+            second=true;
+        }else if (c.tag == "IDAT") {
             require(alpha && h[13] == 0);
             append(mask, c.data);
         } else if (c.tag == "JDAA") {
@@ -207,6 +215,7 @@ static Image jng(B b, unsigned edge) {
             require(c.tag == "IEND" || (c.tag[0] & 32));
     }
     unsigned d = 1;
+    require(h[9]!=20||extra);
     if (edge && !alpha)
         while (d < 8 && std::max(w, height) / d >= 2ull * edge)
             d *= 2;
@@ -230,6 +239,10 @@ static Image jng(B b, unsigned edge) {
     }
     return out;
 }
+struct ObjectClip {
+    int left,right,top,bottom;
+    bool operator==(const ObjectClip&)const=default;
+};
 struct Frame {
     B stream;
     unsigned delay;
@@ -237,6 +250,7 @@ struct Frame {
     int x, y;
     bool clear;
     std::array<uint8_t,4> background;
+    ObjectClip clip;
 };
 static Scene mng(B b, bool single) {
     B rest = b.subspan(8);
@@ -258,6 +272,15 @@ static Scene mng(B b, bool single) {
         hz = be(header.data, 8);
         dimensions(w, h);
     }
+    auto clip=ObjectClip{0,int(w),0,int(h)};
+    auto setClip=[&](B data,bool relative){
+        auto bound=[&](unsigned i,int old){
+            auto v=int64_t(int32_t(be(data,i)))+(relative?old:0);
+            require(v>=-16777216&&v<=16777216);
+            return int(v);
+        };
+        clip={bound(0,clip.left),bound(4,clip.right),bound(8,clip.top),bound(12,clip.bottom)};
+    };
     struct Repeat { unsigned level,remaining; B body; };
     std::vector<Repeat> repeats;
     // Revisit bounded LOOP bodies in stream order. This keeps changes to
@@ -332,10 +355,18 @@ static Scene mng(B b, bool single) {
             break;
         } else if (c.tag == "DEFI" && !single) {
             require(p.size() >= 2 && (p.size() < 3 || !p[2]));
+            require(p.size()<=4||p.size()==12||p.size()==28);
+            clip={0,int(w),0,int(h)};
+            if(p.size()==28)setClip(p.subspan(12),false);
             object = unsigned(p[0]) * 256 + p[1];
             x = p.size() >= 12 ? int(be(p, 4)) : 0;
             y = p.size() >= 12 ? int(be(p, 8)) : 0;
             require(x>=-65536 && x<=65536 && y>=-65536 && y<=65536);
+        } else if (c.tag=="CLIP"&&!single){
+            require(p.size()==21&&p[4]<=1);
+            const unsigned first=be(p,0)>>16,last=be(p,0)&65535;
+            require(first<=last);
+            if(first<=object&&object<=last)setClip(p.subspan(5),p[4]!=0);
         } else if (c.tag == "MOVE" && !single) {
             require(p.size() == 13 && p[4] <= 1 && be(p, 0) == object * 65537);
             auto move = [&](int origin, size_t off) {
@@ -355,6 +386,7 @@ static Scene mng(B b, bool single) {
             if (single) {
                 w = fw;
                 h = fh;
+                clip={0,int(w),0,int(h)};
             }
             require(frames.size() < 4096);
             for (;;) {
@@ -382,7 +414,7 @@ static Scene mng(B b, bool single) {
                 ends.back()=unsigned(frames.size());
             }
             frames.push_back({start.first(start.size()-rest.size()),ms,c.tag=="JHDR",x,y,
-                              mode==3||(mode==4&&firstLayer),background});
+                              mode==3||(mode==4&&firstLayer),background,clip});
             firstLayer=false;
             if (single) {
                 end = true;
@@ -398,8 +430,8 @@ static Scene mng(B b, bool single) {
     auto list = std::make_shared<std::vector<Frame>>(std::move(frames));
     s.delay = [list,ends](unsigned i) { return list->at(ends.at(i)).delay; };
     bool overlays = ends.size()!=list->size() || std::any_of(list->begin(), list->end(), [=](const Frame &f) {
-        return !f.clear && (f.x || f.y || be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
-                            f.stream[17] == 4 || f.stream[17] == 6 || f.stream[17] == 3);
+        return f.clip!=ObjectClip{0,int(w),0,int(h)} || (!f.clear && (f.x || f.y || be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
+                            f.stream[17] == 4 || f.stream[17] == 6 || f.stream[17] == 3));
     });
     s.draw = [list, ends=std::move(ends), w, h, overlays, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
         i=ends.at(i);
@@ -416,7 +448,7 @@ static Scene mng(B b, bool single) {
             auto index = next;
             auto &f = list->at(index);
             auto background = f.background;
-            bool whole = !f.x && !f.y && be(f.stream, 8) == w && be(f.stream, 12) == h;
+            bool whole = f.clip==ObjectClip{0,int(w),0,int(h)} && !f.x && !f.y && be(f.stream, 8) == w && be(f.stream, 12) == h;
             Image im;
             if (f.jpeg)
                 im = jng(f.stream, whole ? reduced : 0);
@@ -440,9 +472,11 @@ static Scene mng(B b, bool single) {
                 }
                 // DEFI and MOVE are signed. Intersect in image coordinates
                 // before forming either pointer, even for off-canvas objects.
-                const int left=std::max(0,-f.x),right=std::min(int(im.width),int(w)-f.x);
-                const int bottom=std::min(int(im.height),int(h)-f.y);
-                for (int y=std::max(0,-f.y);left<right && y<bottom;++y) {
+                const int left=std::max(0,std::max(0,f.clip.left)-f.x);
+                const int right=std::min(int(im.width),std::min(int(w),f.clip.right)-f.x);
+                const int top=std::max(0,std::max(0,f.clip.top)-f.y);
+                const int bottom=std::min(int(im.height),std::min(int(h),f.clip.bottom)-f.y);
+                for (int y=top;left<right && y<bottom;++y) {
                     auto dst=result.pixels.data()+4*(size_t(y+f.y)*w+(left+f.x));
                     auto src=im.pixels.data()+4*(size_t(y)*im.width+left);
                     for (int x=left;x<right;++x,src+=4,dst+=4) {
@@ -479,6 +513,7 @@ bool scene_signature(SceneBytes b) noexcept {
     if(scene::Cgm::signature(b)||scene::le(b,0,3)==0x15672||scene::iff_anim(b)||scene::flic_signature(b))return true;
     if(collection_signature(b)||science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
+    if (scene::svga_signature(b))return true;
     if (v.starts_with("RIFF") && v.substr(8, 4) == "ACON")
         return true;
     if (v.starts_with("\212MNG\r\n\032\n") || v.starts_with("\213JNG\r\n\032\n") || v.starts_with("PK\3\4") ||
@@ -566,6 +601,7 @@ Scene parse_scene(SceneBytes b) {
         s.delay = [](unsigned) { return 40u; };
         return s;
     }
+    if(svga_signature(b))return svga_movie(b);
     if (sig.starts_with("PK\3\4"))
         return layers::archive(b);
     if (le(b, 0) == 1 || le(b, 0) == 0x9ac6cdd7 || le(b, 0) == 0x90001 || le(b, 0) == 0x90002)
@@ -618,7 +654,7 @@ void ScenePlayback::open_first_page() {
 Image Scene::poster(unsigned edge) const {
     unsigned first{};
     Image im=first_readable(*this,first,[&](unsigned i){return draw(i,edge);});
-    if (!edge || frames < 2 || (info.format != "Aseprite" && info.format != "TGS" && info.format != "Lottie" && info.format != "dotLottie"))
+    if (!edge || frames < 2 || (info.format != "Aseprite" && info.format != "TGS" && info.format != "Lottie" && info.format != "SVGA" && info.format != "dotLottie"))
         return im;
     auto visible = [](const Image &image) {
         for (size_t i = 3; i < image.pixels.size(); i += 4)

@@ -267,6 +267,7 @@ Scene bpgSequence(B b) {
     // display cropping or alpha compositing. Seeking restarts at an IDR.
     struct Chain {
         std::array<HevcPrevious,2> layers;
+        std::vector<byte> packet;
         unsigned next{};
     };
     auto ref=std::make_shared<Chain>();
@@ -274,7 +275,10 @@ Scene bpgSequence(B b) {
 
         size_t capacity=dims+1+sps.size()+pic.pps[0].size()+pic.pps[1].size()+6;
         for(auto nal:pic.slices)capacity+=nal.size()+3;
-        std::vector<byte> file;
+        // Only one access unit is submitted at a time. References own
+        // reconstructed samples, never views of this transient packet.
+        auto& file=state.packet;
+        file.clear();
         file.reserve(capacity);
         file.insert(file.end(),b.begin(),b.begin()+dims);
         file[5] &= 0xf6;
@@ -294,6 +298,7 @@ Scene bpgSequence(B b) {
             push(nal);
         Output out{{},{},true,0};
         bpg(file,out,&state.layers);
+        if(file.capacity()>(2u<<20))std::vector<byte>().swap(file);
         return std::move(out.im);
     };
     scene.draw=[frames,b,decode,ref](unsigned i,unsigned edge){

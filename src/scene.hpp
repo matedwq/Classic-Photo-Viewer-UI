@@ -80,6 +80,7 @@ class ScenePlayback {
     std::uint64_t presentation_ns() const;
     bool advance();
 };
+namespace layers { struct Archive; }
 namespace scene {
 using B = SceneBytes;
 using V = std::vector<std::uint8_t>;
@@ -89,6 +90,8 @@ B slice(B, std::size_t, std::size_t);
 unsigned le(B, std::size_t, unsigned n = 4);
 unsigned crc(B);
 Scene lottie(B, S);
+bool svga_signature(B) noexcept;
+Scene svga_movie(B,layers::Archive* = nullptr);
 Scene vector_page(S kind,unsigned w,unsigned h,std::string xml);
 Scene metafile(B, bool);
 } // namespace scene

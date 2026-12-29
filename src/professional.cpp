@@ -767,7 +767,9 @@ Image gainImage(B b,ProfessionalView view) {
         return std::exp2(weight*std::lerp(k.lo,k.hi,t));
     };
     std::array<std::array<float,256>,3> factors;
-    if(direct)for(unsigned c=0;c<(shared?1u:3u);++c)
+    const bool uniformCodes=!phone&&!direct&&weight!=0&&shared&&!decode_policy.scalar&&
+                            Size(src.width)*src.height>=4096;
+    if(direct||uniformCodes)for(unsigned c=0;c<(shared?1u:3u);++c)
         for(unsigned i=0;i<256;++i)factors[c][i]=multiplier(c,i/255.f);
     const auto workers=Size(src.width)*src.height>=262144?4u:1u;
     // A full-sized map in the base sRGB primaries needs no interpolation
@@ -828,7 +830,15 @@ Image gainImage(B b,ProfessionalView view) {
                 auto k=g.channels[c];
                 if(weight!=0&&(!shared||!c)){
                     if(direct)factor=factors[c][gain.pixels[4*(Size(y)*src.width+x)+2-c]];
-                    else factor=multiplier(c,std::lerp(line(v.lo),line(v.hi),v.f)/maximum);
+                    else if(uniformCodes){
+                        const auto top=gain.pixels.data()+Size(v.lo)*gain.width*4;
+                        const auto bottom=gain.pixels.data()+Size(v.hi)*gain.width*4;
+                        const auto a=top[4*u.lo+2],b=top[4*u.hi+2];
+                        const auto d=bottom[4*u.lo+2],e=bottom[4*u.hi+2];
+                        if(a==b&&a==d&&a==e)factor=factors[0][a];
+                        else factor=multiplier(c,std::lerp(std::lerp(float(a),float(b),u.f),
+                            std::lerp(float(d),float(e),u.f),v.f)/maximum);
+                    }else factor=multiplier(c,std::lerp(line(v.lo),line(v.hi),v.f)/maximum);
                 }
                 const auto initial=alternate?base[c]:transfer[c][p[2-c]];
                 float value=weight==0?initial:(initial+k.base)*factor-k.alternate;
