@@ -276,10 +276,12 @@ struct JB2 {
                 if (s.mask[size_t(j) * s.w + i])
                     target.mask[size_t(j + y) * target.w + (x + i)] = paint;
     }
-    void decode(Symbol &out, std::vector<Symbol> &lib, size_t &work) {
+    void decode(Symbol &out, std::vector<Symbol> &lib, size_t &work,
+                std::span<const Symbol> inherited={}) {
+        auto size=[&]{return inherited.size()+lib.size();};
         int kind = number(0, 0, 11);
         if (kind == 9) {
-            check(number(13) == int(lib.size()));
+            check(number(13) == int(size()));
             kind = number(0, 0, 11);
         }
         check(kind == 0 && number(1) == out.w && number(1) == out.h);
@@ -307,8 +309,9 @@ struct JB2 {
             check(kind >= 1 && kind <= 8);
             const Symbol *old = nullptr;
             if (kind >= 4 && kind <= 7) {
-                check(!lib.empty());
-                old = &lib.at(number(6, 0, int(lib.size()) - 1));
+                check(size()>0);
+                auto i=size_t(number(6,0,int(size())-1));
+                old=i<inherited.size()?&inherited[i]:&lib.at(i-inherited.size());
             }
             if (kind == 7) {
                 place(out, *old, false, work);
@@ -318,7 +321,7 @@ struct JB2 {
             if (kind != 2 && kind != 5)
                 place(out, s, kind == 8, work);
             if (kind == 1 || kind == 2 || kind == 4 || kind == 5) {
-                check(lib.size() < 65536);
+                check(size() < 65536);
                 int x0 = s.w, x1 = -1, y0 = s.h, y1 = -1;
                 for (int y = 0; y < s.h; ++y)
                     for (int x = 0; x < s.w; ++x)
@@ -390,7 +393,40 @@ struct Plane {
         return ((256 - v.t) * line(v.a) + v.t * line(v.b) + 32768) >> 16;
     }
 };
-static Image render(const Layer &l, U edge) {
+// One book-local immutable library. Page-local symbols remain separate,
+// so adjacent pages never copy or mutate a previously decoded dictionary.
+struct Dictionary {
+    struct Data {
+        B bytes;
+        std::vector<Symbol> symbols;
+        size_t cost{};
+    };
+    std::mutex lock;
+    std::shared_ptr<const Data> recent;
+    std::shared_ptr<const Data> get(B bytes,size_t& work){
+        {
+            std::lock_guard guard(lock);
+            if(recent&&recent->bytes.data()==bytes.data()&&recent->bytes.size()==bytes.size()){
+                charge(work,recent->cost);
+                return recent;
+            }
+        }
+        auto data=std::make_shared<Data>();
+        data->bytes=bytes;
+        auto before=work;
+        Symbol empty;
+        JB2(bytes).decode(empty,data->symbols,work);
+        data->cost=before-work;
+        size_t memory=data->symbols.capacity()*sizeof(Symbol);
+        for(auto& symbol:data->symbols)memory+=symbol.mask.capacity();
+        if(memory<=(8u<<20)){
+            std::lock_guard guard(lock);
+            recent=data;
+        }
+        return data;
+    }
+};
+static Image render(const Layer &l, U edge,Dictionary& dictionary) {
     if (l.mask.empty() && l.fax.empty()) {
         auto paper = background(l, edge);
         if ((paper.width == l.w && paper.height == l.h) || (edge && std::max(paper.width, paper.height) >= edge))
@@ -411,10 +447,9 @@ static Image render(const Layer &l, U edge) {
     Symbol target{int(l.w), int(l.h), {}};
     std::vector<Symbol> lib;
     Palette palette;
-    if (!l.dict.empty() && !l.mask.empty() && JB2(l.mask).number(0, 0, 11) == 9) {
-        Symbol empty;
-        JB2(l.dict).decode(empty, lib, work);
-    }
+    std::shared_ptr<const Dictionary::Data> inherited;
+    if (!l.dict.empty() && !l.mask.empty() && JB2(l.mask).number(0, 0, 11) == 9)
+        inherited=dictionary.get(l.dict,work);
     if (!l.fax.empty()) {
         auto b = l.fax;
         check(view(b).starts_with("MMR") && be(b, 4, 2) == l.w && be(b, 6, 2) == l.h && b[3] <= 1);
@@ -455,7 +490,7 @@ static Image render(const Layer &l, U edge) {
         target.mask.resize(size_t(l.w)*l.h);
         JB2 decoder(l.mask);
         decoder.palette.load(l.palette);
-        decoder.decode(target, lib, work);
+        decoder.decode(target,lib,work,inherited?std::span<const Symbol>(inherited->symbols):std::span<const Symbol>{});
         palette = std::move(decoder.palette);
         check(palette.blit == palette.paint.size());
         lib.clear();
@@ -674,10 +709,10 @@ static Scene djvu(B b) {
         std::swap(s.info.width, s.info.height);
     s.pages = U(list.size());
     s.preview = true;
-    s.draw = [list = std::move(list)](U i, U edge) {
+    s.draw = [list=std::move(list),dictionary=std::make_shared<Dictionary>()](U i,U edge) {
         auto &l = list.at(i);
         if (!l.w || !l.h) throw MissingSheet();
-        auto im = render(l, edge);
+        auto im = render(l,edge,*dictionary);
         if (l.turns)
             return heif_rotate(std::move(im), {l.turns});
         return im;

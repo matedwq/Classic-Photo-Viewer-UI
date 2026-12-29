@@ -60,7 +60,7 @@ struct State{
     Clock::time_point deadline{},refine{},armed=Clock::time_point::max();
     // Store tile edges in page space. A pending zoom or pan can draw the
     // previous detail at its new location without reusing any older page.
-    struct Patch{Picture pixels;double x0,y0,x1,y1;};
+    struct Patch{Picture pixels;double x0,y0,x1,y1;viewport::Tile key;};
     std::vector<Patch> detail;
     std::stop_source refinement,opening;
     id report{},text{},score{},instructions{},threads{},mode{},isa{},format{},tasks{},saveAs{};
@@ -396,7 +396,7 @@ void refine(){
     s.refine=Clock::time_point::max();
     if(!s.media||!s.front.refinable)return;
     Geometry g;
-    auto tiles=regions(g.image,g.w,g.h,s.turns);
+    auto tiles=regions(g.image,g.w,g.h,s.turns,bool(s.media->vector));
     if(tiles.empty()||(s.front.overviewEdge&&
        unsigned(std::max(g.image.right-g.image.left,g.image.bottom-g.image.top))<=s.front.overviewEdge)){
         if(!s.detail.empty()){s.detail.clear();redraw();}
@@ -404,15 +404,26 @@ void refine(){
     }
     s.rendering=true;
     s.refinement=std::stop_source{};
-    post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),stop=s.refinement.get_token()]{
+    // reset/show invalidates detail on every new file and page. Preserve
+    // only exact matches from this page at the current scale and rotation.
+    auto previous=s.media->vector?s.detail:std::vector<State::Patch>{};
+    post(s.worker,[m=s.media,rev=s.revision.load(),g,tiles=std::move(tiles),
+                   previous=std::move(previous),stop=s.refinement.get_token()]{
         std::vector<State::Patch> detail;
         try{
+            detail.reserve(tiles.size());
             for(auto& t:tiles){
+                if(stop.stop_requested())break;
+                if(auto it=std::find_if(previous.begin(),previous.end(),[&](auto& p){return p.key==t;});
+                   it!=previous.end()){
+                    detail.push_back(*it);
+                    continue;
+                }
                 auto im=detail_region(*m,t,stop);
                 if(stop.stop_requested())break;
                 double width=g.image.right-g.image.left,height=g.image.bottom-g.image.top;
                 detail.push_back({raster(std::move(im)),t.x/width,t.y/height,
-                                  (t.x+t.w)/width,(t.y+t.h)/height});
+                                  (t.x+t.w)/width,(t.y+t.h)/height,t});
             }
         }catch(...){detail.clear();}
         main_thread([detail=std::move(detail),rev]()mutable{
@@ -924,7 +935,7 @@ int main(int argc,char** argv)try{
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
                 if(s.detail.empty())return 4;
                 Geometry g;
-                auto tiles=regions(g.image,g.w,g.h,s.turns);
+                auto tiles=regions(g.image,g.w,g.h,s.turns,bool(s.media->vector));
                 if(tiles.size()!=s.detail.size())return 5;
                 for(size_t i=0;i<tiles.size();++i){
                     auto p=s.detail[i].pixels.get();

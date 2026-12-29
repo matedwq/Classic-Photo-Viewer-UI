@@ -2,7 +2,7 @@
 // are never executed. Each instance belongs to one page builder.
 struct OutlineFont {
     Bytes file;
-    B glyf, loca, hmtx, cmap;
+    B glyf, loca, hmtx, cmap, symbols;
     U em{}, glyphs{}, metrics{}, stride{};
     std::map<U, Str> outlines;
     size_t remaining = 200000;
@@ -45,6 +45,12 @@ struct OutlineFont {
             if (platform != 0 && platform != 3 && (platform != 1 || !cmap.empty()))
                 continue;
             U fmt = be(cm, off, 2);
+            // Microsoft symbol cmaps often store an 8-bit PDF code at
+            // U+F000 plus that code. Do not let this replace a Unicode cmap.
+            if(platform==3&&be(cm,p+2,2)==0&&(fmt==4||fmt==6)){
+                symbols=slice(cm,off,be(cm,size_t(off)+2,2));
+                continue;
+            }
             if (fmt == 0 || fmt == 6) {
                 if (cmap.empty())
                     cmap = slice(cm, off, be(cm, size_t(off) + 2, 2));
@@ -52,12 +58,17 @@ struct OutlineFont {
             }
             if (fmt != 4 && fmt != 10 && fmt != 12 && fmt != 13)
                 continue;
-            cmap = slice(cm, off, be(cm, size_t(off) + (fmt == 4 ? 2 : 4), fmt == 4 ? 2 : 4));
-            if (fmt == 12)
-                break;
+            if(cmap.empty()||be(cmap,0,2)!=12)
+                cmap = slice(cm, off, be(cm, size_t(off) + (fmt == 4 ? 2 : 4), fmt == 4 ? 2 : 4));
+
         }
     }
     U map(U ch) const {
+        if(auto id=lookup(cmap,ch))return id;
+        if(ch<=255)if(auto id=lookup(symbols,0xf000+ch))return id;
+        return lookup(symbols,ch);
+    }
+    static U lookup(B cmap,U ch){
         if (cmap.empty())
             return 0;
         U format=be(cmap,0,2);

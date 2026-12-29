@@ -1,5 +1,6 @@
 #include "scene.hpp"
 #include "svg.hpp"
+#include "cyrillic.hpp"
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -56,7 +57,7 @@ struct Object {
     int type = 0;
     Str ink = "none";
     double size = 1;
-    unsigned hatch=6;
+    unsigned hatch=6,style=0,charset=0;
 };
 struct Matrix {
     double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
@@ -72,7 +73,7 @@ struct State {
     Matrix world;
     bool even = true,opaque=true;
     Str background="white";
-    unsigned hatch=6;
+    unsigned hatch=6,style=0,charset=0;
     Matrix matrix() const {
         double sx = wx && dx ? dx / wx : 1, sy = wy && dy ? dy / wy : 1;
         return Matrix{sx, 0, 0, sy, vx - ox * sx, vy - oy * sy} * world;
@@ -123,6 +124,13 @@ struct Reader {
     void shape(Str geom, bool fill = true, bool line = true) {
         if (geom.empty())
             return;
+        if(line&&dc.style>=1&&dc.style<=4){
+            // PS_DASH, PS_DOT, PS_DASHDOT, PS_DASHDOTDOT in pen units.
+            static constexpr unsigned pattern[4][6]={{4,2},{1,2},{4,2,1,2},{4,2,1,2,1,2}};
+            geom+=" stroke-dasharray='";
+            for(auto unit:pattern[dc.style-1])if(unit)geom+=num(unit*dc.width)+" ";
+            geom+="'";
+        }
         add(geom + " transform='" + dc.matrix().svg() + "' fill='" + (fill ? brush() : "none") + "' fill-rule='" +
             (dc.even ? "evenodd" : "nonzero") + "' stroke='" + (line ? dc.pen : "none") + "' stroke-width='" +
             num(dc.width) + "'/>");
@@ -151,7 +159,7 @@ struct Reader {
         return "<rect x='" + num(std::min(u, r)) + "' y='" + num(std::min(v, b)) + "' width='" +
                num(std::abs(r - u)) + "' height='" + num(std::abs(b - v)) + "'";
     }
-    void poly(B r, unsigned n, bool small, unsigned op) {
+    void poly(B r, unsigned n, bool small, unsigned op, Str* compound=nullptr) {
         require(n <= 160000);
         bool to = op == 5 || op == 6, curve = op == 2 || op == 5;
         if (!n)
@@ -172,17 +180,27 @@ struct Reader {
         }
         if (op == 3)
             d += "Z";
-        vector(d, op == 3);
+        if(compound){
+            require(compound->size()+d.size()<4*1024*1024);
+            *compound+=d;
+        }else vector(d, op == 3);
     }
     void label(B b, unsigned n, bool wide, double u, double v) {
         require(n <= 16384);
         Str s;
         for (unsigned i = 0; i < n; i++) {
             auto c = le(b, i * (wide ? 2 : 1), wide ? 2 : 1);
-            if (c >= 32 && c < 127 && c != '<' && c != '>' && c != '&')
+            if(!wide&&dc.charset==204)c=windows_cyrillic(c);
+            if(c=='&')s+="&amp;";
+            else if(c=='<')s+="&lt;";
+            else if(c=='>')s+="&gt;";
+            else if (c >= 32 && c < 127)
                 s += char(c);
-            else if (wide && c >= 0x400 && c < 0x500) {
-                s += char(192 | (c >> 6));
+            else if ((wide||dc.charset==204)&&c>=160&&c<0xd800) {
+                if(c>=2048){
+                    s+=char(224|(c>>12));
+                    s+=char(128|((c>>6)&63));
+                }else s+=char(192|(c>>6));
                 s += char(128 | (c & 63));
             } else
                 s += ' ';
@@ -210,7 +228,7 @@ struct Reader {
                 dc.brush = b[id];dc.hatch=6;
             } else if (id <= 8) {
                 dc.pen = id == 6 ? "white" : id == 7 ? "black" : "none";
-                dc.width = 1;
+                dc.width = 1;dc.style=0;
             }
             return;
         }
@@ -220,14 +238,16 @@ struct Reader {
         auto &v = o->second;
         if (v.type == 1) {
             dc.pen = v.ink;
-            dc.width = v.size;
+            dc.width = v.size;dc.style=v.style;
         }
         if (v.type == 2){
             dc.brush = v.ink;
             dc.hatch=v.hatch;
         }
-        if (v.type == 3)
+        if (v.type == 3){
             dc.size = v.size;
+            dc.charset=v.charset;
+        }
     }
     void create(unsigned id, Object o) {
         require(objects.size() < 16384);
@@ -275,11 +295,11 @@ struct Reader {
                 ++id;
             }
             if (op == 0x2fa)
-                create(id, {1, (le(p, 0, 2) & 15) == 5 ? "none" : color(le(p, 6)), std::max(1., std::abs(s(1)))});
+                create(id, {1, (le(p, 0, 2) & 15) == 5 ? "none" : color(le(p, 6)), std::max(1., std::abs(s(1))),6,le(p,0,2)&15u});
             else if (op == 0x2fc)
                 create(id, {2, s(0) == 1 ? "none" : color(le(p, 2)),1,s(0)==2&&p.size()>=8?le(p,6,2):6u});
             else if (op == 0x2fb)
-                create(id, {3, {}, std::abs(s(0))});
+                create(id, {3, {}, std::abs(s(0)),6,0,p.size()>13?unsigned(p[13]):0u});
             else
                 create(id, {});
         } else if (op == 0x209)
@@ -293,12 +313,15 @@ struct Reader {
             poly(p.subspan(2), n, true, op == 0x324 ? 3 : 4);
         } else if (op == 0x538) {
             unsigned n = le(p, 0, 2);
+            // All loops of a PolyPolygon share one fill rule and brush.
+            Str compound;
             size_t at = 2 + 2 * n;
             for (unsigned i = 0; i < n; i++) {
                 auto m = le(p, 2 + 2 * i, 2);
-                poly(slice(p, at, m * 4), m, true, 3);
+                poly(slice(p, at, m * 4), m, true, 3,&compound);
                 at += 4 * m;
             }
+            vector(std::move(compound));
         } else if (op == 0xa32) {
             unsigned n = le(p, 4, 2);
             label(slice(p, (le(p, 6, 2) & 6) ? 16 : 8, n), n, false, s(1), s(0));
@@ -421,17 +444,35 @@ struct Reader {
         // meshes. GDI ignores the alpha word and uses high colour bytes.
         if(r.size()<36)return;
         auto vertices=le(r,24),pairs=le(r,28),mode=le(r,32);
-        if(mode>1||vertices>(r.size()-36)/16)return;
+        if(mode>2||vertices>(r.size()-36)/16)return;
         size_t first=36+size_t(vertices)*16;
-        if(pairs>(r.size()-first)/8)return;
+        const size_t stride=mode==2?12:8;
+        if(pairs>(r.size()-first)/stride)return;
         auto rgb=[&](size_t off){
             return color(r[off+9]|(unsigned(r[off+11])<<8)|(unsigned(r[off+13])<<16));
         };
         for(unsigned j=0;j<pairs&&gradients<256;++j){
-            auto a=le(r,first+j*8),b=le(r,first+j*8+4);
+            auto at=first+j*stride;
+            auto a=le(r,at),b=le(r,at+4);
             if(a>=vertices||b>=vertices)continue;
             size_t u=36+size_t(a)*16,v=36+size_t(b)*16;
             auto left=i32(r,u),top=i32(r,u+4),right=i32(r,v),bottom=i32(r,v+4);
+            if(mode==2){
+                auto c=le(r,at+8);
+                if(c>=vertices)continue;
+                size_t w=36+size_t(c)*16;
+                double px=i32(r,w),py=i32(r,w+4);
+                Matrix map{right-left,bottom-top,px-left,py-top,left,top};
+                if(map.a*map.d==map.b*map.c||std::max({std::abs(map.a),std::abs(map.b),
+                   std::abs(map.c),std::abs(map.d),std::abs(left),std::abs(top)})>1e7)continue;
+                Str id="mesh"+std::to_string(gradients++);
+                add("<defs><linearGradient data-cpv-triangle='1' gradientUnits='userSpaceOnUse' id='"+id+
+                    "' gradientTransform='"+map.svg()+"'><stop offset='0' stop-color='"+rgb(u)+
+                    "'/><stop offset='.5' stop-color='"+rgb(v)+"'/><stop offset='1' stop-color='"+rgb(w)+
+                    "'/></linearGradient></defs><path d='M"+pair(left,top)+"L"+pair(right,bottom)+"L"+
+                    pair(px,py)+"Z' transform='"+dc.matrix().svg()+"' fill='url(#"+id+")'/>");
+                continue;
+            }
             if(left==right||top==bottom)continue;
             if(mode?top>bottom:left>right)std::swap(u,v);
             Str id="ramp"+std::to_string(gradients++);
@@ -501,11 +542,11 @@ struct Reader {
         else if (op == 38 || op == 95) {
             unsigned k = op == 38 ? 12 : 28;
             create(le(r, 8),
-                   {1, (le(r, k) & 15) == 5 ? "none" : color(le(r, k + 12)), std::max(1., std::abs(s(k + 4)))});
+                   {1, (le(r, k) & 15) == 5 ? "none" : color(le(r, k + 12)), std::max(1., std::abs(s(k + 4))),6,le(r,k)&15u});
         } else if (op == 39)
             create(le(r, 8), {2, le(r, 12) == 1 ? "none" : color(le(r, 16)),1,le(r,12)==2&&r.size()>=24?le(r,20):6u});
         else if (op == 82)
-            create(le(r, 8), {3, {}, std::abs(s(12))});
+            create(le(r, 8), {3, {}, std::abs(s(12)),6,0,r.size()>35?unsigned(r[35]):0u});
         else if (op == 27 || op == 54)
             line(s(8), s(12), op == 27);
         else if (op == 42 || op == 43 || op == 44)
@@ -528,14 +569,17 @@ struct Reader {
         } else if (op == 7 || op == 8 || op == 90 || op == 91) {
             auto n = le(r, 24);
             require(n <= 32000);
+            bool closed=op==8||op==91;
+            Str compound;
             size_t at = 32 + n * 4;
             for (unsigned j = 0; j < n; ++j) {
                 auto m = le(r, 32 + 4 * j);
                 require(m <= 160000);
                 auto z = m * (op >= 90 ? 4 : 8);
-                poly(slice(r, at, z), m, op >= 90, op == 7 || op == 90 ? 4 : 3);
+                poly(slice(r, at, z), m, op >= 90, closed?3:4,closed?&compound:nullptr);
                 at += z;
             }
+            if(closed)vector(std::move(compound));
         } else if (op == 83 || op == 84) {
             auto n = le(r, 44);
             require(n <= 16384);

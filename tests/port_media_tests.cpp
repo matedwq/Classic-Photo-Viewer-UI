@@ -29,6 +29,19 @@ void check_regions(){
     std::uint64_t total=0;
     for(const auto& tile:tiles)total+=std::uint64_t(tile.w)*tile.h;
     if(total!=6016ull*3384||tiles.size()!=6)throw std::runtime_error("Retina coverage");
+    for(unsigned turns=0;turns<4;++turns){
+        auto here=regions({-85,-32,7000,5000},4096,3000,turns,true);
+        auto moved=regions({-121,-70,6964,4962},4096,3000,turns,true);
+        std::uint64_t area=0;
+        unsigned shared=0;
+        for(auto t:here){
+            area+=std::uint64_t(t.w)*t.h;
+            shared+=std::find(moved.begin(),moved.end(),t)!=moved.end();
+            if(t.x<85||t.y<32||t.x+t.w>4181||t.y+t.h>3032)
+                throw std::runtime_error("Document tile outside visible region");
+        }
+        if(area!=4096ull*3000||!shared)throw std::runtime_error("Document pan reuse");
+    }
     for(bool little:{false,true}){
         Media m;
         m.tiff=fixture(little);

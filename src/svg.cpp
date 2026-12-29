@@ -297,7 +297,7 @@ Color color(S s) {
 // SVG paint servers are local to this document. Keep coordinates in gradient
 // space until the shape's bounds and viewBox transform are known.
 struct Gradient {
-    bool radial{}, user{};
+    bool radial{}, user{}, triangle{};
     double inner{};
     Point start{}, end{}, focus{};
     S spread;
@@ -315,6 +315,7 @@ struct Gradient {
         ink=a.get("color","black");
         auto units=a.get("gradientUnits","objectBoundingBox");
         user=units=="userSpaceOnUse";
+        triangle=user&&!circle&&a.get("data-cpv-triangle")=="1";
         spread=a.get("spreadMethod","pad");
         need((user||units=="objectBoundingBox")&&(spread=="pad"||spread=="repeat"||spread=="reflect"));
         transform.transform(a.get("gradientTransform"));
@@ -354,6 +355,15 @@ struct Gradient {
             auto y=std::min(tile.height-1,unsigned((p.y-std::floor(p.y))*tile.height));
             auto q=tile.pixels.data()+4*(y*tile.width+x);
             return {q[0],q[1],q[2],q[3]};
+        }
+        // The EMF importer maps a triangle to (0,0), (1,0), (0,1)
+        // in paint space. Interpolate at the same sample as the path fill.
+        if(triangle&&stops.size()==3){
+            Color c{};
+            double x=std::clamp(p.x,0.,1.),y=std::clamp(p.y,0.,1.-x);
+            for(unsigned k=0;k<4;++k)
+                c[k]=unsigned(stops[0].second[k]*(1-x-y)+stops[1].second[k]*x+stops[2].second[k]*y+.5);
+            return c;
         }
         const auto v=p-start,axis=end-start;
         double t=1;
@@ -441,6 +451,8 @@ struct Style {
     Color fill{0, 0, 0, 255}, stroke{}, ink{0, 0, 0, 255};
     double width = 1, opacity = 1, fill_alpha = 1, stroke_alpha = 1;
     double dash{},gap{},offset{},pathLength{};
+    // Cumulative boundaries for alternating print and CAD stroke patterns.
+    std::vector<double> dashEnds;
     S fontWeight,fontStyle,fontFamily,anchor,markerStart,markerEnd,markerMid;
     double fontSize=16,tracking=0,wordGap=0,baselineShift=0;
     S baselineMode,textCase,decoration;
@@ -509,10 +521,29 @@ struct Style {
         if(visibility=="visible")hidden=false;
         hidden |= undisplayed || visibility=="hidden" || visibility=="collapse";
         if(a.animatedDash){
-            dash=(*a.animatedDash)[0];gap=(*a.animatedDash)[1];
+            dashEnds.clear();dash=(*a.animatedDash)[0];gap=(*a.animatedDash)[1];
             offset=a.value("stroke-dashoffset");
         }else if(auto pattern=a.get("stroke-dasharray","none");pattern!="none"){
-            dash=number(pattern);gap=pattern.empty()?dash:number(pattern);need(dash>=0&&gap>=0&&dash+gap>=.01&&pattern.empty());
+            dashEnds.clear();
+            dash=number(pattern);
+            gap=pattern.empty()?dash:number(pattern);
+            need(dash>=0&&gap>=0);
+            if(!pattern.empty()){
+                dashEnds={dash,dash+gap};
+                while(!pattern.empty()){
+                    double item=number(pattern);
+                    need(item>=0&&dashEnds.size()<32);
+                    dashEnds.push_back(dashEnds.back()+item);
+                }
+                auto n=dashEnds.size();
+                if(n%2){
+                    double length=dashEnds.back();
+                    dashEnds.reserve(2*n);
+                    for(size_t i=0;i<n;++i)dashEnds.push_back(length+dashEnds[i]);
+                }
+                gap=dashEnds.back()-dash;
+            }
+            need(dash+gap>=.01);
             offset=a.value("stroke-dashoffset");
         }
     }
@@ -1003,9 +1034,17 @@ struct Canvas {
                         charge(1);
                         auto phase=std::fmod(position+t,period);
                         if(phase<0)phase+=period;
-                        auto next=std::min(len,t+std::max(1e-7,(phase<dash?dash:period)-phase));
+                        bool paint=phase<dash;
+                        double boundary=paint?dash:period;
+                        if(!style.dashEnds.empty()){
+                            auto& ends=style.dashEnds;
+                            auto it=std::upper_bound(ends.begin(),ends.end(),phase/pathScale);
+                            paint=it!=ends.end()&&(it-ends.begin())%2==0;
+                            boundary=it!=ends.end()?*it*pathScale:period;
+                        }
+                        auto next=std::min(len,t+std::max(1e-7,boundary-phase));
                         need(next>t&&outline.size()<200000);
-                        if(phase<dash){
+                        if(paint){
                             auto start=a+d*(t/len),end=a+d*(next/len);
                             outline.push_back({start+n,end+n,end-n,start-n});
                         }
@@ -3343,7 +3382,7 @@ Image SvgPage::draw(unsigned edge,const SvgViewport* region){
     std::string_view source=markup;
     if(region && assets.document && originalWidth && originalHeight && !text.empty()){
         // Document pages use xMidYMid meet. Preserve group boundaries,
-        // image commands and clipping. Omit offscreen text before parsing.
+        // state and clipping. Skip offscreen glyphs and placed images.
         double scale=std::min(double(region->pageWidth)/originalWidth,double(region->pageHeight)/originalHeight);
         double x=(region->pageWidth-originalWidth*scale)*.5-region->x;
         double y=(region->pageHeight-originalHeight*scale)*.5-region->y;
