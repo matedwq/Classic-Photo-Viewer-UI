@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "viewer_playback.hpp"
 #include "viewport.hpp"
 #include "avif_raster.hpp"
@@ -115,7 +116,7 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     Stream stream(file);
     ThumbnailLimits limits;
     limits.large_flat_stream=true;
-    // Quick Look may ask repeatedly for one thumbnail during a folder
+    // Quick Look can interleave requests for adjacent files during a folder
     // refresh. Match the entire snapshot, including metadata, before reuse.
     // Never trust the filename, size or modification time as a cache key.
     std::uint64_t length=0;
@@ -161,13 +162,24 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     ThumbnailBitmap result;
                 };
                 static std::mutex lock;
-                static std::shared_ptr<const Entry> recent;
-                std::shared_ptr<const Entry> candidate;
-                {std::lock_guard guard(lock);candidate=recent;}
-                if(candidate&&candidate->edge==edge&&candidate->size==length&&
-                   !std::memcmp(candidate->source.get(),bytes.data(),bytes.size()))
-                    return candidate->result;
-                candidate.reset();
+                // Keep the original 12 MiB input + 4 MiB result budget.
+                // Compare and copy immutable hits outside the lock. Snapshot
+                // only entries whose dimensions and byte counts could match.
+                using Ring=std::array<std::shared_ptr<const Entry>,4>;
+                static Ring recent{};
+                {
+                    Ring hits;
+                    {
+                        std::lock_guard guard(lock);
+                        for(unsigned i=0;i<recent.size();++i){
+                            const auto& item=recent[i];
+                            if(item&&item->edge==edge&&item->size==length)hits[i]=item;
+                        }
+                    }
+                    for(auto& item:hits)
+                        if(item&&!std::memcmp(item->source.get(),bytes.data(),bytes.size()))
+                            return item->result;
+                }
                 auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
                 if((decoded.info.path=="png-default-image"||decoded.info.path=="apng-default-bounded"||
                     (dc25&&decoded.info.format=="K25")||decoded.info.format=="JPEG XL"||
@@ -176,8 +188,19 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                    decoded.info.path.find("partial")==std::string_view::npos&&
                    decoded.bitmap.pixels.size()<=(4u<<20)){
                     auto item=std::make_shared<Entry>(std::move(input),bytes.size(),edge,decoded.bitmap);
+                    Ring next;
+                    next[0]=std::move(item);
+                    auto used=bytes.size()+decoded.bitmap.pixels.size();
                     std::lock_guard guard(lock);
-                    recent=std::move(item);
+                    unsigned count=1;
+                    for(auto& previous:recent){
+                        if(!previous||count==next.size())break;
+                        const auto cost=previous->size+previous->result.pixels.size();
+                        if(cost>(16u<<20)-used)continue;
+                        used+=cost;
+                        next[count++]=std::move(previous);
+                    }
+                    recent.swap(next);
                 }
                 return std::move(decoded.bitmap);
             }

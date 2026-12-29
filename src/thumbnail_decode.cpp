@@ -14,6 +14,7 @@
 #include "jxl.hpp"
 #include "thumbnail_decode.hpp"
 #include "thumbnail_rows.hpp"
+#include "heif_parallel.hpp"
 #include "thumbnail_admission.hpp"
 #include "thumbnail_avif.hpp"
 #include "jpeg.hpp"
@@ -592,7 +593,11 @@ struct PreviewWorkers {
         // Quick Look's calling thread does not occupy a COM slot. Borrow
         // up to two idle helper slots, subject to the global CPU lane cap.
         if(host)second=host->try_acquire_spare();
-        if(!host || second)count=3;
+        if(second)count=3;
+        // In-process requests without a shell queue can use the same
+        // physical-core budget as a photo. DecodeLanes still arbitrates
+        // simultaneous and nested tile jobs across the entire module.
+        if(!host)count=std::min(4u,arm_decode_capacity());
 #endif
     }
 };

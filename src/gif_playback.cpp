@@ -188,12 +188,22 @@ void GifPlayback::present(std::size_t i){
                 while(begin<end){
                     const auto stop=std::min(end,begin+4096);
                     if(std::memcmp(old+begin,in+begin,stop-begin)){
+                        // Coalesce adjacent dirty spans. This keeps sparse
+                        // changes cheap and pays the SIMD palette setup just
+                        // once for a run of fully replaced pixels.
+                        auto first=stop;
+                        auto flush=[&](std::size_t x){
+                            if(first<x)gif_detail::expand(in+first,expanded_->pixels.data()+4*first,x-first,f.palette);
+                            first=stop;
+                        };
                         for(auto x=begin;x<stop;){
                             const auto count=std::min<std::size_t>(128,stop-x);
-                            if(std::memcmp(old+x,in+x,count))
-                                gif_detail::expand(in+x,expanded_->pixels.data()+4*x,count,f.palette);
+                            if(std::memcmp(old+x,in+x,count)){
+                                if(first==stop)first=x;
+                            }else flush(x);
                             x+=count;
                         }
+                        flush(stop);
                     }
                     begin=stop;
                 }
