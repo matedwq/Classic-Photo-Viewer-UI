@@ -1,0 +1,58 @@
+name: Stage 63 macOS 26 GIF event-loop diagnosis
+on:
+  push:
+    branches: ['stage63-1.5.8']
+    paths: ['.github/workflows/stage63-diagnose.yml']
+permissions:
+  contents: read
+jobs:
+  clock:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Build the local AppKit playback probe
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^26\.' system.txt
+          sysctl machdep.cpu.brand_string | tee -a system.txt
+          for tree in new; do
+            rev="$GITHUB_SHA"
+            if test "$tree" = old; then rev=83589741c59f7c719a979431d5231361fd0b78bb346c7fc10b7fadbea1965b70; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            dir="$tree/ports/macos-arm64"
+            mv "$dir/main.cpp" "$dir/viewer.cpp"
+            sed -i '' 's/s.front=std::move(next);/s.front=std::move(next);record_presentation(reset);/' "$dir/viewer.cpp"
+            grep -q 'record_presentation(reset);' "$dir/viewer.cpp"
+            cp new/tools/stage55_clock.cpp "$dir/main.cpp"
+            sed -i '' 's/for(unsigned inputId:{13,14,15})/for(unsigned inputId:{13})/' "$dir/main.cpp"
+            sed -i '' 's/pump(Clock::now()+250ms);/pump(Clock::now()+(getenv("LATER")?1350ms:250ms));/' "$dir/main.cpp"
+            sed -i '' 's/menus();$/if(!getenv("MENUS"))menus();/;s/send(s.window,"makeKeyAndOrderFront:",id{});/if(!getenv("ORDER"))send(s.window,"makeKeyAndOrderFront:",id{});/;s/send(s.app,"activateIgnoringOtherApps:",BOOL(true));/if(!getenv("ACTIVATE"))send(s.app,"activateIgnoringOtherApps:",BOOL(true));/;s/"setWantsLayer:",BOOL(true)/"setWantsLayer:",BOOL(!getenv("LAYER"))/' "$dir/viewer.cpp"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target ClassicPhotoViewer
+          done
+      - name: Profile this application and compare launch conditions
+        run: |
+          set -euo pipefail
+          exe=new/out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          for i in 1 2; do
+            "$exe" > measured-$i.txt &
+            viewer=$!
+            /usr/bin/sample "$viewer" 3 2 -file "profile-$i.txt" || true
+            wait "$viewer"
+          done
+          for i in 1 2 3; do
+            for mode in CONTROL LATER MENUS ACTIVATE ORDER LAYER;do
+              env "$mode=1" "$exe" > "$mode-$i.txt"
+              echo "$i $mode" "$(awk '/^present /&&$5>x{x=$5}END{print x}' "$mode-$i.txt")"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macOS26-launch-diagnosis
+          path: '*.txt'
