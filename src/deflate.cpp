@@ -525,9 +525,9 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         Bytes buffer;
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
+        unsigned priorA=1,priorB=0;
 #ifdef CPV_PNG_PIPELINE
         std::size_t first=0;
-        unsigned priorA=1,priorB=0;
         std::optional<RowFlight> flight;
 #endif
         Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker)
@@ -560,7 +560,6 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             }
 #endif
             View line(buffer.data()+pos-stride,stride);
-#ifdef CPV_PNG_PIPELINE
             // An identical scanline adds the same byte sum to A. Its
             // contribution to B changes only by stride times the change
             // in the starting A. Compare every byte, including the filter.
@@ -574,9 +573,6 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 a=(a+delta)%mod;
             }else update_adler(line,a,b);
             priorA=startA;priorB=startB;
-#else
-            update_adler(line,a,b);
-#endif
             emit(line);
             if(pos+stride>buffer.size()&&pos>32768){
                 std::memmove(buffer.data(),buffer.data()+pos-32768,32768);

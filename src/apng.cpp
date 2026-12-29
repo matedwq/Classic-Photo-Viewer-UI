@@ -1,5 +1,6 @@
 #include "heif_parallel.hpp"
 #include "deflate.hpp"
+#include "decode_policy.hpp"
 #include "apng.hpp"
 #include "png.hpp"
 #include "asset_pack.hpp"
@@ -102,9 +103,22 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         const auto count=std::uint64_t(w)*h;
         if(count>pack::limit/4||count>retainedLimit/4)bad();
         auto png=frame_header(w,h);
-        auto im=rows&&header[12]==0&&count>=131072&&w>=64&&h>=32&&h<=65536
-            ?rows->collect(w,h,[&](const PngRow& sink){decode_png_frame(png,compressed.view(),&sink);})
-            :decode_png_frame(png,compressed.view());
+        const bool sequential=header[12]==0&&count>=131072&&w>=64&&h>=32&&h<=65536;
+        Image im;
+        if(rows&&sequential){
+            im=rows->collect(w,h,[&](const PngRow& sink){decode_png_frame(png,compressed.view(),&sink);});
+        }else if(sequential&&!decode_policy.scalar){
+            // Keep the eager API's full, owned BGRA surface. For linear
+            // images initialize each byte once from a checked PNG row.
+            im.width=w;im.height=h;
+            im.pixels.reserve(count*4);
+            PngRow sink=[&](View line){
+                if(line.size()!=std::size_t(w)*4||im.pixels.size()>=count*4)bad();
+                im.pixels.insert(im.pixels.end(),line.begin(),line.end());
+            };
+            decode_png_frame(png,compressed.view(),&sink);
+            if(im.pixels.size()!=count*4)bad();
+        }else im=decode_png_frame(png,compressed.view());
         compressed={};
         return im;
     };
@@ -120,7 +134,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
 #ifdef __APPLE__
     const unsigned lanes=std::min(4u,arm_decode_capacity());
 #else
-    constexpr unsigned lanes=3;
+    constexpr unsigned lanes=4;
 #endif
     std::size_t buffered=0;
     auto flush=[&]{

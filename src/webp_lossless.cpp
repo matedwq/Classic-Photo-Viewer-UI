@@ -314,7 +314,14 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     const bool byteChannels=group_count==1&&groups[0].red.byte_symbols()&&
         groups[0].blue.byte_symbols()&&groups[0].alpha.byte_symbols();
     std::vector<std::uint32_t> cache(cache_size);
-    Image out{w,h,std::vector<std::uint8_t>(total*4)};
+    // A fixed left neighbour needs only the current row and the last
+    // completed pixel. Append initialized rows once instead of zeroing
+    // an entire animation surface before overwriting it.
+    const bool fast=byteChannels&&accelerated&&!cache_bits&&!decode_policy.scalar;
+    const bool rows=fast&&groups.front().distances.fixed()==1&&w>=128&&h>=4;
+    Image out{w,h,{}};
+    if(rows)out.pixels.reserve(total*4);
+    else out.pixels.resize(total*4);
     std::size_t pos=0;
     auto emit=[&](std::uint32_t pixel){
         if(pos>=total)bad("VP8L raster overflow");
@@ -331,12 +338,11 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
     // Consume complete literals and horizontal runs from an unaligned
     // window. Resume the checked reader at the first long code, other
     // distance or short tail, including a partially decoded final row.
-    if(byteChannels&&accelerated&&!cache_bits&&!decode_policy.scalar){
+    if(fast){
         const auto data=bits.input();
         auto at=bits.offset();
         const auto& group=groups.front();
         const bool horizontal=group.distances.fixed()==1;
-#if defined(__APPLE__) && defined(CPV_ARM64)
         // For a fixed left-neighbour code a single table lookup can
         // consume the length prefix AND all its extra bits. A zero entry
         // leaves the next symbol for the checked decoder.
@@ -349,12 +355,16 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             runs[i]={std::uint16_t(code<4?code+1:((2+(code&1))<<extra)+1),
                      std::uint16_t((1u<<extra)-1),std::uint8_t(n),std::uint8_t(n+extra)};
         }
-#endif
         // A single prefix group, no colour cache and distance one mean
         // that each row starting with a literal has no external state.
         // Reuse the previous output only at a complete symbol boundary.
         auto rowStart=at;
-        std::size_t rowEnd=horizontal&&w>=128&&h>=4?w:total;
+        std::vector<std::uint8_t> line(rows?4*w:0);
+        std::size_t begin=0;
+        auto append=[&](std::size_t n){
+            out.pixels.insert(out.pixels.end(),line.data(),line.data()+4*n);
+            begin+=n;
+        };
         bool independent=true;
         while(pos<total&&at/8+8<=data.size()){
             std::uint64_t word;
@@ -363,35 +373,27 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             word>>=at&7;
             unsigned used=0,g;
             if(!group.green.short_symbol(word,used,g))break;
-            auto* dst=out.pixels.data()+4*pos;
+            auto* dst=rows?line.data()+4*(pos-begin):out.pixels.data()+4*pos;
             std::uint32_t pixel;
             unsigned count=0;
             if(g<256){
                 pixel=literal(unsigned(word>>used),g);
                 count=1;used+=24;
-#ifdef CPV_ARM64
                 // A literal and a distance-one run fit together (at most
                 // 9+24+9+10 bits, with at least 57 available). Peek without
                 // committing the second code until its length is checked.
                 if(horizontal){
-#ifdef __APPLE__
                     const auto suffix=word>>used;
                     const auto run=runs[suffix&511];
                     count+=run.base+((unsigned(suffix)>>run.shift)&run.mask);
                     if(count>total-pos)break;
                     used+=run.bits;
-#else
-                    unsigned next=used,run;
-                    if(group.green.short_symbol(word,next,run)&&run>=256&&run<280){
-                        g=run;used=next;
-                    }
-#endif
                 }
-#endif
             }else{
                 if(!horizontal||!pos||g>=280)break;
                 if(at==rowStart)independent=false;
-                std::memcpy(&pixel,dst-4,4);
+                const auto* prev=rows&&pos==begin?out.pixels.data()+4*(pos-1):dst-4;
+                std::memcpy(&pixel,prev,4);
             }
             if(g>=256){
                 const unsigned code=g-256,extra=code<4?0:(code-2)/2;
@@ -400,6 +402,9 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
                 if(count>total-pos)break;
                 used+=extra;
             }
+            // A run spanning rows is legal. Re-read the whole token on
+            // the general path, before committing either symbol.
+            if(rows&&count>w-(pos-begin))break;
 #ifdef CPV_ARM64
             if(count>=4){
                 const auto v=vreinterpretq_u8_u32(vdupq_n_u32(pixel));
@@ -418,24 +423,21 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image){
             for(unsigned j=0;j<count;++j)std::memcpy(dst+4*j,&pixel,4);
             pos+=count;
             at+=used;
-            if(pos>=rowEnd&&pos<total){
-                if(pos!=rowEnd){rowEnd=total;continue;}
+            if(rows&&pos-begin==w){
                 const auto length=at-rowStart;
+                append(w);
                 if(independent&&length<=std::size_t(w)*16){
-                    // Equal, independent rows can be expanded as a single
-                    // run. Double the copied span without overlapping it.
-                    const auto first=pos;
                     while(pos<total&&equal_bits(data,rowStart,at,length)){
+                        append(w);
                         pos+=w;at+=length;
                     }
-                    for(auto next=first;next<pos;){
-                        const auto n=std::min(pos-next,next-first+w);
-                        std::memcpy(out.pixels.data()+4*next,out.pixels.data()+4*(first-w),4*n);
-                        next+=n;
-                    }
                 }
-                rowStart=at;rowEnd=pos+w;independent=true;
+                rowStart=at;independent=true;
             }
+        }
+        if(rows&&pos<total){
+            if(pos!=begin)append(pos-begin);
+            out.pixels.resize(total*4);
         }
         bits.resume(at);
     }

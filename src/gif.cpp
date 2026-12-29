@@ -321,7 +321,11 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         const auto width=std::max(g.width,f.x+w),height=std::max(g.height,f.y+h);
         if(std::uint64_t(width)*height>pack::limit/4)bad();
         const auto count=std::size_t(w)*h;
-        const bool indexed=retained>=8u*1024u*1024u&&count>=1024;
+        // Keep the poster immediately available. Large subsequent
+        // opaque replacements can be presented directly from indices.
+        const bool replacement=!g.frames.empty()&&!f.x&&!f.y&&w==g.width&&h==g.height&&
+            !f.transparent_index&&count>=131072;
+        const bool indexed=replacement||(retained>=8u*1024u*1024u&&count>=1024);
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;

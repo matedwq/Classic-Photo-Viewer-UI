@@ -58,9 +58,7 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         return out;
     }
     unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
-#ifdef __APPLE__
     if(workers>1&&parsed.frames.size()>=4)workers=4;
-#endif
     // Keep large rectangles serial. At most 32 MiB of simultaneous
     // output within the existing 128 MiB retained-frame budget.
     for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>2*1024*1024)workers=1;
