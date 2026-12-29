@@ -1,5 +1,6 @@
 #include "yuv_pairs.hpp"
 #include "av1_color.hpp"
+#include "decode_policy.hpp"
 #include <algorithm>
 #include <cmath>
 #include "plane_range.hpp"
@@ -95,15 +96,22 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
     Image im{ow,oh,std::vector<std::uint8_t>(std::size_t(ow)*oh*4)};
     // Convert HDR directly from the native precision. PQ in units of 203
     // nits, HLG with a 1000 nit display. Shared shoulder preserves hue.
-    const auto tone=[&](std::uint8_t* dst,double b,double g,double red){
-        auto linear=[&](double v){
-            v=std::clamp(v,0.,1.);
-            if(s.transfer==8)return v;
-            if(s.transfer==18)return v<=.5?v*v/3:(std::exp((v-.55991073)/.17883277)+.28466892)/12;
-            double p=std::pow(v,32./2523);
-            return (10000./203)*std::pow(std::max(0.,p-3424./4096)/(2413./128-2392./128*p),16384./2610);
-        };
-        double x=linear(red),y=linear(g),z=linear(b);
+    const auto linear=[&](double v){
+        v=std::clamp(v,0.,1.);
+        if(s.transfer==8)return v;
+        if(s.transfer==18)return v<=.5?v*v/3:(std::exp((v-.55991073)/.17883277)+.28466892)/12;
+        double p=std::pow(v,32./2523);
+        return (10000./203)*std::pow(std::max(0.,p-3424./4096)/(2413./128-2392./128*p),16384./2610);
+    };
+    // Identity and monochrome planes have a finite code alphabet. Evaluate
+    // PQ/HLG at every native code, without interpolation or 8-bit staging.
+    std::vector<double> light;
+    if(hdr&&(rgb||s.mono)&&s.transfer!=8&&!decode_policy.scalar&&std::uint64_t(w)*h>=16384){
+        light.reserve(max+1);
+        for(unsigned i=0;i<=max;++i)light.push_back(linear(double(int(i)-ymin)/yr));
+    }
+    const auto toneLinear=[&](std::uint8_t* dst,double z,double y,double x){
+        double red,g,b;
         if(s.primaries==9){
             red=1.660491*x-.587641*y-.072850*z;g=-.124550*x+1.1329*y-.00835*z;b=-.018151*x-.100579*y+1.11873*z;
         }else if(s.primaries==12){
@@ -118,6 +126,9 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
         };
         dst[0]=encode(b);dst[1]=encode(g);dst[2]=encode(red);
     };
+    const auto tone=[&](std::uint8_t* dst,double b,double g,double red){
+        toneLinear(dst,linear(b),linear(g),linear(red));
+    };
     auto convert=[&](unsigned y,std::uint8_t* line){
         Axis ay{};if(!s.mono&&!rgb)ay=locate(y,s.sy,oy,r.planes[1].height);
         if(pairs){
@@ -129,7 +140,10 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
             auto* dst=line+4*x;
             const int l=int(r.planes[0].samples[pos])-ymin;
             if(s.mono){
-                if(hdr)tone(dst,double(l)/yr,double(l)/yr,double(l)/yr);
+                if(!light.empty()){
+                    const auto v=light[r.planes[0].samples[pos]];
+                    toneLinear(dst,v,v,v);
+                }else if(hdr)tone(dst,double(l)/yr,double(l)/yr,double(l)/yr);
                 else dst[0]=dst[1]=dst[2]=channel(l,yr);
             }else if(s.matrix==16||s.matrix==17){
                 // ITU-T H.273 reversible YCgCo-Re / YCgCo-Ro lifting.
@@ -142,7 +156,9 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
                 else{dst[0]=channel(blue,range);dst[1]=channel(green,range);dst[2]=channel(red,range);}
             }else if(rgb){
                 // AV1 identity orders the planes G, B, R.
-                if(hdr)tone(dst,double(int(r.planes[1].samples[pos])-ymin)/yr,double(l)/yr,
+                if(!light.empty())toneLinear(dst,light[r.planes[1].samples[pos]],light[r.planes[0].samples[pos]],
+                                             light[r.planes[2].samples[pos]]);
+                else if(hdr)tone(dst,double(int(r.planes[1].samples[pos])-ymin)/yr,double(l)/yr,
                             double(int(r.planes[2].samples[pos])-ymin)/yr);
                 else{
                 dst[0]=channel(int(r.planes[1].samples[pos])-ymin,yr);

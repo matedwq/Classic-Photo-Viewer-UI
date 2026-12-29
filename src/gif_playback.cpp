@@ -144,7 +144,7 @@ void GifPlayback::present(std::size_t i){
     else if(!f.indices.empty()){
 #ifdef __APPLE__
         if(!repeated_.empty() && repeated_[i]){
-            expanded_=repeated_[i];
+            expanded_=repeated_[i];source_=i;
             index_=i;
             return;
         }
@@ -153,7 +153,10 @@ void GifPlayback::present(std::size_t i){
         // one spare buffer for the usual old/new pair of visible frames.
         if(!expanded_||expanded_.use_count()!=1){
 #ifdef __APPLE__
-            if(spare_&&spare_.use_count()==1)expanded_.swap(spare_);
+            if(spare_&&spare_.use_count()==1){
+                expanded_.swap(spare_);
+                std::swap(source_,spareSource_);
+            }
             else
 #endif
             {
@@ -161,12 +164,42 @@ void GifPlayback::present(std::size_t i){
                 next->width=gif_.width;next->height=gif_.height;
                 next->pixels.resize(f.indices.size()*4);
 #ifdef __APPLE__
-                if(repeated_.empty()&&next->pixels.size()<=reuseLimit)spare_=std::move(expanded_);
+                if(repeated_.empty()&&next->pixels.size()<=reuseLimit){
+                    spare_=std::move(expanded_);
+                    spareSource_=source_;
+                }
 #endif
-                expanded_=std::move(next);
+                expanded_=std::move(next);source_=~std::size_t{};
             }
         }
         const auto n=f.indices.size();
+        // Only an exclusively owned surface from an independent,
+        // indexed frame with the very same colours can be patched.
+        // Remember its source even across BGRA frames and spare swaps.
+        const auto* before=source_<gif_.frames.size()?&gif_.frames[source_]:nullptr;
+        const bool patch=before&&n>=16384&&!decode_policy.scalar&&
+            before->indices.size()==n&&before->palette==f.palette;
+        auto paint=[&](std::size_t begin,std::size_t end){
+            if(patch){
+                auto* old=before->indices.data();
+                auto* in=f.indices.data();
+                // Compare whole strips for static areas, then narrow
+                // changed strips to cache-line sized spans.
+                while(begin<end){
+                    const auto stop=std::min(end,begin+4096);
+                    if(std::memcmp(old+begin,in+begin,stop-begin)){
+                        for(auto x=begin;x<stop;){
+                            const auto count=std::min<std::size_t>(128,stop-x);
+                            if(std::memcmp(old+x,in+x,count))
+                                gif_detail::expand(in+x,expanded_->pixels.data()+4*x,count,f.palette);
+                            x+=count;
+                        }
+                    }
+                    begin=stop;
+                }
+            }else gif_detail::expand_rows(f.indices.data()+begin,expanded_->pixels.data()+4*begin,
+                                           end-begin,gif_.width,f.palette);
+        };
 #ifdef __APPLE__
         // Full opaque replacements have no read dependency on the previous
         // canvas. Share the existing dispatch pool without expanding the
@@ -175,11 +208,12 @@ void GifPlayback::present(std::size_t i){
             const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
             heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
                 const auto begin=n*part/chunks,end=n*(part+1)/chunks;
-                gif_detail::expand_rows(f.indices.data()+begin,expanded_->pixels.data()+4*begin,end-begin,gif_.width,f.palette);
+                paint(begin,end);
             });
         }else
 #endif
-        gif_detail::expand_rows(f.indices.data(),expanded_->pixels.data(),n,gif_.width,f.palette);
+        paint(0,n);
+        source_=i;
 #ifdef __APPLE__
         if(!repeated_.empty())repeated_[i]=expanded_;
 #endif

@@ -150,6 +150,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
         unsigned n,d;
         // One unaligned read covers both short codes and their extra bits
         // (7 + 9 + 5 + 9 + 13 <= 64). Commit only complete tokens.
+        const auto startBit=r.p;
         const auto byte=r.p/8;
         std::uint64_t bits=0;
         if(byte+8<=r.b.size()){
@@ -210,6 +211,20 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             n=lb[s-257]+r.get(le[s-257]);
             d=dist.read(r);if(d>=30)bad();
             d=db[d]+r.get(de[d]);
+        }
+        // Coalesce identical complete length/distance tokens. The same
+        // distance still points at the same periodic history after each
+        // copy. Only inspect the 56 bits guaranteed in this block window.
+        if(n==258&&byte+8<=r.b.size()&&!decode_policy.scalar){
+            const unsigned span=unsigned(r.p-startBit);
+            if(span&&span<=28){
+                const auto mismatch=(bits^(bits>>span))|(std::uint64_t{1}<<(56-span));
+                const unsigned copies=std::countr_zero(mismatch)/span;
+                if(copies&&std::size_t(258)*(copies+1)<=expected-out.size()){
+                    r.p+=span*copies;
+                    n+=258*copies;
+                }
+            }
         }
         if(d>window||d>out.size()||n>expected-out.size())bad();
         if constexpr(std::is_same_v<Output,Bytes>){
@@ -525,9 +540,9 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         Bytes buffer;
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
+        unsigned priorA=1,priorB=0;
 #ifdef CPV_PNG_PIPELINE
         std::size_t first=0;
-        unsigned priorA=1,priorB=0;
         std::optional<RowFlight> flight;
 #endif
         Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker)
@@ -560,7 +575,6 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             }
 #endif
             View line(buffer.data()+pos-stride,stride);
-#ifdef CPV_PNG_PIPELINE
             // An identical scanline adds the same byte sum to A. Its
             // contribution to B changes only by stride times the change
             // in the starting A. Compare every byte, including the filter.
@@ -574,9 +588,6 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 a=(a+delta)%mod;
             }else update_adler(line,a,b);
             priorA=startA;priorB=startB;
-#else
-            update_adler(line,a,b);
-#endif
             emit(line);
             if(pos+stride>buffer.size()&&pos>32768){
                 std::memmove(buffer.data(),buffer.data()+pos-32768,32768);

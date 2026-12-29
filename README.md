@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.4/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.4/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.4/ClassicPhotoViewer-1.5.4-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.5/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.5/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.5/ClassicPhotoViewer-1.5.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -117,7 +117,7 @@ The viewer reads a saved Sketch preview or a named Quick Look image in a Pixelma
 
 ### Colour and HDR
 
-The viewer reads embedded RGB and grayscale profiles and supports CMYK printer profiles with compatible lookup tables in JPEG, TIFF, JPEG XR and boxed JPEG 2000 images. Without a usable ink profile, colours are approximate. Supported Ultra HDR JPEG gain maps and PQ or HLG images can use a linear HDR surface when the display and operating system allow it. SDR output and thumbnails are available on standard displays. OpenEXR can use the saved chromaticities and white point.
+The viewer reads embedded RGB and grayscale profiles and supports CMYK printer profiles with compatible lookup tables in JPEG, TIFF, JPEG XR and boxed JPEG 2000 images. Without a usable ink profile, colours are approximate. Supported Ultra HDR JPEG gain maps and PQ or HLG images can use a linear HDR surface when the display and operating system allow it. ISO 21496-1 gain maps can apply separate channel gains in the alternate image’s colour space when it carries a compatible ICC matrix. HDR mode supports selected JPEG XT residual streams and straight 8-bit alpha. Unsupported enhancements use the SDR base where available. SDR output and thumbnails are available on standard displays. OpenEXR can use the saved chromaticities and white point.
 
 ### HDR, film and textures
 
@@ -175,7 +175,7 @@ FITS support includes selected tiled Rice spectra, PLIO masks and quantized floa
 | Wireless and Nokia bitmaps | `.wbmp` `.wbm` `.otb` |
 | WordPerfect, Dr. Halo, Khoros and XV thumbnails | `.wpg` `.cut` `.viff` `.xv` |
 
-Kodak DC25 K25 files use the sensor samples for display. A valid camera preview can guide a global colour correction. Supported Sigma Quattro layouts use sensor margins to estimate black levels and local gradients to reconstruct masked sites. Camera colour remains approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reconstructs supported predicted stills and single-reference bursts, including mixed intra and inter blocks. It respects clean apertures, rotations and reflections when zooming in on supported tiled images. Supported edits include reverse segments, leading holds and truncated repeats. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. DXF includes simple annotations, dimension blocks, hatch boundaries, solid fills with holes and multiple inserts. CAD fonts, patterned fills, Civil 3D objects and 3D projection are limited. Check drawings in their original design software before relying on measurements.
+Kodak DC25 K25 files use the sensor samples for display. A valid camera preview can guide the colour matrix and per-channel response of Kodak DC25 and Sigma Quattro images. The viewer checks the correction on separate image regions and preserves sensor detail. Supported Sigma Quattro layouts use sensor margins to estimate black levels and local gradients to reconstruct masked sites. Camera colour remains approximate. HEICS and HEIFS use the same decoding rules as HEIC and HEIF sequences. The viewer reconstructs supported predicted stills and single-reference bursts, including mixed intra and inter blocks. It respects clean apertures, rotations and reflections when zooming in on supported tiled images. Supported edits include reverse segments, leading holds and truncated repeats. The viewer reads QOIR tiles, the first supported Seattle FilmWorks image and monochrome SFF fax pages. HP-GL and ASCII DXF support basic 2D geometry. DXF includes simple annotations, dimension blocks, hatch boundaries, solid fills with holes and multiple inserts. CAD fonts, patterned fills, Civil 3D objects and 3D projection are limited. Check drawings in their original design software before relying on measurements.
 
 JPEG can define image height after its first scan. Supported TIFF variants include packed RGB and RGBA, CIELab and ICCLab with unassociated alpha, and default 8-bit ITULab. The viewer recognises short OS/2 DIB headers and can read complete WebP images with interrupted trailing metadata.
 
@@ -185,4 +185,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.4_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage59-1.5.4/docs/STAGE_59.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.5_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage60-1.5.5/docs/STAGE_60.md) · [License](LICENSE)

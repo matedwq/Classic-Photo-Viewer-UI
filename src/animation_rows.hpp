@@ -1,5 +1,6 @@
 #pragma once
 #include "bmp.hpp"
+#include "decode_policy.hpp"
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -48,6 +49,29 @@ public:
         if(!flat){width_=w;height_=h;}
         return out;
     }
+    // For an independently decoded run of equal VP8L rows. Abandon
+    // compaction early for photographs and restore the prefix once.
+    bool append_run(std::span<const std::uint8_t> row,unsigned count,Image& im){
+        const auto stride=std::size_t(im.width)*4;
+        if(!count||!im.width||height_>im.height||count>im.height-height_||
+           row.size()!=stride||(height_&&width_!=im.width)||!im.pixels.empty())
+            throw std::runtime_error("Invalid animation run");
+        width_=im.width;height_+=count;
+        if(!ends_.empty()&&!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride))
+            ends_.back()=height_;
+        else{
+            ends_.push_back(height_);
+            data_.insert(data_.end(),row.begin(),row.end());
+        }
+        if((height_>=32&&ends_.size()*8>5*height_)||ends_.size()>im.height/3){
+            const auto h=im.height;
+            im.pixels.reserve(stride*h);
+            expand(im);im.height=h;
+            *this={};
+            return false;
+        }
+        return true;
+    }
     bool pack(Image& im){
         const auto stride=std::size_t(im.width)*4;
         if(!ends_.empty()||stride<256||im.height<32||im.height>65536||
@@ -82,15 +106,38 @@ public:
         std::vector<std::uint8_t>().swap(im.pixels);
         return true;
     }
-    void expand(Image& dst)const{
+    void expand(Image& dst,const AnimationRows* previous=nullptr)const{
         if(!width_||ends_.empty()||ends_.back()!=height_)throw std::runtime_error("Missing animation rows");
         const auto stride=std::size_t(width_)*4;
-        dst.pixels.resize(stride*height_);
+        // Compare the intersections of two sets of runs. A single byte
+        // comparison of their representatives is sufficient for the whole
+        // band, even when the frames have different run boundaries.
+        const bool patch=previous&&!decode_policy.scalar&&previous->width_==width_&&
+            previous->height_==height_&&dst.width==width_&&dst.height==height_&&
+            dst.pixels.size()==stride*height_&&!previous->ends_.empty()&&
+            previous->ends_.back()==height_;
         dst.width=width_;dst.height=height_;
-        unsigned y=0;
+        const bool append=dst.pixels.empty();
+        if(append)dst.pixels.reserve(stride*height_);
+        else dst.pixels.resize(stride*height_);
+        unsigned y=0,prior=0;
         auto* row=data_.data();
         for(auto end:ends_){
-            for(;y<end;++y)std::memcpy(dst.pixels.data()+stride*y,row,stride);
+            while(y<end){
+                unsigned stop=end;
+                if(patch){
+                    while(previous->ends_[prior]<=y)++prior;
+                    stop=std::min(stop,previous->ends_[prior]);
+                    if(!std::memcmp(row,previous->data_.data()+stride*prior,stride)){
+                        y=stop;
+                        continue;
+                    }
+                }
+                for(;y<stop;++y){
+                    if(append)dst.pixels.insert(dst.pixels.end(),row,row+stride);
+                    else std::memcpy(dst.pixels.data()+stride*y,row,stride);
+                }
+            }
             row+=stride;
         }
     }

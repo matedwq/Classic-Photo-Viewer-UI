@@ -1,3 +1,5 @@
+#include "camera_tone.hpp"
+#include <memory>
 #include "raw.hpp"
 #include "raw_parallel.hpp"
 #include <cstddef>
@@ -621,7 +623,8 @@ static Matrix sensor_display(const Sensor& s){
 }
 // Fit a global matrix and monotone display curve. Neither geometry nor detail is taken
 // from the reference. Reject a stale preview using held-out patches.
-static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &prior, Transfer &curve) {
+static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &prior, Transfer &curve,
+                           std::array<Transfer,3>* layers) {
     const unsigned w = guide.width, h = guide.height;
     if (w < 64 || h < 48 || s.w < 128 || s.h < 96)
         return prior;
@@ -768,6 +771,22 @@ static Matrix match_camera(const Sensor &s, const Image &guide, const Matrix &pr
             curve[i]=std::uint8_t(255*mapped(x<=.0031308?12.92*x:1.055*std::pow(x,1/2.4)-.055)+.5);
         }
     }
+    if(layers){
+        camera_tone::Curves response;
+        const auto improve=camera_tone::refine(response,[&](bool check,auto accept){
+            for(unsigned n=0;n<patches.size();++n)if((n%4==0)==check){
+                auto v=apply3(matrix,patches[n].raw);
+                for(unsigned k=0;k<3;++k)
+                    accept(k,srgb(float(v[k]),curve),srgb(float(patches[n].target[k])));
+            }
+        });
+        for(unsigned k=0;k<3;++k){
+            auto& table=(*layers)[k];
+            if(!improve)table=curve;
+            else for(unsigned i=0;i<table.size();++i)
+                table[i]=std::uint8_t(std::lround(response[k](curve[i])));
+        }
+    }
     return matrix;
 }
 void combine_pentax(Sensor& s,const std::array<std::vector<std::uint16_t>,4>& frames){
@@ -816,9 +835,17 @@ Image render(const Sensor &s, const Image *guide) {
     bool mono=!s.bayer&&s.channels==1;
     auto transform=mono?identity:(s.stacked_rgb||s.emerald_gain!=1)?sensor_display(s):display(s.camera);
     std::optional<Transfer> custom;
-    if(guide&&(s.stacked_rgb||s.emerald_gain!=1))
-        transform=match_camera(s,*guide,transform,custom.emplace(standard_curve()));
+    std::unique_ptr<std::array<Transfer,3>> layers;
+    if(guide&&(s.stacked_rgb||s.emerald_gain!=1)){
+        if(s.stacked_rgb&&s.subsampled_rg){
+            layers=std::make_unique<std::array<Transfer,3>>();
+            layers->fill(standard_curve());
+        }
+        transform=match_camera(s,*guide,transform,custom.emplace(standard_curve()),layers.get());
+    }
     const auto &curve=custom?*custom:standard_curve();
+    const Transfer* channel[3]={&curve,&curve,&curve};
+    if(layers)for(unsigned k=0;k<3;++k)channel[k]=&(*layers)[k];
     std::array<float,9> m{};
     for(unsigned i=0;i<9;++i)m[i]=static_cast<float>(transform[i]);
     float exposure=float(std::exp2(s.camera.exposure));
@@ -919,7 +946,7 @@ Image render(const Sensor &s, const Image *guide) {
                                                           std::size_t(destination)*out.width+start);
             auto write=[&](unsigned i,const Pixel& v){
                 auto dst=first+step*i;
-                for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
+                for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],*channel[k]);
                 dst[3]=255;
             };
             if (s.stacked_rgb) {

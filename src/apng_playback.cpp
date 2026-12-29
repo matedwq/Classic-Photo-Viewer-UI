@@ -38,7 +38,7 @@ void ApngPlayback::show(std::size_t i){
     }else if(canvas_)canvas_->show(f);
     else if(f.image.pixels.empty()){
             if(direct_)expanded_.width=0;
-            else f.rows.expand(expanded_);
+            else f.rows.expand(expanded_,compact_rows());
         }
 }
 std::uint32_t ApngPlayback::delay_ms() const noexcept{

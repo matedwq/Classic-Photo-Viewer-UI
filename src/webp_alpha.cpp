@@ -67,12 +67,12 @@ Image decode_webp_still_for_display(std::span<const std::uint8_t> bytes,const We
     if(im.width!=f.width||im.height>f.height)throw std::runtime_error("WebP still dimensions");
     return im;
 }
-Image decode_webp_frame(std::span<const std::uint8_t> bytes,const WebpFrame& f){
+Image decode_webp_frame(std::span<const std::uint8_t> bytes,const WebpFrame& f,AnimationRows* rows){
     if(bytes.size()>budget)throw std::runtime_error("WebP frame input budget");
     const auto image=range(bytes,f.image);
     if(f.codec!=WebpCodec::vp8&&f.codec!=WebpCodec::vp8l)throw std::runtime_error("WebP frame codec");
     if(f.alpha&&f.codec!=WebpCodec::vp8)throw std::runtime_error("WebP ALPH with VP8L");
-    auto im=f.codec==WebpCodec::vp8?decode_vp8(image):decode_webp_lossless(image);
+    auto im=f.codec==WebpCodec::vp8?decode_vp8(image):decode_webp_lossless(image,rows);
     if(im.width!=f.width||im.height!=f.height)throw std::runtime_error("WebP frame dimensions");
     if(f.alpha){
         const auto alpha=decode_webp_alpha(range(bytes,*f.alpha),im.width,im.height);

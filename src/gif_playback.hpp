@@ -39,9 +39,11 @@ private:
     Gif gif_;
     std::optional<GifCanvas> canvas_;
     std::shared_ptr<Image> expanded_;
+    std::size_t source_=~std::size_t{};
 #ifdef __APPLE__
     static constexpr std::size_t reuseLimit=16u*1024u*1024u;
     std::shared_ptr<Image> spare_;
+    std::size_t spareSource_=~std::size_t{};
     std::vector<std::shared_ptr<Image>> repeated_;
 #endif
     void present(std::size_t index);
