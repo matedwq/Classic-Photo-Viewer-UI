@@ -1,0 +1,54 @@
+name: Stage 59 paired macOS 26 throughput and RAW checks
+on:
+  push:
+    branches: ['stage59-1.5.4']
+    paths: ['.github/workflows/stage59-pairs.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Build the same native benchmarks in two disposable checkouts
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^26\.' system.txt
+          sysctl machdep.cpu.brand_string | tee -a system.txt
+          for tree in new old; do
+            rev=7d388cbadb7c5edf36a091ac66bca7d162df907748725d251044ee4c76d588a1
+            if test "$tree" = old; then rev=2a12593f2178cdd4b29df8baea017d36edc29eefea65f81aaa27edfb9580d7f4; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target benchmark_tests stage49_camera
+          done
+      - name: Alternate benchmark process order and keep all observations
+        run: |
+          set -euo pipefail
+          mkdir scores
+          j=0
+          for tree in old new new old new old old new; do
+            j=$((j+1))
+            "$tree/out/benchmark_tests" "scores/$j-$tree.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repeat-26
+          path: |
+            scores/*.json
+            system.txt
+      - name: Replay the same 26 camera captures
+        run: |
+          cd new
+          python3 tools/stage59_cameras.py ../old/out/stage49_camera out/stage49_camera > ../cameras.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repeat-26-cameras
+          path: cameras.jsonl
+          if-no-files-found: error
