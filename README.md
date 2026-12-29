@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.5.6 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.5.7 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.5.0
 
-[Stages 56–65](docs/ROADMAP_AFTER_1.5.0.md) cover 1.5.1 through 1.6.0. [Stage 61](docs/STAGE_61.md) covers vector animations, legacy image sequences, APNG and HDR gain maps. [Stage 60](docs/STAGE_60.md) covers camera colour, HDR and animation. [Stage 56](docs/STAGE_56.md) covers animation playback, bounded memory, first display and thumbnails. [Stage 57](docs/STAGE_57.md) covers AVIF sequence playback, HEIC and JPEG XL, partial image recovery and performance on Apple silicon. [Stage 58](docs/STAGE_58.md) covers common raster formats, PNG panorama detail, diagnostics and macOS 26 animation timing. [Stage 59](docs/STAGE_59.md) covers full sensor development, Sony Pixel Shift ARQ, additional DNG profiles and seekable thumbnails.
+[Stages 56–65](docs/ROADMAP_AFTER_1.5.0.md) cover 1.5.1 through 1.6.0. [Stage 62](docs/STAGE_62.md) covers layered artwork, first photo display and thumbnails on Apple silicon. [Stage 61](docs/STAGE_61.md) covers vector animations, legacy image sequences, APNG and HDR gain maps. [Stage 60](docs/STAGE_60.md) covers camera colour, HDR and animation. [Stage 56](docs/STAGE_56.md) covers animation playback, bounded memory, first display and thumbnails. [Stage 57](docs/STAGE_57.md) covers AVIF sequence playback, HEIC and JPEG XL, partial image recovery and performance on Apple silicon. [Stage 58](docs/STAGE_58.md) covers common raster formats, PNG panorama detail, diagnostics and macOS 26 animation timing. [Stage 59](docs/STAGE_59.md) covers full sensor development, Sony Pixel Shift ARQ, additional DNG profiles and seekable thumbnails.
 
 ## Roadmap after 1.4.0
 
