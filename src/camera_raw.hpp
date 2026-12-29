@@ -19,6 +19,8 @@ std::string_view camera_signature(std::span<const std::uint8_t>) noexcept;
 unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_t length,
                                 std::span<const std::uint8_t> block={}) noexcept;
 struct TiffInput;
+raw::Sensor unpack_sony_arq(TiffInput);
+Image decode_sony_arq(TiffInput);
 Image sinar_thumbnail(TiffInput,unsigned root,unsigned edge,CameraInfo&);
 // A single checked, file-relative extent. Only small_preview borrows the input header.
 struct CameraPreviewRange {

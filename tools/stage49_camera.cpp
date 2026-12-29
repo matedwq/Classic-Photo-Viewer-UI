@@ -52,10 +52,11 @@ int main(int argc,char** argv){
     _setmode(_fileno(stdin),_O_BINARY);
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
+    const bool arq=argc>2&&std::string_view(argv[2])=="--arq";
     std::vector<uint8_t> b;
     std::array<uint8_t,65536> chunk;
     while(auto n=std::fread(chunk.data(),1,chunk.size(),stdin)){
-        if(b.size()+n>256ull*1024*1024)return 2;
+        if(b.size()+n>(arq?384ull:256ull)*1024*1024)return 2;
         b.insert(b.end(),chunk.data(),chunk.data()+n);
     }
     if(std::ferror(stdin)||b.empty())return 2;
@@ -94,7 +95,8 @@ int main(int argc,char** argv){
     if(mode=="--samples"){
         try{
             auto start=Clock::now();
-            auto read=[](SceneBytes data){
+            auto read=[arq](SceneBytes data){
+                if(arq)return unpack_sony_arq(TiffInput(data));
                 return has_cr2_signature(data)?raw::unpack_cr2(data):
                     has_dng_signature(data)?raw::unpack_dng(data):raw::unpack_camera(data);
             };
@@ -123,7 +125,7 @@ int main(int argc,char** argv){
         try{
             auto start=Clock::now();
             bool preview=false;
-            auto im=decode_for_viewer(b,preview);
+            auto im=arq?decode_sony_arq(TiffInput(b)):decode_for_viewer(b,preview);
             auto us=elapsed(start);
             if(!im.width||!im.height||im.pixels.size()!=4ull*im.width*im.height)return 5;
             std::cerr<<(preview?"preview ":"viewer ")<<im.width<<" "<<im.height<<" "<<us<<" "<<digest(im.pixels)<<"\n";

@@ -153,8 +153,9 @@ struct Lines {
         float v=float(std::clamp((raw-black)/(s.white[c]-black),0.,1.));
         if(s.emerald_gain!=1 && !(ax%2 || ay%2))v=float(v*s.emerald_gain);
         if(s.has_gains){
-            auto& map=s.gain_maps[(ay%2)*2+ax%2];
-            if(!map.gains.empty()){
+            auto& map=s.gain_maps[s.shared_gain?0:(ay%2)*2+ax%2];
+            if(!map.gains.empty()&&(!s.shared_gain||
+               (ax>=map.left&&ax<map.right&&ay>=map.top&&ay<map.bottom))){
                 double u=std::clamp((ax+.5)*map.scale_x-map.origin_x,0.,double(map.width-1));
                 double vpos=std::clamp((ay+.5)*map.scale_y-map.origin_y,0.,double(map.height-1));
                 unsigned i=unsigned(u),j=unsigned(vpos);
@@ -468,10 +469,11 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
 // A DNG thumbnail needs all sensor sites, but no full BGRA surface. Sum
 // calibrated samples over output cells, normalizing each CFA channel before
 // applying the camera transform. Use crop coordinates for odd CFA phases.
-Image render_dng_thumbnail(const Sensor& s,unsigned edge){
+Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     verify(s.w && s.h && edge && !s.super_ccd);
     const unsigned step=std::max(s.xtrans?6u:1u,std::max(s.w,s.h)/edge);
-    const unsigned w=std::max(1u,s.w/step),h=std::max(1u,s.h/step);
+    const unsigned w=rows_out?edge:std::max(1u,s.w/step),h=rows_out?rows_out:std::max(1u,s.h/step);
+    verify(!rows_out||(w<=s.w&&h<=s.h&&w<=1024&&h<=1024));
     if(s.xtrans&&(s.w/w<6||s.h/h<6))return render(s);
     verify(!s.bayer || (s.w/w>=2 && s.h/h>=2));
     const bool mono=!s.bayer && s.channels==1;

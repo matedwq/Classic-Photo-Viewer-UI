@@ -433,6 +433,14 @@ struct Media {
         {
             auto suffix=path.extension().string();
             for(auto& c:suffix)if(c>='A'&&c<='Z')c+=32;
+            if(suffix==".arq"&&fs::is_regular_file(path)){
+                FileRaster file(path);
+                file.stop=stop;
+                still=decode_sony_arq(file.input());
+                file.verify();
+                knownOpaque=true;
+                return;
+            }
             if(suffix==".nd2"&&fs::is_regular_file(path)){
                 auto fileSource=std::make_shared<FileRaster>(path);
                 fileSource->stop=stop;

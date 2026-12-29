@@ -403,6 +403,13 @@ Text identify(Bytes b){
        model.starts_with("EOSDCS1B ")||model.starts_with("EOSDCS3C ")))return "DCS";
     if(make=="Hasselblad"&&!f.le&&root.field(50708))return "FFF";
     if(make=="HASSELBLAD"&&model=="Lunar")return "ARW";
+    if(make=="SONY"&&model=="ILCE-7RM3"){
+        const auto subs=root.field(330);
+        if(subs.count()==1&&subs.at()&&subs.at()+2ull<=b.size()){
+            Ifd dir(f,subs.at(),count);
+            if(dir.num(262)==32892&&dir.num(277)==4)return "ARQ";
+        }
+    }
     if(make=="SONY")return model=="DSC-R1"?"SR2":"ARW";
     if(make=="SEIKO EPSON CORP."&&model.starts_with("R-D1"))return "ERF";
     if(make=="Mamiya-OP Co.,Ltd."&&model=="MAMIYA ZD")return "MEF";
@@ -2162,12 +2169,110 @@ Image sinar_thumbnail(TiffInput source,unsigned root,unsigned edge,CameraInfo& i
     info.rgb_orientation=1;
     return raw::render_bayer_thumbnail(sensor,edge);
 }
+// Pixel Shift ARQ stores four 14-bit readings per location in RGGB
+// order. Inspect the raw directory before permitting the large stream.
+namespace {
+struct Arq {
+    unsigned offset{},width{},height{},orientation{},x{},y{},w{},h{},black{},white{};
+    raw::Triple neutral{};
+};
+Arq arq_index(std::span<const std::uint8_t> header,std::uint64_t length){
+    using namespace raw::camera;
+    auto f=tiff(header);
+    require(f.le&&f.word(2)==42&&f.get(4)==8);
+    unsigned count=0;
+    Ifd root(f,8,count);
+    require(root.str(271)=="SONY"&&root.str(272)=="ILCE-7RM3"&&root.num(254)==1);
+    Ifd dir(f,root.num(330),count);
+    Arq a{};
+    a.orientation=root.num(274,1);
+    a.width=dir.num(256);a.height=dir.num(257);a.offset=dir.num(273);
+    require(a.width==8000&&a.height==5320&&a.orientation>=1&&a.orientation<=8&&
+            !dir.num(254)&&dir.num(262)==32892&&dir.num(258)==14&&dir.num(259)==1&&
+            dir.num(277)==4&&dir.num(284)==1&&dir.num(278)==a.height&&
+            !dir.field(324)&&!dir.field(325)&&dir.num(317,1)==1&&dir.num(266,1)==1);
+    const auto bytes=8ull*a.width*a.height;
+    require(a.offset>=header.size()&&dir.num(279)==bytes&&a.offset+bytes==length);
+    auto origin=dir.field(50719),extent=dir.field(50720);
+    require(origin.count()==2&&extent.count()==2);
+    a.x=origin.at();a.y=origin.at(1);a.w=extent.at();a.h=extent.at(1);
+    require(a.w&&a.h&&a.w<=a.width&&a.h<=a.height&&a.x<=a.width-a.w&&a.y<=a.height-a.h);
+    auto levels=dir.field(0x7310),balance=dir.field(0x7313);
+    require(levels.count()==4&&levels.type==3&&balance.count()==4&&balance.type==8);
+    a.black=levels.at();a.white=dir.num(50717);
+    require(a.white==16383&&a.black<a.white);
+    for(unsigned k=0;k<4;++k)
+        require(levels.at(k)==a.black&&balance.at(k)>0&&balance.at(k)<32768);
+    const double green=.5*(balance.at(1)+balance.at(2));
+    a.neutral={green/balance.at(0),1.,green/balance.at(3)};
+    for(double c:a.neutral)require(c>=.05&&c<=8.);
+    return a;
+}
+}
+raw::Sensor unpack_sony_arq(TiffInput in){
+    using namespace raw::camera;
+    constexpr unsigned prefix=256u<<10;
+    require(in.length>=prefix&&in.length<=384ull<<20);
+    auto read=[&](std::uint64_t offset,std::span<std::uint8_t> dest){
+        if(in.read)in.read(in.context,offset,dest);
+        else{
+            require(offset<=in.memory.size()&&dest.size()<=in.memory.size()-offset);
+            std::memcpy(dest.data(),in.memory.data()+offset,dest.size());
+        }
+    };
+    std::vector<std::uint8_t> buf(prefix);
+    read(0,buf);
+    const auto a=arq_index(buf,in.length);
+    raw::Sensor s;
+    s.width=a.width;s.height=a.height;s.depth=14;s.channels=3;s.orientation=a.orientation;
+    s.x=a.x;s.y=a.y;s.w=a.w;s.h=a.h;s.right=a.width;s.bottom=a.height;
+    // Keep the full green sum until normalization. Rounding to a single
+    // ADC reading here would discard half-code values.
+    s.black={double(a.black),2.*a.black,double(a.black)};
+    s.white={double(a.white),2.*a.white,double(a.white)};
+    s.camera.neutral=a.neutral;
+    for(auto& p:profiles)if(p.format=="ARW"&&p.model=="ILCE-7RM3"&&p.width==a.width&&p.height==a.height){
+        s.camera.matrix=true;
+        for(unsigned k=0;k<9;++k)s.camera.color[0][k]=p.xyz[k]*.0001;
+        break;
+    }
+    require(s.camera.matrix);
+    s.samples.resize(3ull*a.width*a.height);
+    constexpr unsigned batch=32;
+    const auto stride=8*a.width;
+    buf.resize(batch*stride);
+    for(unsigned y=0;y<a.height;y+=batch){
+        auto n=std::min(batch,a.height-y);
+        read(a.offset+std::uint64_t(y)*stride,std::span(buf).first(stride*n));
+        auto dst=s.samples.data()+3ull*y*a.width;
+        auto p=buf.data();
+        for(unsigned i=0;i<n*a.width;++i,p+=8,dst+=3){
+            auto word=[&](unsigned x){return unsigned(p[x])+(unsigned(p[x+1])<<8);};
+            unsigned r=word(0),g=word(2),g2=word(4),b=word(6);
+            require((r|g|g2|b)<=16383);
+            dst[0]=std::uint16_t(r);dst[1]=std::uint16_t(g+g2);dst[2]=std::uint16_t(b);
+        }
+    }
+    return s;
+}
+Image decode_sony_arq(TiffInput in){return raw::render(unpack_sony_arq(in));}
+
 CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std::uint64_t length){
     using namespace raw::camera;
     CameraPreviewRange result;
     result.format=has_cr2_signature(header)?"CR2":has_dng_signature(header)?"DNG":identify(header);
     auto format=result.format;
     if(format.empty())return {};
+    if(format=="ARQ"){
+        auto a=arq_index(header.first(std::min<std::size_t>(header.size(),256u<<10)),length);
+        auto f=tiff(header);
+        unsigned count=0;
+        Ifd root(f,8,count);
+        result.offset=root.num(513);result.size=root.num(514);
+        require(result.offset>=8&&result.offset<a.offset&&result.size<=a.offset-result.offset&&result.size<=16u<<20);
+        result.orientation=a.orientation;
+        return result;
+    }
     auto offer=[&](unsigned offset,unsigned size){
         if(offset&&size>result.size&&size<=16u*1024*1024&&std::uint64_t(offset)+size<=length){
             result.offset=offset;result.size=size;
