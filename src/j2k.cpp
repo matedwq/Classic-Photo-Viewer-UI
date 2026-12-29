@@ -1084,7 +1084,7 @@ bool has_j2k_signature(View b)noexcept{
 J2kInfo j2k_info(View b,bool* partial){
     if(!has_j2k_signature(b)||b.size()>64u*1024*1024)bad();
     Decoder d;d.parse({b},0,true,partial);
-    return {d.width,d.height,d.precision,d.ht,d.opacity==2};
+    return {d.width,d.height,d.precision,d.ht,d.opacity==2,!d.palette.empty()};
 }
 std::pair<unsigned,unsigned> j2k_size(View b){
     auto info=j2k_info(b);

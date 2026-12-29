@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.8/ClassicPhotoViewer-1.5.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.9/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.9/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.9/ClassicPhotoViewer-1.5.9-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,13 +39,13 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **250 extensions** for opening files and requesting thumbnails. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
+The [format registry](src/format_registry.hpp) lists **257 extensions** for opening files, including companion data files. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
 
 ### What to expect
 
 - **Photos and animations.** Coverage depends on the codec profile, bit depth, frame dependencies and file integrity. The viewer can show complete rows from some damaged JPEG, PNG, TIFF and BigTIFF files. Some sequences yield only a poster or key frame. AV1 and camera frame support is for image inspection. The viewer does not provide general video playback.
 - **RAW and layered artwork.** Camera model and compression determine whether the viewer can develop the sensor image or use an embedded preview. RAW colours are approximate. Design files may display a saved composite or preview. Layer effects, fonts, masks and vector filters can differ from the authoring application.
-- **Documents and scientific data.** Page, slice and zoom support depends on the file layout. Comic books open as image pages. Medical images are for visual inspection only.
+- **Documents and scientific data.** Page, slice and zoom support depends on the file layout. Comic books open as image pages. Medical images are for visual inspection only. Leica LIF planes use the original channel order. Keep ICS 1.0 headers and uncompressed IDS data in the same local folder with the same base name. Shell thumbnails require a self-contained file. Calendar files are outside the image format support.
 - **Thumbnails.** The shell can use an embedded preview, a reduced decode, the first frame or the first page. It has stricter memory and work limits than the viewer, so some large files open without a shell thumbnail.
 
 ### Photos and web images
@@ -154,6 +154,9 @@ The document renderer supports selected embedded fonts, explicit Windows Cyrilli
 | DICOM and ACR-NEMA | `.dcm` `.dicom` `.ima` `.acr` |
 | NIfTI, Analyze, PDS and NRRD | `.nii` `.img` `.nrrd` |
 | MRC volumes and stacks | `.mrc` `.mrcs` `.map` |
+| Progressive Graphics File and WSQ grayscale | `.pgf` `.wsq` |
+| Image Cytometry Standard and Leica microscopy | `.ics` `.ids` `.lif` |
+| NITF raster segments | `.ntf` `.nitf` |
 | Nikon and Zeiss microscopy, Aperio slides | `.nd2` `.czi` `.lsm` `.svs` |
 | FITS, XISF and GeoTIFF | `.fits` `.fit` `.fts` `.xisf` `.geotiff` `.geotif` |
 | Netpbm, portable float maps and PGX | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` `.pgx` |
@@ -187,4 +190,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage63-1.5.8/docs/STAGE_63.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.9_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage64-1.5.9/docs/STAGE_64.md) · [License](LICENSE)

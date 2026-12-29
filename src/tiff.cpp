@@ -126,7 +126,23 @@ struct Directory {
             try{
                 auto bytes=r.at(data(e,e.count),std::min<std::uint64_t>(4096,e.count));
                 std::string_view desc(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+                if(desc.starts_with("\xef\xbb\xbf"))desc.remove_prefix(3);
+                desc.remove_prefix(std::min(desc.size(),desc.find_first_not_of(" \t\r\n")));
                 if(desc.starts_with("Aperio"))return "SVS";
+                // OME XML permits an arbitrary namespace prefix. Verify
+                // the root's namespace as well as the qualified name.
+                for(size_t at=0;(at=desc.find(":OME",at))!=desc.npos;at+=4){
+                    const auto lt=desc.rfind('<',at);
+                    if(lt==desc.npos||at<=lt+1||at-lt>64)continue;
+                    auto prefix=desc.substr(lt+1,at-lt-1);
+                    if(prefix.find_first_of(" \t\r\n:>/")!=prefix.npos)continue;
+                    const auto close=desc.find('>',at);
+                    const auto node=desc.substr(at,close-at);
+                    if(node.starts_with(":OME")&&node.size()>4&&
+                       std::string_view(" \t\r\n").find(node[4])!=node.npos&&
+                       node.find(std::string("xmlns:")+std::string(prefix)+"=")!=node.npos&&
+                       node.find("openmicroscopy.org/Schemas/OME/")!=node.npos)return "OME-TIFF";
+                }
                 for (std::string_view root:{"<OME","<OME:OME"}) {
                     auto at=desc.find(root);
                     if(at!=desc.npos && at+root.size()<desc.size() &&
@@ -272,6 +288,8 @@ std::vector<TiffPage> tiff_pages(TiffInput input,bool firstOnly,unsigned cap){
                 try {
                     auto bytes=r.at(d.data(e,e.count),std::min<std::uint64_t>(e.count,4096));
                     std::string_view desc(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+                    if(desc.starts_with("\xef\xbb\xbf"))desc.remove_prefix(3);
+                    desc.remove_prefix(std::min(desc.size(),desc.find_first_not_of(" \t\r\n")));
                     if(desc.starts_with("label ") || desc.find("\nlabel ")!=desc.npos ||
                        desc.starts_with("macro ") || desc.find("\nmacro ")!=desc.npos)continue;
                 } catch(const std::runtime_error&) {}

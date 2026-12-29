@@ -151,6 +151,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     bool rle = syntax == "1.2.840.10008.1.2.5";
     bool encapsulated=syntax=="1.2.840.10008.1.2.1.98";
     const bool frameDeflate=syntax=="1.2.840.10008.1.2.8.1";
+    const bool predictive=syntax=="1.2.840.10008.1.2.4.57"||syntax=="1.2.840.10008.1.2.4.70";
     const bool jpegXL=syntax=="1.2.840.10008.1.2.4.110"||syntax=="1.2.840.10008.1.2.4.111"||
                       syntax=="1.2.840.10008.1.2.4.112";
     bool compressed = frameDeflate || rle || encapsulated || syntax.starts_with("1.2.840.10008.1.2.4.");
@@ -432,7 +433,7 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     Scene s{{"DICOM", p.w, p.h}};
     s.pages = input.read ? 1 : p.count;
     const auto layout = photo == "RGB" ? JpegZeroBased::RGB : JpegZeroBased::YCbCr;
-    s.draw = [input, p, rle, layout, encapsulated, frameDeflate, jpegXL, bitFrame=width==1, frames = std::move(frames)](U i, U edge) {
+    s.draw = [input, p, rle, layout, encapsulated, frameDeflate, predictive, jpegXL, bitFrame=width==1, frames = std::move(frames)](U i, U edge) {
         V data, tmp;
         B b;
         const auto &parts=frames.at(i);
@@ -473,6 +474,19 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
                 for(U k=0;k<3;++k)im.pixels[j+k]^=255;
             return im;
         };
+        if(predictive&&p.channels==1&&p.bytes<=2&&p.precision&&!p.shift){
+            // Transfer syntax .57/.70 has SOF3 predictive samples rather
+            // than DCT coefficients. Keep them intact through VOI mapping.
+            if(!(b.size()&1)&&b.size()>=4&&(b.back()==0||b.back()==32)&&
+               b[b.size()-3]==255&&b[b.size()-2]==217)b=b.first(b.size()-1);
+            auto samples=cpv::raw::lossless_jpeg(b,p.w,p.h,p.precision,false,1);
+            check(samples.size()==Size(p.w)*p.h);
+            auto q=p;q.big=false;
+            if(q.bytes==2)return render(q,{reinterpret_cast<const uint8_t*>(samples.data()),samples.size()*2},edge);
+            V codes(samples.size());
+            for(size_t j=0;j<codes.size();++j)codes[j]=uint8_t(samples[j]);
+            return render(q,codes,edge);
+        }
         if(jpegXL){
             // Validate the complete codestream first. Only strip a single
             // DICOM padding byte when the complete fragment was rejected.

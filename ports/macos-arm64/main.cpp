@@ -195,7 +195,7 @@ Picture fit_animation(const Picture& src,FitSize size){
     CGContextRelease(ctx);
     return image?Picture(image,CGImageRelease):Picture{};
 }
-// On macOS 26 redrawing the view's backing store for each frame can
+// On Apple silicon redrawing the view's backing store for each frame can
 // synchronously wait for the preceding texture. Replace just the animated
 // layer, at the exact destination pixel dimensions, with implicit fades off.
 bool publish_animation(){
@@ -239,9 +239,7 @@ bool publish_animation(){
 }
 void redraw(){
     auto& s=ui();
-    if(__builtin_available(macOS 26.0,*)){
-        if(publish_animation())return;
-    }
+    if(publish_animation())return;
     if(s.motionLayer){
         auto tx=type("CATransaction");
         send(tx,"begin");
@@ -525,13 +523,11 @@ void prepare_next(){
     s.advancing=true;
     auto previous=s.ready.empty()?s.front.image:s.ready.back().image;
     FitSize fit;
-    if(__builtin_available(macOS 26.0,*)){
-        if(!s.turns&&!s.front.hdr&&s.front.animated){
-            Geometry g;
-            if(g.zoom<1.){
-                const auto r=g.image;
-                fit={unsigned(r.right-r.left),unsigned(r.bottom-r.top)};
-            }
+    if(!s.turns&&!s.front.hdr&&s.front.animated){
+        Geometry g;
+        if(g.zoom<1.){
+            const auto r=g.image;
+            fit={unsigned(r.right-r.left),unsigned(r.bottom-r.top)};
         }
     }
     post(s.worker,[m=s.media,ticket=s.request.load(),previous=std::move(previous),fit]()mutable{

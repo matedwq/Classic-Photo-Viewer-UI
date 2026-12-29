@@ -248,7 +248,12 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
     std::vector<Job> jobs;
     std::size_t pendingBytes=0, pendingPixels=0;
     auto flush=[&]{
-        heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?4:1,[&](std::size_t slot){
+#ifdef __APPLE__
+        const auto lanes=arm_decode_capacity();
+#else
+        constexpr unsigned lanes=4;
+#endif
+        heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?lanes:1,[&](std::size_t slot){
             auto& job=jobs[slot];
             auto& f=g.frames[job.index];
             expand_gif(f,job.data,job.minimum,job.flags,job.indexed,job.index!=0);

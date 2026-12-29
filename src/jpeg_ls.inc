@@ -221,6 +221,10 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
     byte ids[4]{};
     U sx[4]{},sy[4]{},mx=0,my=0;
     bool sampled=false;
+    // T.87 mapping specification and continuation segments. A single
+    // index component can directly describe grayscale, RGB or RGBA tuples.
+    struct Palette{U stride{};std::vector<byte> values;};
+    std::array<Palette,256> maps;
     OpaqueRows rows(o);
     size_t pos = 2;
     for (U marker = 0; marker < 4096; ++marker) {
@@ -258,6 +262,16 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
                 return;
 
         } else if (m == 248) {
+            if(s.size()>=3&&(s[0]==2||s[0]==3)){
+                check(s[1]&&s[2]&&s[2]<=4);
+                auto& map=maps[s[1]];
+                check(s[0]==2?!map.stride:map.stride==s[2]);
+                map.stride=s[2];
+                auto data=s.subspan(3);
+                check(data.size()<=65536*map.stride-map.values.size());
+                map.values.insert(map.values.end(),data.begin(),data.end());
+                continue;
+            }
             check(s.size() == 11 && s[0] == 1);
             for (U i = 0; i < 5; ++i)
                 params[i] = int(be(s, 1 + 2 * i, 2));
@@ -273,14 +287,18 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
             check((nc == 1 || nc == count) && s.size() == 4 + 2 * nc);
             U mode = s[2 * nc + 2];
             check(mode <= 2 && (mode == 0) == (nc == 1) && s.back() == 0);
-            if (!seen&&words.empty()) rows.start(!sampled&&nc == count && (count&1));
+            const auto table=s[2];
+            auto& map=maps[table];
+            if(table)check(!hp&&count==1&&!sampled&&words.empty()&&map.stride&&
+                           !map.values.empty()&&map.values.size()%map.stride==0);
+            if (!seen&&words.empty()) rows.start(!sampled&&nc==count&&(count&1)&&map.stride!=4);
             U channel[4]{};
             Plane p[4];
             for (U i = 0; i < nc; ++i) {
                 U c = 0;
                 while (c < count && ids[c] != s[1 + 2 * i])
                     ++c;
-                check(c < count && !(seen & (1u << c)) && !s[2 + 2 * i]);
+                check(c < count && !(seen & (1u << c)) && (!s[2+2*i]||count==1));
                 seen |= 1u << c;
                 channel[i] = c;
                 p[i].reset(w);
@@ -352,7 +370,15 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
                 }
                 byte *dst = rows.line(y);
                 for (U x = 1; x <= w; ++x, dst += 4) {
-                    if (hp) {
+                    if(table){
+                        auto code=U(p[0].line[x]);
+                        check(code<map.values.size()/map.stride);
+                        auto a=map.values.data()+code*map.stride;
+                        if(map.stride<3)dst[0]=dst[1]=dst[2]=map.stride==1?a[0]:
+                            byte((U(a[0])*256+a[1]+128)/257);
+                        else{dst[2]=a[0];dst[1]=a[1];dst[0]=a[2];}
+                        dst[3]=map.stride==4?a[3]:255;
+                    }else if (hp) {
                         int a = p[0].line[x], g = p[1].line[x], v = p[2].line[x], half = 1 << (depth - 1),
                             mask = scan.maxv;
                         if (hp == 3) {
@@ -378,7 +404,7 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
                     else
                         for (U i = 0; i < nc; ++i)
                             dst[channel[i] == 3 ? 3 : 2 - channel[i]] = scale(p[i].line[x], scan.maxv);
-                    if (count==1||count==3)
+                    if (!table&&(count==1||count==3))
                         dst[3] = 255;
                 }
                 rows.finish(y);

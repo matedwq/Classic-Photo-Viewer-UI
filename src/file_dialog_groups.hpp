@@ -26,7 +26,7 @@ inline constexpr wchar_t file_dialog_groups[] =
     L"Textures\0*.dds;*.ktx;*.ktx2;*.astc;*.pvr;*.pkm;*.vtf;*.blp;*.wal;*.wad;*.basis\0"
     L"Additional image formats\0*.qoir;*.sfw;*.sff;*.bpg;*.flif;*.jls;*.jpx;*.jpf;*.jpm;*.mj2;*.mjp2;*.jxs;*.wbmp;*.wbm;*.pict;*.pct;*.iff;*.ilbm;*.lbm;*.pcd;*.fpx;*.mac;*.macp;*.otb\0"
     L"Documents and comics\0*.pdf;*.djvu;*.djv;*.iw44;*.eps;*.epsf;*.ps;*.ai;*.xps;*.oxps;*.cbz;*.cbr;*.fb2\0"
-    L"Scientific and medical images\0*.dcm;*.acr;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.nd2;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0"
+    L"Scientific and medical images\0*.dcm;*.acr;*.dicom;*.ima;*.nii;*.img;*.nrrd;*.mrc;*.mrcs;*.map;*.czi;*.nd2;*.lif;*.ics;*.ids;*.ntf;*.nitf;*.wsq;*.pgf;*.svs;*.lsm;*.geotiff;*.geotif;*.nii.gz;*.hdr\0"
     L"Netpbm and float maps\0*.pbm;*.pgm;*.pgx;*.ppm;*.pnm;*.pam;*.pfm\0"
     L"Other raster images\0*.qoi;*.ff;*.sgi;*.rgb;*.rgba;*.bw;*.ras;*.sun;*.dib\0"
     L"FITS and XISF images\0*.fits;*.fit;*.fts;*.xisf\0"
