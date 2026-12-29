@@ -733,3 +733,18 @@ All 28 inputs are shown for each host. Values are means of the per-run statistic
 | GIF 800 x 600 | 0.77 → 0.80 (+4.9%) | 0.89 → 0.90 (+1.4%) | 0.06 → 0.07 | 7.567556 → 7.227783 (-4.5%) |
 | Animated WebP 1080p | 3.41 → 3.29 (-3.6%) | 4.14 → 4.07 (-1.7%) | 0.35 → 0.26 | 7.367937 → 7.614588 (+3.3%) |
 | APNG 1080p | 15.14 → 14.07 (-7.1%) | 16.49 → 16.26 (-1.3%) | 0.25 → 1.10 | 1.643491 → 1.778775 (+8.2%) |
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.5.6) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52487358179)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.5.5 and skipped the update from 1.5.6.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.5.6-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewer-1.5.6-Windows-ARM64-source.zip) | 1842643 | `431aaa1a641b2e8c1f097e8487d4eb9e0d2e9bf86b86a4d567c46cb51572f70c` |
+| [ClassicPhotoViewer-1.5.6-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewer-1.5.6-Windows-x64-AMD64-source.zip) | 1843628 | `b70b1871678cb94183b3e3d878c05433a7df1c95bd2eb37f54efcd77517eef1c` |
+| [ClassicPhotoViewer-1.5.6-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewer-1.5.6-macOS-Apple-silicon-arm64-source.zip) | 1692531 | `a29fa5f6574c3212371810f8e46a1ba61776b1f3a779128744620a0b5e1d1031` |
+| [ClassicPhotoViewer-1.5.6-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewer-1.5.6-macOS-Apple-silicon-arm64.pkg) | 6013029 | `36aaec11ddb3237add7c6b7d1eb25924fd593f932fa509f074daef9b6cbf6d68` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewerSetup-arm64.exe) | 13075456 | `6d65904b4000daada15c46d273f15bd41318dd2616d0017b4a8ecfa2468c37b7` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.6/ClassicPhotoViewerSetup.exe) | 13761536 | `15dac283e91d279b2aede20b1ceb8f57f8a4b0021f54cb2ee3be85c832f966fc` |
