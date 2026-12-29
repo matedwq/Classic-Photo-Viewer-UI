@@ -1,0 +1,58 @@
+name: Stage 60 extended macOS 26 animation timing
+on:
+  push:
+    branches: ['stage60-1.5.5']
+    paths: ['.github/workflows/stage60-clock.yml']
+permissions:
+  contents: read
+jobs:
+  clock:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - name: Build the same instrumented viewer entry point in two disposable checkouts
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^26\.' system.txt
+          sysctl machdep.cpu.brand_string | tee -a system.txt
+          for tree in new old; do
+            rev="$GITHUB_SHA"
+            if test "$tree" = old; then rev=3c754a55d45ba3419766eeefc67504e2cf55781b40e9d28e9b6b2274e1972676; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            dir="$tree/ports/macos-arm64"
+            mv "$dir/main.cpp" "$dir/viewer.cpp"
+            sed -i '' 's/s.front=std::move(next);/s.front=std::move(next);record_presentation(reset);/' "$dir/viewer.cpp"
+            grep -q 'record_presentation(reset);' "$dir/viewer.cpp"
+            cp new/tools/stage55_clock.cpp "$dir/main.cpp"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target ClassicPhotoViewer
+          done
+      - name: Compare frame order, pixels and deadlines across sixteen process pairs
+        run: |
+          set -euo pipefail
+          exe=out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          for block in 1 2 3 4; do
+            for tree in old new new old new old old new; do
+              "$tree/$exe" > step.txt
+              test "$(grep -c '^present ' step.txt)" -eq 72
+              grep '^present ' step.txt >> "frames-$tree.txt"
+              echo "$block $tree" >> order.txt
+            done
+          done
+          for tree in old new; do
+            test "$(wc -l < "frames-$tree.txt")" -eq 1152
+          done
+          diff <(cut -d' ' -f1-4 frames-old.txt) <(cut -d' ' -f1-4 frames-new.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: long-macos-26
+          path: |
+            system.txt
+            frames-*.txt
+            order.txt
+          if-no-files-found: error

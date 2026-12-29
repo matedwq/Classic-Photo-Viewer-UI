@@ -1,3 +1,4 @@
+#include "camera_tone.hpp"
 #include "jpeg.hpp"
 #include "tiff.hpp"
 #include "camera_codec.hpp"

@@ -270,8 +270,27 @@ Image radiance(B b, ProfessionalInfo &info, bool render, unsigned edge, Professi
 }
 // Only inspect APP segments before the first scan. Never mistake an EXIF
 // thumbnail, entropy bytes or a second photo in an MPO for a gain image.
+using PrimaryMatrix=std::array<std::array<double,3>,3>;
+// Columns map linear source components to linear sRGB. The inverse
+// expresses that common working space in the alternate image primaries.
+PrimaryMatrix inversePrimary(const PrimaryMatrix& m){
+    PrimaryMatrix inv{};
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
+        const unsigned a=(j+1)%3,b=(j+2)%3,c=(i+1)%3,d=(i+2)%3;
+        inv[i][j]=m[a][c]*m[b][d]-m[a][d]*m[b][c];
+    }
+    const double det=m[0][0]*inv[0][0]+m[0][1]*inv[1][0]+m[0][2]*inv[2][0];
+    require(std::isfinite(det)&&std::abs(det)>1e-6);
+    for(auto& col:inv)for(auto& v:col){
+        v/=det;
+        require(std::isfinite(v)&&std::abs(v)<128);
+    }
+    return inv;
+}
 struct Gain {
     B data;
+    bool alternateSpace=false;
+    PrimaryMatrix fromAlternate{},toAlternate{};
     Bytes icc;
     float minimum=0,maximum=0;
     bool reverse=false;
@@ -301,15 +320,67 @@ B app(B b,unsigned tag,Str prefix) {
 // ISO 18477 parts 6 and 7 profile C. Only the simple additive
 // configuration is invertible here. Refinements, custom matrices,
 // nonlinear residuals and unsupported boxes stay on the SDR path.
+// APP11 fragments of one box must be contiguous in sequence number,
+// even when packets from the colour and alpha streams are interleaved.
+struct XtLayer {
+    std::vector<B> segments;
+    unsigned remaining=0,id=0,total=0;
+    void add(unsigned size,unsigned instance,unsigned seq,B payload){
+        if(segments.empty()){
+            require(size>8&&size<=32u*1024*1024);
+            total=size;remaining=size-8;id=instance;
+        }
+        require(size==total&&instance==id&&seq==segments.size()+1&&!payload.empty()&&payload.size()<=remaining);
+        remaining-=unsigned(payload.size());
+        segments.push_back(payload);
+    }
+    JpegResidual decode(unsigned w,unsigned h)const{
+        if(segments.size()==1)return decode_jpeg_residual(segments.front(),w,h);
+        Bytes joined;
+        joined.reserve(total-8);
+        for(auto segment:segments)joined.insert(joined.end(),segment.begin(),segment.end());
+        return decode_jpeg_residual(joined,w,h);
+    }
+};
 struct Xt {
     B tone;
-    std::vector<B> segments;
+    XtLayer residual,alpha;
     bool floating=false;
 };
+// Part 9 straight opacity with a sequential eight-bit base. Require a
+// unit linear mapping. Matte, premultiplied and refined alpha require
+// different compositing or transforms and must not masquerade as this.
+void alphaSpec(B payload){
+    Reader specs{payload};
+    unsigned seen=0;
+    while(!specs.data.empty()){
+        const unsigned len=specs.u32();
+        auto key=specs.take(4);
+        require(len>=8);
+        auto data=specs.take(len-8);
+        unsigned flag=0;
+        if(match(key,"AMUL")){
+            require(data.size()==10&&data[0]==0x10&&std::all_of(data.begin()+1,data.end(),[](Byte v){return !v;}));
+            flag=1;
+        }else if(match(key,"OCON")){
+            require(data.size()==3&&data[0]==3&&word(data,1)==0x1000);
+            flag=2;
+        }else if(match(key,"CURV")){
+            require(data.size()==18&&word(data,0)==0x1510&&!dword(data,2)&&
+                    dword(data,6)==std::bit_cast<unsigned>(1.f/255)&&!dword(data,10)&&!dword(data,14));
+            flag=4;
+        }else if(match(key,"LDCT")){
+            require(data.size()==1&&!data[0]);
+            flag=8;
+        }else fail("JPEG XT alpha transform");
+        require(!(seen&flag));seen|=flag;
+    }
+    require(seen==15);
+}
 Xt readXt(B b){
     Xt xt;
     bool brand=false,configured=false;
-    unsigned remaining=0,id=0,total=0;
+    bool alphaBrand=false,alphaConfigured=false;
     for(Size p=2,n=0;p<b.size()&&n<2048;++n){
         unsigned marker=word(b,p);
         if(marker==0xffda||marker==0xffd9)break;
@@ -320,14 +391,9 @@ Xt readXt(B b){
         if(marker!=0xffeb||!match(v,"JP"))continue;
         auto seq=dword(v,4),size=dword(v,8);
         auto type=part(v,12,4),payload=v.subspan(16);
-        if(match(type,"RESI")){
-            if(xt.segments.empty()){
-                require(size>8&&size<=32u*1024*1024);
-                total=size;remaining=size-8;id=word(v,2);
-            }
-            require(size==total&&word(v,2)==id&&seq==xt.segments.size()+1&&!payload.empty()&&payload.size()<=remaining);
-            remaining-=unsigned(payload.size());
-            xt.segments.push_back(payload);
+        if(match(type,"RESI")||match(type,"ALFA")){
+            auto& layer=match(type,"RESI")?xt.residual:xt.alpha;
+            layer.add(size,word(v,2),seq,payload);
             continue;
         }
         require(seq==1&&size==8+payload.size());
@@ -337,6 +403,7 @@ Xt readXt(B b){
             for(Size i=8;i<payload.size();i+=4){
                 auto code=payload.subspan(i,4);
                 xt.floating|=match(code,"xrad");
+                alphaBrand|=match(code,"acfp");
                 integer|=match(code,"irfp");
             }
             require(integer!=xt.floating);
@@ -344,6 +411,10 @@ Xt readXt(B b){
         }else if(match(type,"TONE")){
             require(xt.tone.empty()&&payload.size()==513&&payload[0]==8);
             xt.tone=payload.subspan(1);
+        }else if(match(type,"ASPC")){
+            require(brand&&alphaBrand&&!alphaConfigured);
+            alphaSpec(payload);
+            alphaConfigured=true;
         }else if(match(type,"SPEC")){
             require(brand&&!configured);
             Reader specs{payload};
@@ -370,7 +441,8 @@ Xt readXt(B b){
             configured=true;
         }else require(match(type,"LCHK"));
     }
-    require(brand&&configured&&!xt.tone.empty()&&!xt.segments.empty()&&!remaining);
+    require(brand&&configured&&!xt.tone.empty()&&!xt.residual.segments.empty()&&!xt.residual.remaining);
+    require(alphaBrand==alphaConfigured&&alphaBrand==!xt.alpha.segments.empty()&&!xt.alpha.remaining);
     return xt;
 }
 Image xtImage(B b,const Xt& xt,ProfessionalView view){
@@ -378,13 +450,13 @@ Image xtImage(B b,const Xt& xt,ProfessionalView view){
     auto image=decode_jpeg(b);
     const Size area=Size(image.width)*image.height;
     require(area<=32ull*1024*1024);
-    Bytes joined;
-    B data=xt.segments.front();
-    if(xt.segments.size()>1){
-        for(auto segment:xt.segments)joined.insert(joined.end(),segment.begin(),segment.end());
-        data=joined;
+    const auto layer=xt.residual.decode(image.width,image.height);
+    require(layer.channels==1||layer.channels==3);
+    JpegResidual opacity;
+    if(!xt.alpha.segments.empty()){
+        opacity=xt.alpha.decode(image.width,image.height);
+        require(opacity.precision==8&&opacity.channels==1);
     }
-    const auto layer=decode_jpeg_residual(data,image.width,image.height);
     const int middle=1<<(layer.precision-1),scale=1<<(16-layer.precision);
     std::array<int,256> tone{};
     for(unsigned i=0;i<256;++i)tone[i]=int(word(xt.tone,2*i));
@@ -403,7 +475,8 @@ Image xtImage(B b,const Xt& xt,ProfessionalView view){
                 if(bits<1024)return bits*0x1p-24f;
                 return std::bit_cast<float>((bits<<13)+(112u<<23));
             };
-            display.store(p,channel(p[2],91881*v),channel(p[1],-22554*u-46802*v),channel(p[0],116130*u));
+            float alpha=opacity.codes.empty()?1.f:opacity.codes[i]/255.f;
+            display.store(p,channel(p[2],91881*v),channel(p[1],-22554*u-46802*v),channel(p[0],116130*u),alpha);
         }
     });
     return image;
@@ -416,9 +489,20 @@ Gain parseGain(Gain g,B iso,B xmp){
         r.u16();
         unsigned flags=r.byte();
         require(!(flags&63));
-        // A scalar gain commutes with a primary transform. Separate
-        // channel gains need an explicit base-space declaration.
-        require(!(flags&128) || (flags&64));
+        // ISO 21496-1 can request application in the alternate colour
+        // space. The gain image ICC defines its primaries, not a transfer
+        // to be applied to the gain codes. Never guess an inverse CLUT.
+        if(!(flags&64)){
+            const auto alternate=jpeg_profile(g.data);
+            if(!alternate.empty()){
+                auto profile=std::make_unique<MatrixIcc>();
+                read_matrix_icc(*profile,alternate,false);
+                require(!profile->lut);
+                g.fromAlternate=profile->columns;
+                g.toAlternate=inversePrimary(profile->columns);
+                g.alternateSpace=true;
+            }else require(!(flags&128));
+        }
         auto rational=[&](bool sign){
             unsigned a=r.u32(),d=r.u32();
             require(d!=0);
@@ -652,6 +736,13 @@ Image gainImage(B b,ProfessionalView view) {
         return Sample{unsigned(v),std::min(unsigned(v)+1,m-1),float(v-unsigned(v))};
     };
     const float weight=g.weight(view.linear||view.shoulder?view.headroom:1.f);
+    const bool alternate=g.alternateSpace&&weight!=0;
+    PrimaryMatrix toGain{};
+    if(alternate){
+        for(unsigned c=0;c<3;++c)for(unsigned j=0;j<3;++j)for(unsigned i=0;i<3;++i)
+            toGain[c][j]+=matrix[c][i]*g.toAlternate[i][j];
+        matrix=g.fromAlternate;
+    }
     const bool direct=weight!=0&&gain.width==src.width&&gain.height==src.height&&!phone;
     std::vector<Sample> columns(weight==0||direct?0:src.width);
     for(unsigned x=0;x<columns.size();++x)columns[x]=sample(x,src.width,gain.width);
@@ -682,7 +773,9 @@ Image gainImage(B b,ProfessionalView view) {
         for(unsigned x=0;x<src.width;++x){
             auto u=columns.empty()?Sample{}:columns[x];
             auto p=src.pixels.data()+4*(Size(y)*src.width+x);
-            float rgb[3]{};
+            float rgb[3]{},base[3]{};
+            if(alternate)for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)
+                base[j]+=float(toGain[i][j])*transfer[i][p[2-i]];
             float factor=1;
             for(unsigned c=0;c<3;++c){
                 auto line=[&](unsigned row){
@@ -697,7 +790,8 @@ Image gainImage(B b,ProfessionalView view) {
                     if(direct)factor=factors[c][gain.pixels[4*(Size(y)*src.width+x)+2-c]];
                     else factor=multiplier(c,std::lerp(line(v.lo),line(v.hi),v.f)/maximum);
                 }
-                float value=weight==0?transfer[c][p[2-c]]:(transfer[c][p[2-c]]+k.base)*factor-k.alternate;
+                const auto initial=alternate?base[c]:transfer[c][p[2-c]];
+                float value=weight==0?initial:(initial+k.base)*factor-k.alternate;
                 for(unsigned j=0;j<3;++j)rgb[j]+=float(matrix[c][j])*value;
             }
             display.store(p,rgb[0],rgb[1],rgb[2]);

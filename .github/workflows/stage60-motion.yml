@@ -1,4 +1,4 @@
-name: Stage 60 animation preparation and presentation
+name: Stage 60 final frame preparation and presentation
 on:
   push:
     branches: ['stage60-1.5.5']
@@ -52,7 +52,7 @@ jobs:
           for tree in old . . old; do
             i=$((i+1))
             for probe in motion60 view60; do
-              "$tree/$dir/$probe" 11 > "trials/$probe-$i.txt"
+              "$tree/$dir/$probe" 17 > "trials/$probe-$i.txt"
               awk '{print $1,$2,$3}' "trials/$probe-$i.txt" > "$probe-$i.chk"
               diff "$probe-1.chk" "$probe-$i.chk"
             done

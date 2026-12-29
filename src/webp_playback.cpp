@@ -30,7 +30,7 @@ void WebpPlayback::show(std::size_t index){
     if(!canvas_){
         if(f.image.pixels.empty()){
             if(direct_)expanded_.width=0;
-            else f.rows.expand(expanded_);
+            else f.rows.expand(expanded_,compact_rows());
         }
         return;
     }

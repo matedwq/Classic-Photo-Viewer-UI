@@ -150,6 +150,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
         unsigned n,d;
         // One unaligned read covers both short codes and their extra bits
         // (7 + 9 + 5 + 9 + 13 <= 64). Commit only complete tokens.
+        const auto startBit=r.p;
         const auto byte=r.p/8;
         std::uint64_t bits=0;
         if(byte+8<=r.b.size()){
@@ -210,6 +211,20 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             n=lb[s-257]+r.get(le[s-257]);
             d=dist.read(r);if(d>=30)bad();
             d=db[d]+r.get(de[d]);
+        }
+        // Coalesce identical complete length/distance tokens. The same
+        // distance still points at the same periodic history after each
+        // copy. Only inspect the 56 bits guaranteed in this block window.
+        if(n==258&&byte+8<=r.b.size()&&!decode_policy.scalar){
+            const unsigned span=unsigned(r.p-startBit);
+            if(span&&span<=28){
+                const auto mismatch=(bits^(bits>>span))|(std::uint64_t{1}<<(56-span));
+                const unsigned copies=std::countr_zero(mismatch)/span;
+                if(copies&&std::size_t(258)*(copies+1)<=expected-out.size()){
+                    r.p+=span*copies;
+                    n+=258*copies;
+                }
+            }
         }
         if(d>window||d>out.size()||n>expected-out.size())bad();
         if constexpr(std::is_same_v<Output,Bytes>){

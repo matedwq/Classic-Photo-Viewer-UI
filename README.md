@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.5.4 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.5.5 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.5.0
 
-[Stages 56–65](docs/ROADMAP_AFTER_1.5.0.md) cover 1.5.1 through 1.6.0. [Stage 56](docs/STAGE_56.md) covers animation playback, bounded memory, first display and thumbnails. [Stage 57](docs/STAGE_57.md) covers AVIF sequence playback, HEIC and JPEG XL, partial image recovery and performance on Apple silicon. [Stage 58](docs/STAGE_58.md) covers common raster formats, PNG panorama detail, diagnostics and macOS 26 animation timing. [Stage 59](docs/STAGE_59.md) covers full sensor development, Sony Pixel Shift ARQ, additional DNG profiles and seekable thumbnails.
+[Stages 56–65](docs/ROADMAP_AFTER_1.5.0.md) cover 1.5.1 through 1.6.0. [Stage 60](docs/STAGE_60.md) covers camera colour, HDR and animation. [Stage 56](docs/STAGE_56.md) covers animation playback, bounded memory, first display and thumbnails. [Stage 57](docs/STAGE_57.md) covers AVIF sequence playback, HEIC and JPEG XL, partial image recovery and performance on Apple silicon. [Stage 58](docs/STAGE_58.md) covers common raster formats, PNG panorama detail, diagnostics and macOS 26 animation timing. [Stage 59](docs/STAGE_59.md) covers full sensor development, Sony Pixel Shift ARQ, additional DNG profiles and seekable thumbnails.
 
 ## Roadmap after 1.4.0
 
@@ -17,7 +17,7 @@ This branch keeps the full development tree for 1.5.4 and the roadmap for subseq
 ## Continue development
 
 1. Start a dedicated branch for each stage from this archive, for example `git switch -c stage60-1.5.5 origin/archive`. Keep each completed stage branch. Use a Git client with SHA-256 repository support.
-2. Read the [current roadmap](docs/ROADMAP_AFTER_1.5.0.md), [1.5.4 qualification report](docs/STAGE_59.md) and [build instructions](docs/RELEASE_1.5.4_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
+2. Read the [current roadmap](docs/ROADMAP_AFTER_1.5.0.md), [1.5.5 qualification report](docs/STAGE_60.md) and [build instructions](docs/RELEASE_1.5.5_README.md#build-the-self-contained-source). The [previous roadmap](docs/ROADMAP_AFTER_1.0.0.md) and [1.0.0 format audit](docs/FORMAT_AUDIT_1.0.0.md) describe earlier snapshots.
 3. Keep the application and codecs in native C++23. The shared code lives in `src`, CPU-specific paths in `src/arch` and platform integration in `ports`. Keep reference decoders and test dependencies outside the shipping targets.
 4. Configure a native build with tests enabled. Use the corresponding native generator and architecture from the build instructions. The example below runs the portable suite on a Linux development machine.
 

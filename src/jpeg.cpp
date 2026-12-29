@@ -1278,7 +1278,14 @@ struct Decoder {
             });
             return out;
         }
-        for(unsigned y=0;y<outh;++y)for(unsigned x=outw;x--;){
+        // CMYK and YCCK are independent by row. Walk backwards within
+        // a row to preserve a shared first plane until its final read.
+        auto renderRows=[&](unsigned first,unsigned last){
+            for(unsigned y=first;y<last;++y){
+#ifdef CPV_PIXEL_OPS
+                std::uint32_t previous=0;
+#endif
+                for(unsigned x=outw;x--;){
                     auto* d=out.pixels.data()+(std::size_t(y)*outw+x)*4;
                     auto a=shared?out.pixels[std::size_t(y)*outw*4+x]:at(comp[0],x,y);
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
@@ -1287,6 +1294,15 @@ struct Decoder {
                         if(blp){d[0]=a;d[1]=b;d[2]=z;d[3]=k;continue;}
 #ifdef CPV_PIXEL_OPS
                         if(ink){
+                            // A run of identical source inks uses the exact
+                            // same profile lookup, including the black plane.
+                            const auto code=std::uint32_t(a)|(std::uint32_t(b)<<8)|
+                                (std::uint32_t(z)<<16)|(std::uint32_t(k)<<24);
+                            if(x+1<outw&&code==previous&&!decode_policy.scalar){
+                                std::memcpy(d,d+4,4);
+                                continue;
+                            }
+                            previous=code;
                             if(!tiff&&adobe==2){
                                 const int cb=int(b)-128,cr=int(z)-128;
                                 ink.store(d,sample(a+1.402*cr)/255.,sample(a-.344136*cb-.714136*cr)/255.,
@@ -1323,7 +1339,11 @@ struct Decoder {
                         d[0]=z;d[1]=b;d[2]=a; // RGB, YCbCr handled above
                     }
                     d[3]=255;
-        }
+                }
+            }
+        };
+        if(ncomp==4&&!blp&&!decode_policy.scalar)raw::rows(outh,outw,renderRows);
+        else renderRows(0,outh);
         return out;
     }
     void loadTiffTables(View data){

@@ -39,9 +39,10 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         });
     auto decode=[&](std::size_t i){
         const auto& f=parsed.frames[i];
-        out.frames[i]={decode_webp_frame(bytes,f),f.x,f.y,f.duration_ms,
-                       f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
-        if(compact&&i)out.frames[i].rows.pack(out.frames[i].image);
+        auto& frame=out.frames[i];
+        frame={{},f.x,f.y,f.duration_ms,f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+        frame.image=decode_webp_frame(bytes,f,compact&&i?&frame.rows:nullptr);
+        if(compact&&i&&!frame.image.pixels.empty())frame.rows.pack(frame.image);
     };
     if(parsed.partial){
         // The last complete ANMF range may itself contain damaged entropy.

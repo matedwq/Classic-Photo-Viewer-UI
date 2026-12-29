@@ -179,6 +179,20 @@ struct DC25 {
             after+=residual(patches[i],correction);
         }
         if(after>=before*.995||after>30*2400)return;
+        camera_tone::Curves response;
+        const bool refine=camera_tone::refine(response,[&](bool check,auto accept){
+            for(unsigned i=0;i<patches.size();++i)if(held(i)==check){
+                const auto& p=patches[i];
+                for(unsigned k=0;k<3;++k){
+                    double v=p.input[k];
+                    for(unsigned a=0;a<4;++a)v+=p.input[a]*correction[k][a];
+                    accept(k,std::clamp(v,0.,255.),p.target[k]);
+                }
+            }
+        });
+        std::uint8_t tone[3][256];
+        for(unsigned k=0;k<3;++k)for(unsigned i=0;i<256;++i)
+            tone[k][i]=std::uint8_t(refine?std::lround(response[k](i)):i);
         // Tabulate contributions once. No per-pixel matrix solve or
         // intermediate full-size image, and alpha remains untouched.
         int table[3][3][256];
@@ -191,7 +205,7 @@ struct DC25 {
             const auto b=p[0],g=p[1],r=p[2];
             for(unsigned k=0;k<3;++k){
                 const auto sum=bias[k]+table[k][0][b]+table[k][1][g]+table[k][2][r];
-                p[k]=std::uint8_t(std::clamp(p[k]+(sum>>12),0,255));
+                p[k]=tone[k][std::clamp(p[k]+(sum>>12),0,255)];
             }
         }
     }
