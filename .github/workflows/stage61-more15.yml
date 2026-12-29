@@ -1,4 +1,4 @@
-name: Stage 61 paired macOS 15 throughput check
+name: Stage 61 additional four paired macOS 15 measurements
 on:
   push:
     branches: ['stage61-1.5.6']
