@@ -1,4 +1,4 @@
-# Include the host icon compiler in the deployment-target check.
+# Run navigation checks against the final 1.5.4 build.
 name: Stage 59 Large folder selection
 on:
   push:
