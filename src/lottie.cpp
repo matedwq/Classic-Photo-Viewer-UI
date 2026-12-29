@@ -1,5 +1,7 @@
 #include "read_number.hpp"
 #include "deflate.hpp"
+#include "document_zip.hpp"
+#include <bit>
 #include "scene.hpp"
 #include "svg.hpp"
 #include <algorithm>
@@ -571,8 +573,29 @@ struct Renderer {
                         "' flood-color='"+hex(c.get(),c.get(1),c.get(2))+"' flood-opacity='"+
                         num(std::clamp(param(1).get()/255.,0.,1.))+"' stdDeviation='"+
                         num(std::clamp(param(4).get()*.5,0.,64.))+"'/>";
+                }else if(effect["ty"].n==20||effect["mn"].str=="ADBE Tint"){
+                    // Map Rec.709 luminance to the two selected colours.
+                    // The effect amount interpolates with the input RGB.
+                    auto dark=param(0),light=param(1);
+                    const double mix=std::clamp(param(2).get(0,100)/100.,0.,1.);
+                    if(!mix)continue;
+                    constexpr double luma[]{.2126,.7152,.0722};
+                    filters+="<feColorMatrix values='";
+                    for(unsigned c=0;c<3;++c){
+                        double base=dark.get(c);
+                        double scale=(light.get(c,1)-base)*mix;
+                        for(unsigned k=0;k<3;++k)filters+=num(scale*luma[k]+(k==c?1-mix:0))+" ";
+                        filters+="0 "+num(base*mix)+" ";
+                    }
+                    filters+="0 0 0 1 0'/>";
+                }else if(effect["ty"].n==21||effect["mn"].str=="ADBE Fill"){
+                    const auto colour=param(2);
+                    const auto alpha=std::clamp(param(6).get(0,1),0.,1.);
+                    filters+="<feColorMatrix values='";
+                    for(unsigned c=0;c<3;++c)filters+="0 0 0 0 "+num(colour.get(c))+" ";
+                    filters+="0 0 0 "+num(alpha)+" 0'/>";
                 }else continue;
-                require(++primitives<=16);
+                require(filters.size()<=32768&&++primitives<=16);
             }
             if(!filters.empty()){
                 auto id="fx"+num(++serial);
@@ -783,4 +806,5 @@ Scene lottie(B b, S kind) {
     }
     return s;
 }
+#include "svga.inc"
 } // namespace cpv::scene

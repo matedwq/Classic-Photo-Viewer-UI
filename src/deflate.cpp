@@ -530,7 +530,8 @@ struct RowFlight {
 };
 #endif
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
-                       [[maybe_unused]] bool allowWorker){
+                       [[maybe_unused]] bool allowWorker,bool* identicalToPrevious){
+    if(identicalToPrevious)*identicalToPrevious=false;
     if(!stride||stride>1024*1024||!rows||rows>513u*1024*1024/stride||!row)bad();
     struct Sink{
         const std::function<void(View)>& emit;
@@ -541,12 +542,13 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
         unsigned priorA=1,priorB=0;
+        bool* identical{};
 #ifdef CPV_PNG_PIPELINE
         std::size_t first=0;
         std::optional<RowFlight> flight;
 #endif
-        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker)
-            :emit(fn),stride(width),end(width){
+        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker,bool* same)
+            :emit(fn),stride(width),end(width),identical(same){
 #ifdef CPV_PNG_PIPELINE
             if(worker&&!decode_policy.scalar&&!decode_policy.serial&&total>=(8u<<20)&&width<=65536){
                 flight.emplace(fn,width);
@@ -558,7 +560,9 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 flight.reset();
             }
 #endif
-            buffer.resize(std::min(total,width+131072));
+            // Wide APNG scanlines reuse this allocation for the full
+            // frame. Amortize the 32 KiB history move across more rows.
+            buffer.resize(std::min(total,width+(same&&total>=(4u<<20)?393216:131072)));
         }
         std::size_t size()const{return count;}
         void advance(std::size_t n){
@@ -580,8 +584,10 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // in the starting A. Compare every byte, including the filter.
             // Compaction always preserves 32768 bytes of history.
             const auto startA=a,startB=b;
-            if(stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
-               !std::memcmp(line.data(),line.data()-stride,stride)){
+            const bool same=stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
+                            !std::memcmp(line.data(),line.data()-stride,stride);
+            if(identical)*identical=same;
+            if(same){
                 constexpr unsigned mod=65521;
                 const auto delta=(a+mod-priorA)%mod;
                 b=(b+b+mod-priorB+unsigned(stride)*delta)%mod;
@@ -620,10 +626,10 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 auto* dst=buffer.data()+pos;
                 if(distance>=16){
                     unsigned i=0;
-                    for(;i+64<=n;i+=64){
-                        for(unsigned j=0;j<64;j+=16)
-                            vst1q_u8(dst+i+j,vld1q_u8(dst+i+j-distance));
-                    }
+                    // A 64-byte match can issue all four loads together
+                    // when none of them depends on this group's stores.
+                    if(distance>=64)
+                        for(;i+64<=n;i+=64)std::memcpy(dst+i,dst+i-distance,64);
                     for(;i<n;i+=16)vst1q_u8(dst+i,vld1q_u8(dst+i-distance));
                     advance(n);
                     return;
@@ -731,7 +737,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
 #endif
             return ((b%65521)<<16)|(a%65521);
         }
-    } sink{row,stride,stride*rows,allowWorker};
+    } sink{row,stride,stride*rows,allowWorker&&!identicalToPrevious,identicalToPrevious};
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}

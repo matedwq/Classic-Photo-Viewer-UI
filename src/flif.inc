@@ -622,9 +622,19 @@ void read(B file, Output &o, Scene *movie = nullptr) {
     // Keep only the first frame for thumbnail conversion. Reuse
     // the consumed predictor planes for the planar checksum pass.
     std::vector<Image> images;
-    if (movie)
+    std::vector<unsigned> index;
+    if (movie){
         images.reserve(frames);
+        index.reserve(frames);
+    }
     for (U f = 0; f < (movie ? frames : 1u); ++f) {
+        // Transform 10 names an already decoded frame. Resolve chains once,
+        // without losing the independent delay at each position.
+        if(f&&duplicate[f]>=0){
+            index.push_back(index.at(unsigned(duplicate[f])));
+            continue;
+        }
+        if(movie)index.push_back(unsigned(images.size()));
         const auto base = size_t(f) * w * h;
         Output temp{o.info, {}, true, o.edge};
         auto &out = f ? temp : o;
@@ -708,7 +718,15 @@ void read(B file, Output &o, Scene *movie = nullptr) {
     }
     if (movie) {
         auto surfaces = std::make_shared<const std::vector<Image>>(std::move(images));
-        movie->draw = [surfaces](U i, U) { return surfaces->at(i); };
+        auto order=std::make_shared<const std::vector<unsigned>>(std::move(index));
+        movie->draw = [surfaces,order](U i, U) { return surfaces->at(order->at(i)); };
+        movie->present=[surfaces,order,last=~0u](unsigned i,Image& out)mutable{
+            auto which=order->at(i);
+            if(last==which&&!out.pixels.empty())return false;
+            out=surfaces->at(which);
+            last=which;
+            return true;
+        };
     }
 }
 Scene sequence(B b) {

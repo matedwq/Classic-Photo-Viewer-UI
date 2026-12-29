@@ -132,7 +132,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     // Align batches with the available performance cores on Apple silicon.
     // Compressed data, retained bytes and the per-frame cap remain bounded.
 #ifdef __APPLE__
-    const unsigned lanes=std::min(4u,arm_decode_capacity());
+    const unsigned lanes=arm_decode_capacity();
 #else
     constexpr unsigned lanes=4;
 #endif
@@ -176,7 +176,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
             result.frames.push_back(std::move(frame));active=false;
             // Leave a batch together for load balancing when all frame
             // payloads are borrowed. Keep a fixed ceiling on queued jobs.
-            if(jobs.size()>=lanes*4&&(!compact||result.frames.size()!=declared))flush();
+            if(jobs.size()>=std::min(lanes*4u,16u)&&(!compact||result.frames.size()!=declared))flush();
             return true;
         }
         return false;

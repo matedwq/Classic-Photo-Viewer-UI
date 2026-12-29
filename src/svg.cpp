@@ -1696,15 +1696,30 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Su
         }else if(tag=="feComposite" || tag=="feBlend"){
             auto op=a.get("operator","over");
             auto mode=a.get("mode","normal");
-            need(mode=="normal"||mode=="multiply"||mode=="screen"||mode=="darken"||mode=="lighten");
+            need(mode=="normal"||mode=="multiply"||mode=="screen"||mode=="darken"||mode=="lighten"||
+                 mode=="overlay"||mode=="hard-light"||mode=="soft-light"||mode=="difference"||
+                 mode=="exclusion"||mode=="color-dodge"||mode=="color-burn");
             auto &second=input(a.get("in2","SourceGraphic"));
             if(mode!="normal"){
                 for(size_t j=0;j<size;j+=4){
                     unsigned alpha=second[j+3];
                     for(unsigned k=0;k<3;++k){
                         unsigned a=result[j+k],b=second[j+k];
-                        unsigned c=mode=="multiply"?(a*b+127)/255:mode=="screen"?255-((255-a)*(255-b)+127)/255:
-                            mode=="darken"?std::min(a,b):std::max(a,b);
+                        unsigned c;
+                        if(mode=="multiply")c=(a*b+127)/255;
+                        else if(mode=="screen")c=255-((255-a)*(255-b)+127)/255;
+                        else if(mode=="darken")c=std::min(a,b);
+                        else if(mode=="lighten")c=std::max(a,b);
+                        else if(mode=="difference")c=std::max(a,b)-std::min(a,b);
+                        else if(mode=="exclusion")c=a+b-(2*a*b+127)/255;
+                        else if(mode=="color-dodge")c=!b?0:a==255?255:std::min(255u,(255*b+(255-a)/2)/(255-a));
+                        else if(mode=="color-burn")c=b==255?255:!a?0:255-std::min(255u,(255*(255-b)+a/2)/a);
+                        else if(mode=="soft-light"){
+                            double x=a/255.,y=b/255.;
+                            double d=y<=.25?((16*y-12)*y+4)*y:std::sqrt(y);
+                            c=unsigned(255*std::clamp(y+(2*x-1)*(x<=.5?y*(1-y):d-y),0.,1.)+.5);
+                        }else c=(mode=="overlay"?b:a)<128?(2*a*b+127)/255:
+                            255-(2*(255-a)*(255-b)+127)/255;
                         result[j+k]=Byte(((255-alpha)*a+alpha*c+127)/255);
                     }
                 }
@@ -2352,7 +2367,7 @@ struct Timeline {
     double ms{};
     S css;
     bool active{};
-    std::string animatedFill,animatedStroke;
+    std::string animatedFill,animatedStroke,animatedGeometry;
     double unchangedUntil=1.e18;
     Point viewOffset{},viewExtent{};
     unsigned links{};
@@ -2413,28 +2428,79 @@ struct Timeline {
     void apply(Attributes& a,S tag,S& children,bool leaf,Matrix& transform,unsigned& vertices,
                const Definitions& defs,const char* parent){
         if(!css.empty()){
+            // Only local, declarative keyframes. Ignore unsupported
+            // properties rather than walking into the next @keyframes.
             auto action=a.get("animation");
-            if(!action.empty()){
-                unchangedUntil=0;
-                auto id=until(action," ");trim(action);
-                double duration=clock_ms(until(action," "));
+            auto id=a.get("animation-name"),length=a.get("animation-duration");
+            auto iterations=a.get("animation-iteration-count");
+            auto direction=a.get("animation-direction");
+            auto delay=a.get("animation-delay");
+            while(!action.empty()){
+                auto token=action.substr(0,action.find_first_of(space));
+                action=clean(action.substr(token.size()));
+                if(token.empty())continue;
+                if(token=="reverse"||token=="alternate"||token=="alternate-reverse"||token=="normal")direction=token;
+                else if(token=="infinite")iterations=token;
+                else if(S("0123456789.+-").find(token.front())!=S::npos){
+                    if(token.ends_with("s"))(length.empty()?length:delay)=token;
+                    else iterations=token;
+                }else if(token!="linear"&&!token.starts_with("ease")&&token!="both"&&token!="forwards"&&
+                         token!="backwards"&&token!="running"&&token!="paused"&&token!="none")id=token;
+            }
+            if(!id.empty()&&!length.empty()){
                 auto key=css.find("@keyframes "+std::string(id));
                 if(key!=S::npos){
-                    auto start=css.substr(key);
-                    auto angle=[&](){
-                        until(start,"rotate(");
-                        auto degrees=until(start,"deg)");
-                        return number(degrees);
-                    };
-                    auto from=angle(),to=angle();
-                    auto [x,y]=transform_origin(a.get("transform-origin"),viewOffset,viewExtent);
-                    double t=ms/duration;
-                    t=action.find("infinite")!=S::npos?t-std::floor(t):std::min(1.,t);
-                    double r=(from+t*(to-from))*pi/180;
-                    transform.append({1,0,0,1,x,y});
-                    transform.append({std::cos(r),std::sin(r),-std::sin(r),std::cos(r)});
-                    transform.append({1,0,0,1,-x,-y});
-                    active|=action.find("infinite")!=S::npos || ms<duration;
+                    auto block=clean(css.substr(key+11+id.size()));
+                    if(take(block,"{")){
+                        unchangedUntil=0;
+                        const double duration=clock_ms(length);
+                        double elapsed=(ms-(delay.empty()?0:clock_ms(delay,true)))/duration;
+                        double repeat=iterations=="infinite"?1e18:iterations.empty()?1:number(iterations);
+                        need(repeat>=0);
+                        active|=elapsed<repeat;
+                        const double progress=std::clamp(elapsed,0.,repeat);
+                        double turn=std::floor(progress);
+                        if(progress>0&&progress==repeat&&turn==progress)--turn;
+                        double t=progress-turn;
+                        if((direction=="reverse"||direction=="alternate-reverse")!=
+                           (direction.starts_with("alternate")&&std::fmod(turn,2.)==1))t=1-t;
+                        Attributes first,last;
+                        double lo=-1,hi=2;
+                        for(unsigned n=0;;++n){
+                            trim(block);
+                            if(take(block,"}"))break;
+                            need(n<128);
+                            auto step=clean(until(block,"{")),values=clean(until(block,"}"));
+                            double point;
+                            if(step=="from")point=0;
+                            else if(step=="to")point=1;
+                            else if(step.ends_with("%")&&step.find(',')==S::npos)point=number(step)/100;
+                            else continue;
+                            Attributes fields;
+                            fields.add("style",values);fields.style();
+                            if(point<=t&&point>lo){first=fields;lo=point;}
+                            if(point>=t&&point<hi){last=fields;hi=point;}
+                        }
+                        if(lo<0){first=last;lo=hi;}
+                        if(hi>1){last=first;hi=lo;}
+                        const double f=hi>lo?(t-lo)/(hi-lo):0;
+                        for(auto property:{"opacity","stroke-opacity","fill-opacity","stroke-width","stroke-dashoffset"})
+                            if(!first.get(property).empty()&&!last.get(property).empty())
+                                a.numeric.emplace_back(property,std::lerp(first.value(property),last.value(property),f));
+                        auto from=first.get("transform"),to=last.get("transform");
+                        if(take(from,"rotate(")&&take(to,"rotate(")){
+                            auto angle=[](S s){
+                                auto v=number(s);
+                                need(s=="deg)"||s==")");
+                                return v;
+                            };
+                            auto [x,y]=transform_origin(a.get("transform-origin"),viewOffset,viewExtent);
+                            double r=std::lerp(angle(from),angle(to),f)*pi/180;
+                            transform.append({1,0,0,1,x,y});
+                            transform.append({std::cos(r),std::sin(r),-std::sin(r),std::cos(r)});
+                            transform.append({1,0,0,1,-x,-y});
+                        }
+                    }
                 }
             }
         }
@@ -2638,6 +2704,39 @@ struct Timeline {
                         auto v=unsigned(std::lerp(double(l[ch]),double(r[ch]),phase)+.5);
                         out+="0123456789abcdef"[v/16];out+="0123456789abcdef"[v%16];
                     }
+                    continue;
+                }
+                if(key=="d"||key=="points"){
+                    // Interpolate only matching command lists. Arc flags
+                    // select a branch, so they must stay discrete.
+                    auto [lhs,rhs]=endpoints(a.get(key));
+                    hold(discrete||lhs==rhs);
+                    if(phase==0||phase==1||lhs==rhs){a.add(key,phase==1?rhs:lhs);continue;}
+                    need(animatedGeometry.empty()&&!lhs.empty());
+                    auto command=[](S v){return !v.empty()&&S("MmZzLlHhVvCcSsQqTtAa").find(v.front())!=S::npos;};
+                    char verb=0;
+                    unsigned column=0;
+                    trim(lhs);trim(rhs);
+                    while(!lhs.empty()&&!rhs.empty()){
+                        need(animatedGeometry.size()<512u*1024);
+                        if(command(lhs)||command(rhs)){
+                            need(lhs[0]==rhs[0]&&key=="d");
+                            verb=lhs[0];column=0;
+                            animatedGeometry+=verb;
+                            lhs.remove_prefix(1);rhs.remove_prefix(1);
+                            trim(lhs);trim(rhs);
+                            continue;
+                        }
+                        double l=number(lhs),r=number(rhs);
+                        bool flag=(verb=='a'||verb=='A')&&(column%7==3||column%7==4);
+                        char text[48];
+                        auto result=std::to_chars(text,text+48,flag?(phase<.5?l:r):std::lerp(l,r,phase));
+                        need(result.ec==std::errc{});
+                        animatedGeometry.append(text,result.ptr);
+                        animatedGeometry+=' ';++column;
+                    }
+                    need(lhs.empty()&&rhs.empty());
+                    a.add(key,animatedGeometry);
                     continue;
                 }
                 if(key=="stroke-dasharray"){
@@ -3043,7 +3142,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             need(tag != "svg");
             style = stack.back().style;
         }
-        timeline.animatedFill.clear();timeline.animatedStroke.clear();
+        timeline.animatedFill.clear();timeline.animatedStroke.clear();timeline.animatedGeometry.clear();
         timeline.apply(a,tag,input,leaf,style.matrix,vertices,defs,start.data());
         if(!timeline.animatedFill.empty())a.add("fill",timeline.animatedFill);
         if(!timeline.animatedStroke.empty())a.add("stroke",timeline.animatedStroke);

@@ -495,6 +495,10 @@ AssociationSet owned_associations(const State& state){
 void validate_owned_state(const State& state,const fs::path& root){
     const auto selected=owned_associations(state);
     auto expected=all_associations();
+    static_assert(cpv::registered_formats[249].extension==L".svga");
+    if(state.version<Version{1,5,6,0})expected.reset(249);
+    static_assert(cpv::registered_formats[248].extension==L".arq");
+    if(state.version<Version{1,5,4,0})expected.reset(248);
     static_assert(cpv::registered_formats[247].extension==L".nd2");
     if(state.version<Version{1,4,9,0})expected.reset(247);
     static_assert(cpv::registered_formats[241].extension==L".xwd");

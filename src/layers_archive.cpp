@@ -522,6 +522,7 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
 }
 Scene archive(B b,unsigned requested) {
     auto a = std::make_shared<Archive>(TiffInput(b));
+    if(a->entries.contains("movie.spec")||a->entries.contains("movie.binary"))return scene::svga_movie({},a.get());
     auto format = a->format();
     if(format=="Sketch")return design_preview(*a,format,0);
     if(format=="PXM"||format=="PXD"){
