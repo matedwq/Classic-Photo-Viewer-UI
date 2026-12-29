@@ -429,3 +429,5 @@ jobs:
 # Include the sparse stroke regression fix in this comparison.
 
 # Include the blank verso regression in the release application and source kit.
+
+# Rebuild the package with native-size animated image presentation.
