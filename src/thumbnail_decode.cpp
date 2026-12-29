@@ -1188,7 +1188,7 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     header.resize(static_cast<std::size_t>(target));
     source.read(source.context,cachedBytes,std::span(header).subspan(cachedBytes));
     if(large&&camera_signature(header)!="ARQ")return {};
-    auto r=camera_preview_range(header,source.length);
+    auto r=camera_preview_range(header,source.length,edge);
     if(!r.size)return {};
     ThumbnailDecodeInfo info;
     info.format=r.format;

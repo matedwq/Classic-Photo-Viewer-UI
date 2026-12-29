@@ -13,6 +13,11 @@ def capture(exe, file, mode, arq=False):
         result = subprocess.run(args, stdin=source, stdout=output, stderr=subprocess.PIPE,
                                 timeout=240, check=True)
         lines = [line.split() for line in result.stderr.decode().splitlines()]
+        if mode == "--sizes":
+            seeks = [t for t in lines if t[1] == "seek"]
+            assert [int(t[0]) for t in seeks] == [96, 128, 256, 512, 1024]
+            assert all(len(t) == 8 and max(map(int, t[5:7])) == int(t[0]) for t in seeks), seeks
+            return seeks
         if mode == "--samples":
             assert lines[1][0] == "sensor" and output.tell()
             digest = hashlib.sha256()
@@ -37,8 +42,10 @@ def compare(row, old, new):
         arq = row["ext"] == "ARQ"
         samples = capture(new, file, "--samples", arq)
         out = dict(id=n, sensor=samples, size=file.stat().st_size)
-        if n in {885, 2204, 7273, 7282, 3472, 3721, 3255}:
+        if n in {885, 2204, 6949, 7273, 7282, 3472, 3721, 3255}:
             out["added"] = capture(new, file, "--view", arq)
+            if n in {3472, 3721, 6949, 3255}:
+                out["thumbnails"] = capture(new, file, "--sizes", arq)
             return out
         assert capture(old, file, "--samples")[:4] == samples[:4]
         a, b = [], []

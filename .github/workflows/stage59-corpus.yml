@@ -1,3 +1,4 @@
+# Verify the DNG large-preview selector in the final build.
 name: Stage 59 public file replay
 on:
   push:

@@ -60,6 +60,25 @@ void floating(){
         reject([&]{raw::unpack_dng(make_float(depth,2));});
     }
 }
+void previews(){
+    // Borrow only the front directory. Oversized preview locations
+    // are checked against the backing file before any read is issued.
+    constexpr unsigned start=1u<<20,size=28u<<20;
+    Bytes b{'I','I',42,0,8,0,0,0};
+    auto tag=[&](unsigned id,unsigned v,unsigned type=4,unsigned n=1){
+        word(b,id,2);word(b,type,2);word(b,n);word(b,v);
+    };
+    auto jpeg=[&](unsigned w,unsigned h,unsigned off,unsigned bytes){
+        tag(256,w);tag(257,h);tag(259,7,3);tag(262,6,3);
+        tag(273,off);tag(278,h);tag(279,bytes);
+    };
+    word(b,9,2);jpeg(640,480,1024,33021);
+    tag(330,8+6+9*12);tag(50706,0x401,1,4);word(b,0);
+    word(b,7,2);jpeg(9520,6328,start,size);word(b,0);
+    check(camera_preview_range(b,start+size,256).offset==1024);
+    check(camera_preview_range(b,start+size,1024).offset==start);
+    check(camera_preview_range(b,start+size-1,1024).offset==1024);
+}
 void strips(){
     constexpr unsigned w=32,h=24,n=15,offset=14+12*n;
     Bytes b{'I','I',42,0,8,0,0,0};
@@ -90,6 +109,6 @@ void strips(){
 }
 }
 int main(){
-    try{floating();strips();}
+    try{floating();strips();previews();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

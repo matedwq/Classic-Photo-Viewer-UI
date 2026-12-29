@@ -2257,7 +2257,7 @@ raw::Sensor unpack_sony_arq(TiffInput in){
 }
 Image decode_sony_arq(TiffInput in){return raw::render(unpack_sony_arq(in));}
 
-CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std::uint64_t length){
+CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std::uint64_t length,unsigned edge){
     using namespace raw::camera;
     CameraPreviewRange result;
     result.format=has_cr2_signature(header)?"CR2":has_dng_signature(header)?"DNG":identify(header);
@@ -2332,16 +2332,34 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
         }else if(format=="DNG"){
             // A single-strip JPEG only. Never pass a sensor SOF3 tile or
             // a single crop tile to the ordinary JPEG decoder.
+            // An fp L can also store a full-size, 27 MiB JPEG. Keep
+            // the normal choice for small icons. Only use the larger
+            // extent when the bounded preview cannot supply enough pixels.
+            unsigned standardEdge=0,wideOffset=0,wideSize=0;
             auto photo=[&](const Ifd& dir){
                 auto color=dir.num(262);
                 if((color==6||color==2)&&dir.num(259)==7&&dir.field(273).count()==1&&
-                   dir.num(278,dir.num(257))>=dir.num(257))
-                    offer(dir.num(273),dir.num(279));
+                   dir.num(278,dir.num(257))>=dir.num(257)){
+                    unsigned off=dir.num(273),size=dir.num(279);
+                    const unsigned w=dir.num(256),h=dir.num(257);
+                    auto prior=result.size;
+                    offer(off,size);
+                    if(result.size>prior)standardEdge=std::max(w,h);
+                    if(size>16u*1024*1024&&size<=32u*1024*1024&&off>=8&&
+                       std::uint64_t(off)+size<=length&&w&&h&&std::max(w,h)>=edge&&
+                       std::uint64_t(w)*h<=64ull*1024*1024&&(!wideSize||size<wideSize)){
+                        wideOffset=off;wideSize=size;
+                    }
+                }
             };
             photo(root);
             auto subs=root.field(330);
             require(subs.count()<=31);
             for(unsigned i=0;i<subs.count();++i)if(subs.at(i)<header.size())photo(Ifd(f,subs.at(i),count));
+            if(wideSize&&standardEdge<edge){
+                result.offset=wideOffset;
+                result.size=wideSize;
+            }
         }else if(format=="CR2"){
             if(root.num(259)==6)offer(root.num(273),root.num(279));
         }else if(format=="RW2"||format=="RWL"||format=="RAW"){

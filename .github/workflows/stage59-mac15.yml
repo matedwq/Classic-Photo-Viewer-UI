@@ -1,3 +1,4 @@
+# Verify the DNG large-preview selector in the final build.
 # Include the host icon compiler in the deployment-target check.
 name: Stage 59 macos-15 Apple qualification and performance tests
 on:
