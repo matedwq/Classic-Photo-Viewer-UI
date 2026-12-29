@@ -119,7 +119,7 @@ The two Linux builds exercise the portable core. Each installed-platform job als
 * **Camera costs.** Across the 26 paired RAW inputs, full opening time changed by less than 1% on each host. Their 256 px thumbnail time rose by 9.0% on macOS 26. Fitting the extra colour curves has a measurable cost. Full K25 development took 0.14 to 0.28 ms longer and the 256 px thumbnail took 0.24 to 0.68 ms longer across the four systems.
 * **Frame presentation.** The separate macOS 26 surface test improved WebP by 31.8%. Median GIF and APNG surface times increased by 1.3% and 0.5% respectively. Both surface p95 values increased. Retained display providers, decode throughput and the timer deadline exercise different kinds of work.
 
-CPV-2 scores measure throughput. Higher scores are better. The viewer and timing probes measure elapsed time. Lower times are better. The first table uses the original qualification hosts. An additional macOS 26 comparison follows the first set of measurements. All timed observations are retained, including slower ones.
+CPV-2 scores measure throughput. Higher scores are better. The viewer and timing probes measure elapsed time. Lower times are better. The first table uses the original qualification hosts. An additional comparison on each macOS version follows the first set of measurements. All timed observations are retained, including slower ones.
 
 ### First comparison on each host
 
@@ -143,7 +143,15 @@ These are all individual scores from the first job on each host, rounded to the 
 | macOS 15 | 153,855, 140,309, 116,915, 200,886 | 177,375, 157,553, 121,872, 161,353 |
 | macOS 26 | 121,948, 185,750, 186,684, 168,675 | 198,110, 178,029, 229,320, 192,393 |
 
-The primary macOS 15 comparison contains four pairs. The [extra macOS 15 job](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52461388896) could not be included at publication. The first attempt expired while waiting for a runner.
+### Extra CPV-2 comparison on macOS 15
+
+The release notes cover the four pairs available at publication. The second run finished after publication and used the same product sources. The initial and combined results are both shown. A [second job](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52461388896) ran the same tests with four more pairs on a separate macOS 15 host. Each set used the order A B B A B A A B, with A denoting 1.5.4. The last row gives the arithmetic means of all eight scores per version. These measurements are from virtual machines. The timing of physical displays is outside this test.
+
+| Set | Photo | Thumbnails | Animation | Overall |
+| --- | ---: | ---: | ---: | ---: |
+| First job | 35,281 → 32,672 (-7.39%) | 38,305 → 38,319 (+0.04%) | 152,991 → 154,538 (+1.01%) | 41,137 → 38,756 (-5.79%) |
+| Second job | 32,966 → 32,383 (-1.77%) | 37,127 → 36,015 (-2.99%) | 147,276 → 161,933 (+9.95%) | 38,739 → 38,351 (-1.00%) |
+| All pairs | 34,123 → 32,528 (-4.68%) | 37,716 → 37,167 (-1.45%) | 150,134 → 158,236 (+5.40%) | 39,938 → 38,553 (-3.47%) |
 
 ### Extra CPV-2 comparison on macOS 26
 
