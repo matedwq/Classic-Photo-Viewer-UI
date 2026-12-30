@@ -205,3 +205,18 @@ A [second full replay on macOS 15.8.3](https://github.com/matedwq/Classic-Photo-
 The [Windows shipping kits](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52775986987) and Mac kits compiled outside the development tree. Only the English README changed in the Windows kits after compilation. Both Mac systems tested the final revision independently. Each export was checked file by file. The Windows checks cover installation tests, architecture, version resources, diagnostic privacy and byte equality of the embedded viewer, thumbnail DLL and uninstaller. The macOS package was built on macOS 15 with a 15.0 minimum target. Its payload matches the tested application, including the arm64 Quick Look extension. No interactive installation on a physical device was performed.
 
 The Windows installers are unsigned. The macOS app and extension have ad hoc signatures. The installer is not notarised.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.6.3) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52800606629)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.6.2 and skipped the update from 1.6.3.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.6.3-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewer-1.6.3-Windows-ARM64-source.zip) | 1901033 | `521674802f36689148fa79be73cc15aba437e35e0025f42fcd70f3d8d4ce4f29` |
+| [ClassicPhotoViewer-1.6.3-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewer-1.6.3-Windows-x64-AMD64-source.zip) | 1903654 | `393a738ed1422853e8410c3b135553d531f122525d9798e279c53ca24f80c383` |
+| [ClassicPhotoViewer-1.6.3-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewer-1.6.3-macOS-Apple-silicon-arm64-source.zip) | 1755081 | `3d15fc1951aab92e90dbd5efc7c86d120839463fffc0ae6a8e9ea6f5307e9af8` |
+| [ClassicPhotoViewer-1.6.3-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewer-1.6.3-macOS-Apple-silicon-arm64.pkg) | 6248433 | `d00a1961426aa3322c39961bc739f7682614036ef30c63353bb4c68d63873033` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewerSetup-arm64.exe) | 13427200 | `017ddd8c7e8b1a0f0ab0580af93e60051e6bc88ee6a2335aa79212975606d4ef` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewerSetup.exe) | 14138368 | `18dc26afe97accfb47c53889526b2a393372e120e16a1da45d5f5606e7d97fbb` |
