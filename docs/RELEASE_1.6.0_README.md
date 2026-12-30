@@ -130,7 +130,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 64 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage65-1.6.0) retains the test suites, independent-oracle provenance,
+The [stage 65 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage65-1.6.0) retains the test suites, independent-oracle provenance,
 reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.

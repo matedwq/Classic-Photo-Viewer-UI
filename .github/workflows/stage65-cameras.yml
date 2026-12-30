@@ -41,7 +41,7 @@ jobs:
             cmake --build "$tree/out" --target stage49_camera cpv_benchmark_inputs --config Release --parallel 4
             if [[ "$RUNNER_OS" == macOS ]]; then
               xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage63_k25.cpp "$tree/out"/libcpv_{thumbnail_core,codec}.a -o "$tree/k25"
-              xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage65_scrub.cpp "$tree/out"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$tree/visit"
+              xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage64_scrub.cpp "$tree/out"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$tree/visit"
             fi
           done
       - name: Check both revisions against the calibrated 1.5.9 K25 response
