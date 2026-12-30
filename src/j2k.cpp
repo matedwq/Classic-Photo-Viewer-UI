@@ -601,7 +601,7 @@ struct Stripe{
         }
     }
 };
-void lift(float* data,unsigned n,unsigned stride,float* temp,bool reversible){
+void lift(float* data,unsigned n,unsigned stride,float* temp,bool reversible,bool ht){
     if(n<2)return;
     const auto low=(n+1)/2;
     for(unsigned i=0;i<n;++i)temp[1+i]=data[(i/2+(i%2)*low)*stride];
@@ -617,7 +617,11 @@ void lift(float* data,unsigned n,unsigned stride,float* temp,bool reversible){
     };
     if(reversible){update(0,0);update(1,0);}
     else{
-        for(unsigned i=0;i<n;++i)v[i]*=i%2?1.625732422f:1.230174105f;
+        // The high-pass gain for the floating-point inverse 9/7 filter
+        // is 2/K. Keep the Part 1 fixed-point reference convention.
+        constexpr float lowGain=1.230174105f;
+        const float highGain=ht?float(2./1.230174104914001):1.625732422f;
+        for(unsigned i=0;i<n;++i)v[i]*=i%2?highGain:lowGain;
         update(0,0.443506852f);update(1,0.882911076f);
         update(0,-0.05298011854f);update(1,-1.586134342f);
     }
@@ -772,8 +776,8 @@ struct Decoder{
                 }
                 if(!r)continue;
                 auto a=down(w,levels-r+subX[c]),b=down(h,levels-r+subY[c]);
-                for(unsigned j=0;j<b;++j)lift(base+j*pitch,a,1,temp.data(),reversible);
-                for(unsigned j=0;j<a;++j)lift(base+j,b,pitch,temp.data(),reversible);
+                for(unsigned j=0;j<b;++j)lift(base+j*pitch,a,1,temp.data(),reversible,ht);
+                for(unsigned j=0;j<a;++j)lift(base+j,b,pitch,temp.data(),reversible,ht);
             }
         });
         const auto mid=1u<<(precision-1),maximum=2*mid-1;
@@ -794,7 +798,7 @@ struct Decoder{
                     d=a+1.772f*b;a=red;b=green;
                 }
                 if(mct){
-                    float g=reversible?a-std::floor((b+d)/4):a-0.34413f*b-0.71414f*d;
+                    float g=reversible?a-std::floor((b+d)/4):a-0.344136f*b-0.714136f*d;
                     float red=reversible?g+d:a+1.402f*d;
                     d=reversible?g+b:a+1.772f*b;a=red;b=g;
                 }

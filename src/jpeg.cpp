@@ -1686,6 +1686,10 @@ Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigne
     decoder.blp=true;decoder.tiffWidth=width;decoder.tiffHeight=height;
     return decoder.run();
 }
+Image decode_jpeg_xt_base(std::span<const std::uint8_t> bytes){
+    if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=216)fail("JPEG XT base");
+    return Decoder(bytes).run();
+}
 Image decode_jpeg(std::span<const std::uint8_t> bytes){
     if(bytes.size()<4||bytes.size()>budget||bytes[0]!=255||bytes[1]!=0xd8)fail("JPEG input");
     Decoder decoder(bytes);

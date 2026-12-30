@@ -11,6 +11,9 @@ struct Camera {
     Triple neutral{},analog{1,1,1};
     double illuminant[2]{},exposure=0;
     bool matrix=false;
+    // Reference-camera RGB, white-balanced, to D50 XYZ (DNG 1.2+).
+    Matrix forward[2]{};
+    bool has_forward=false;
 };
 // Row-major, uncropped unsigned sensor raster. All offsets except the CFA
 // phase and black-level repeats are absolute sensor coordinates.
@@ -21,7 +24,7 @@ struct Sensor {
     bool stacked_rgb=false;
     double emerald_gain=1;
     bool subsampled_rg=false; // Quattro red and green at even sensor positions
-    bool bayer=false,directional=false;
+    bool bayer=false,directional=false,balance_edges=false;
     bool xtrans=false,super_ccd=false,double_width=false,half_pitch_x=false;
     std::array<unsigned,16> diamond{};
     std::array<unsigned,36> mosaic6{};

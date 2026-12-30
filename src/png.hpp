@@ -20,7 +20,7 @@ PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
 using PngRow=std::function<void(std::span<const std::uint8_t>)>;
 Image decode_png_frame(std::span<const std::uint8_t> envelope,std::span<const std::uint8_t> stream,const PngRow* rows=nullptr,bool* sameRow=nullptr);
 // Decode only the independently encoded APNG poster, without later frames.
-Image decode_apng_default(std::span<const std::uint8_t> bytes);
+Image decode_apng_default(std::span<const std::uint8_t> bytes,const PngRow* sink=nullptr,bool* sameRow=nullptr);
 // Strict non-interlaced BGRA scanlines. The consumer must discard all
 // rows on failure, including a final checksum error.
 void png_rows(std::span<const std::uint8_t> bytes,const PngRow& consume);

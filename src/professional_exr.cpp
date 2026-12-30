@@ -186,10 +186,13 @@ struct Header {
                 auto close = [&](unsigned n, float v) {
                     return std::abs(std::bit_cast<float>(dword(data, n * 4, true)) - v) < .0005f;
                 };
-                if (close(0, .7347f) && close(1, .2653f) && close(2, 0) && close(3, 1) && close(4, .0001f) &&
+                // ACES primaries with a custom white require their own
+                // adaptation. Fixed AP0/AP1 coefficients assume ACES D60.
+                const bool acesWhite=close(6,.32168f)&&close(7,.33767f);
+                if (acesWhite && close(0, .7347f) && close(1, .2653f) && close(2, 0) && close(3, 1) && close(4, .0001f) &&
                     close(5, -.077f))
                     gamut = 1;
-                if (close(0, .713f) && close(1, .293f) && close(2, .165f) && close(3, .83f) &&
+                if (acesWhite && close(0, .713f) && close(1, .293f) && close(2, .165f) && close(3, .83f) &&
                     close(4, .128f) && close(5, .044f))
                     gamut = 2;
                 if (close(6,.3127f) && close(7,.329f)) {

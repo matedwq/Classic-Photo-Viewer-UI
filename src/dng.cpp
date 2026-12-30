@@ -115,6 +115,29 @@ void camera(const Ifd& d,raw::Camera& c){
         c.illuminant[1]=temperature(d.one(50779));
     }
     d.read(50727,c.analog);d.read(50728,c.neutral);
+    // Optional forward matrices must map a neutral reference patch to
+    // PCS white. Keep the inverse ColorMatrix path on malformed profiles.
+    auto forward=[&](unsigned tag,raw::Matrix& m){
+        auto pos=d.fields.find(tag);
+        if(pos==d.fields.end()||pos->second.type!=10||pos->second.n!=9)return false;
+        const auto& f=pos->second;
+        constexpr double target[]{.9642,1,.8249};
+        for(unsigned k=0;k<9;++k){
+            if(!f.r.get(8*k+4))return false;
+            m[k]=f.real(k);
+            if(std::abs(m[k])>16)return false;
+        }
+        for(unsigned i=0;i<3;++i){
+            double sum=m[i*3]+m[i*3+1]+m[i*3+2];
+            if(std::abs(sum-target[i])>.015)return false;
+            for(unsigned j=0;j<3;++j)m[i*3+j]*=target[i]/sum;
+        }
+        return true;
+    };
+    if(c.matrix&&forward(50964,c.forward[0])){
+        if(d.has(50722))c.has_forward=forward(50965,c.forward[1]);
+        else{c.forward[1]=c.forward[0];c.has_forward=true;}
+    }
     if(d.has(50730)){
         const auto& ev=d.field(50730,1);
         // Some cameras use 0/0 for unspecified optional BaselineExposure.
@@ -757,6 +780,7 @@ struct Layout {
         if(separate)require(raw.one(262)==34892&&raw.one(277)==3);
         sensor(raw,s,separate);camera(main,s.camera);
         s.directional=s.bayer&&s.camera.matrix&&s.depth>=12;
+        s.balance_edges=s.directional;
         if(!shift[0].empty()){
             require(!s.xtrans&&U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
                     !s.has_gains&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&

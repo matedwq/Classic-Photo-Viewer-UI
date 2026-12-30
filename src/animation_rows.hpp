@@ -2,6 +2,7 @@
 #include "bmp.hpp"
 #include "decode_policy.hpp"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <stdexcept>
 
@@ -157,6 +158,45 @@ public:
     }
     unsigned width()const noexcept{return width_;}
     unsigned height()const noexcept{return height_;}
+    std::span<const std::uint32_t> ends()const noexcept{return ends_;}
+    template<class Sink> void each_run(Sink sink)const{
+        const auto stride=std::size_t(width_)*4;
+        unsigned start=0;
+        for(std::size_t i=0;i<ends_.size();++i){
+            sink(std::span(data_).subspan(i*stride,stride),ends_[i]-start);
+            start=ends_[i];
+        }
+    }
+    // The retired provider is already premultiplied. Compare the converted
+    // representative inside each intersection, including all four bytes.
+    // No assumption about frame adjacency, palette or alpha is required.
+    template<class Convert>
+    void update(unsigned y,unsigned end,std::uint8_t* dst,Convert convert,
+                std::span<const std::uint32_t> old)const{
+        if(old.empty()||old.back()!=height_||width_>4096||decode_policy.scalar)
+            return render(y,end,dst,convert);
+        if(y>=end||end>height_||ends_.empty()||ends_.back()!=height_)
+            throw std::runtime_error("Invalid animation band");
+        std::array<std::uint8_t,4*4096> line;
+        const auto stride=std::size_t(width_)*4;
+        auto prev=std::upper_bound(old.begin(),old.end(),y);
+        for(auto it=std::upper_bound(ends_.begin(),ends_.end(),y);y<end;++it){
+            convert(data_.data()+stride*(it-ends_.begin()),line.data(),width_);
+            while(y<end&&y<*it){
+                const auto stop=std::min({end,*it,*prev});
+                auto* before=dst+stride*y;
+                if(std::memcmp(before,line.data(),stride)){
+                    std::size_t l=0,r=stride;
+                    while(r-l>=128&&!std::memcmp(before+l,line.data()+l,128))l+=128;
+                    while(r-l>=128&&!std::memcmp(before+r-128,line.data()+r-128,128))r-=128;
+                    for(auto j=y;j<stop;++j)
+                        std::memcpy(dst+stride*j+l,line.data()+l,r-l);
+                }
+                y=stop;
+                if(y==*prev)++prev;
+            }
+        }
+    }
     // Independent bands may begin or end inside a repeated row group.
     // Convert the first row of each group once, then reuse its exact bytes.
     template<class Convert>

@@ -288,7 +288,7 @@ GifFrame expand_gif_rectangle(const GifFrame& frame){
     f.stream.reset();
     return f;
 }
-static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
+static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool indexedPoster=false){
     // Parse in file order. Independent LZW streams can expand concurrently,
     // but palette changes, disposal and presentation remain ordered.
     struct Job { std::size_t index; Bytes data; unsigned minimum,flags; bool indexed; };
@@ -392,7 +392,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         // opaque replacements can be presented directly from indices.
         const bool replacement=!g.frames.empty()&&!f.x&&!f.y&&w==g.width&&h==g.height&&
             !f.transparent_index&&count>=131072;
-        const bool indexed=replacement||(retained>=8u*1024u*1024u&&count>=1024);
+        const bool indexed=(indexedPoster&&g.frames.empty())||replacement||(retained>=8u*1024u*1024u&&count>=1024);
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;
@@ -425,6 +425,9 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
     bad();
 }
 
+Gif decode_indexed_poster(View bytes){
+    Gif g;parse_gif(bytes,g,true,false,true);return g;
+}
 Gif decode_gif(View bytes){
     Gif g;parse_gif(bytes,g);return g;
 }

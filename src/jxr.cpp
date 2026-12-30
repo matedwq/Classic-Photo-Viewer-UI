@@ -941,13 +941,21 @@ void block(Image &out, unsigned x, unsigned y, const Tile &grid, bool scaled, un
                     yellow=c-v;
                     c-=offset;m-=offset;yellow-=offset;k-=3*offset;
                 }
-                if(encoding.profile){
+                if(encoding.profile||depth>8){
                     auto coverage=[&](int value){
                         const int bias=1<<(depth-1-shift);
                         const int code=bias+(scaled?(value+3)>>3:value);
                         return (std::clamp(code,0,2*bias-1)<<shift)/double((1<<depth)-1);
                     };
-                    encoding.profile.store(p,coverage(c),coverage(m),coverage(yellow),coverage(k));
+                    const double black=coverage(k);
+                    if(encoding.profile)encoding.profile.store(p,coverage(c),coverage(m),coverage(yellow),black);
+                    else{
+                        // Keep all ink bits through the final subtraction.
+                        auto paper=[&](int value){
+                            return std::uint8_t(255*(1-coverage(value))*(1-black)+.5);
+                        };
+                        p[0]=paper(yellow);p[1]=paper(m);p[2]=paper(c);
+                    }
                     p[3]=255;
                     continue;
                 }
@@ -1044,6 +1052,12 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
             (kind==3||kind==4||kind==6||kind==7)&&std::uint64_t(width)*height<=50ull*1024*1024;
         return {"JXR",width,height};
     }
+    // PRGBAFloat must be divided by its linear alpha before clamping,
+    // sRGB encoding and byte rounding, including in the ordinary SDR viewer.
+    ProfessionalView straight{};
+    if(image&&!view&&linearAssociated&&(file[offset+11]&15)==7&&
+       std::uint64_t(width)*height<=50ull*1024*1024)
+        view=&straight;
     auto decode_plane = [&](Bytes stream, bool alpha) {
         const auto size = stream.size();
         expect(!std::memcmp(stream.data(), "WMPHOTO\0", 8));
@@ -1498,6 +1512,8 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
     if(view){
         // Work in source linear light until unassociation, orientation
         // and exposure are complete. Reuse the caller's float surface.
+        // Indexed reduced planes use the actual decoded dimensions.
+        width=image->width;height=image->height;
         Image oriented;
         if(orientation)oriented={orientation&4?height:width,orientation&4?width:height,
                                 std::vector<std::uint8_t>(image->pixels.size())};

@@ -112,6 +112,20 @@ public:
         integrate<Step,Alpha>(bytes,y,dy,sums,out.has_alpha);
         ++y;
     }
+    // One exact horizontal sum per intersection of a constant BGRA run
+    // and a destination row. Include a fractional last scanline only once.
+    void append_equal(std::span<const std::uint8_t> line,unsigned count){
+        if(!count||count>height-y||line.size()!=std::size_t(width)*4)
+            throw ThumbnailError(ThumbnailFailure::invalid,"Invalid thumbnail run");
+        while(count){
+            cancel.check();
+            const auto stop=((dy+1)*height-1)/out.height+1;
+            const auto n=std::min(stop-y,count);
+            integrate<4,true>(line,y,dy,sums,out.has_alpha,n);
+            y+=n;
+            count-=n;
+        }
+    }
     // Native PNG rows arrive in order. Keep the fractional boundary
     // scanline between strips, with a bounded pair of buffers on Apple.
     template<unsigned Step,bool Alpha>
@@ -321,8 +335,8 @@ private:
     }
     template<unsigned Step,bool Alpha>
     void integrate(std::span<const std::uint8_t> bytes,unsigned source,unsigned& target,
-                   std::vector<Cell>& cells,bool& transparent){
-        const auto bottom=(source+1)*out.height,boundary=(target+1)*height;
+                   std::vector<Cell>& cells,bool& transparent,unsigned run=1){
+        const auto bottom=(source+run)*out.height,boundary=(target+1)*height;
         const unsigned tail=bottom>boundary?bottom-boundary:0,weight=std::min(bottom,boundary)-
             std::max(source*out.height,target*height);
         const auto& divide=Alpha?weighted:opaque;
