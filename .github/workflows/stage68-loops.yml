@@ -1,3 +1,4 @@
+# Qualify the bounded JPEG pipeline and single-write GIF expansion.
 name: Stage 68 complete GIF, animated WebP and APNG loops
 on:
   push:

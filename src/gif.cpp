@@ -207,8 +207,7 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         }else colors[t][3]=0;
     }
     const bool direct=indexed&&!(flags&64);
-    if(!indexed)f.image.pixels.resize(count*4);
-    else if(!direct)f.indices.resize(count);
+    if(indexed&&!direct)f.indices.resize(count);
     std::size_t i=0;
     auto row=[&](unsigned y){
         for(unsigned x=0;x<w;++x){
@@ -237,7 +236,24 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         for(;k<count;++k)high=std::max(high,indices[k]);
         checked=high<colors.size();
     }
+    // Append each expanded line once. Fully verified, non-interlaced
+    // frames need no prior clear of the whole BGRA destination. Reuse
+    // the line only when all indices match under this frame's palette.
+    if(!indexed&&!(flags&64)&&checked&&w>=128&&w<=4096&&count>=65536&&
+       !decode_policy.scalar&&f.image.pixels.empty()){
+        std::array<std::uint8_t,4*4096> line;
+        f.image.pixels.reserve(count*4);
+        for(std::size_t pos=0;pos<count;pos+=w){
+            auto* src=indices.data()+pos;
+            if(!pos||std::memcmp(src-w,src,w))
+                gif_detail::expand(src,line.data(),w,colors);
+            f.image.pixels.insert(f.image.pixels.end(),line.data(),line.data()+4*w);
+        }
+        if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
+        return;
+    }
 #endif
+    if(!indexed)f.image.pixels.resize(count*4);
     if(!(flags&64)&&!indexed&&checked){
         gif_detail::expand_rows(indices.data(),f.image.pixels.data(),count,w,colors);
         i=count;

@@ -1,3 +1,4 @@
+# Qualify the bounded JPEG pipeline and single-write GIF expansion.
 name: Stage 68 macos-15 Apple qualification and performance tests
 on:
   push:

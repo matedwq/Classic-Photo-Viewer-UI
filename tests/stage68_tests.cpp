@@ -1,4 +1,7 @@
 #include "artwork_test_zip.hpp"
+#include "benchmark_encode.hpp"
+#include "decode_policy.hpp"
+#include "jpeg.hpp"
 #include "camera_codec.hpp"
 #include "camera_raw.hpp"
 #include "dng.hpp"
@@ -136,6 +139,17 @@ void nikon(){
         bytes[152]=6;bytes[57]=0;reject([&]{read(bytes);});
     }
 }
+void sequential(){
+    // Uneven bottom edge, short final batch, two lane counts. Exercise
+    // early EOB and compare every sample against serial decoding.
+    for(auto w:{560,2144,2608}){
+        const int h=w==560?507:w==2144?1031:2449;
+        auto data=bench::encode::jpeg({w,h,bench::Scene::landscape,{}},false);
+        auto native=decode_jpeg(data);
+        ScopedDecodePolicy serial({true,true});
+        check(native.pixels==decode_jpeg(data).pixels);
+    }
+}
 void gradients(){
     // Both sparse axes, extreme amplitudes and one off-axis coefficient.
     for(unsigned step:{1,8})for(int j=-500;j<=500;++j){
@@ -148,6 +162,6 @@ void gradients(){
 }
 }
 int main()try{
-    linear();sony();nikon();gradients();
+    linear();sony();nikon();gradients();sequential();
     std::cout<<"Linear RGB planes, Pixel Shift, Nikon HE slices and JPEG axes passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
