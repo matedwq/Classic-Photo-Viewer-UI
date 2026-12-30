@@ -1,0 +1,71 @@
+name: Stage 65 Apple public animation and presentation controls
+on:
+  push:
+    branches: ['stage65-1.6.0']
+    paths: ['.github/workflows/stage65-apple-motion.yml','tools/stage65_animation.cpp','tools/stage65_animation.py']
+permissions:
+  contents: read
+jobs:
+  motion:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - name: Build the same motion probes for both releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          test "$(uname -m)" = arm64
+          sw_vers
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" bed6f1017a208bdfd41d5e74021ce5316606f73a3440b6c2670d7c30bd07619a
+          git -C old checkout --detach FETCH_HEAD
+          for tree in old .; do
+            printf '\nadd_executable(motion60 tools/stage55_motion.cpp)\ntarget_link_libraries(motion60 PRIVATE cpv_benchmark)\nadd_executable(view60 tools/stage55_motion.cpp)\ntarget_link_libraries(view60 PRIVATE cpv_benchmark)\ntarget_compile_definitions(view60 PRIVATE CPV_VIEWER_ROWS)\n' >> "$tree/CMakeLists.txt"
+            if test "$tree" = old; then cp tools/stage65_animation.cpp old/tools/; fi
+            printf '\nadd_executable(actual65 tools/stage65_animation.cpp)\ntarget_link_libraries(actual65 PRIVATE cpv_thumbnail_core)\n' >> "$tree/CMakeLists.txt"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --target motion60 view60 actual65 --config Release --parallel 4
+          done
+      - name: Compare warm and fresh processes including all frame fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=out
+          sw_vers
+          mkdir trials
+          i=0
+          for tree in old . . old; do
+            i=$((i+1))
+            for probe in motion60 view60; do
+              "$tree/$dir/$probe" 17 > "trials/$probe-$i.txt"
+              awk '{print $1,$2,$3}' "trials/$probe-$i.txt" > "$probe-$i.chk"
+              diff "$probe-1.chk" "$probe-$i.chk"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-motion-${{ matrix.os }}
+          path: trials
+          if-no-files-found: error
+      - name: Time public GIF, animated PNG and WebP files
+        run: python3 tools/stage65_animation.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: actual65-${{ matrix.os }}
+          path: actual.jsonl
+          if-no-files-found: error
