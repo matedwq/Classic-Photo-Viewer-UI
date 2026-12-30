@@ -42,10 +42,10 @@ jobs:
           : > paired.txt
           for t in old new new old new old old new new old old new old new new old; do
             "$t/check" > row.txt
-            test "$(wc -l <row.txt)" = 4
+            test "$(wc -l <row.txt)" -eq 4
             awk -v t="$t" '{print t,$0}' row.txt | tee -a paired.txt
           done
-          test "$(awk '{print $2,$3}' paired.txt | sort -u | wc -l)" = 4
+          test "$(awk '{print $2,$3}' paired.txt | sort -u | wc -l)" -eq 4
       - uses: actions/upload-artifact@v4
         with:
           name: raster-${{ matrix.os }}
