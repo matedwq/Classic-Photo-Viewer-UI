@@ -1,3 +1,4 @@
+# Requalify 1.6.4 with scoped PDF font lookup and vector Type 3 glyphs.
 name: Stage 69 real animation loops on Apple silicon
 on:
   push:

@@ -102,9 +102,9 @@ inline Bytes xtOpacity(unsigned mode,bool shortAlpha=false){
     };
     Bytes f;append(f,"jpxt");put(f,0);append(f,"jpxtirfpacfp");box("ftyp",f);
     Bytes table{8};for(unsigned i=0;i<256;++i)put(table,256*i,2);box("TONE",table);
-    Bytes spec;put(spec,10);append(spec,"LPTS");put(spec,0,2);put(spec,11);append(spec,"OCON");put(spec,0x820000,3);
+    Bytes spec;spec.reserve(21);put(spec,10);append(spec,"LPTS");put(spec,0,2);put(spec,11);append(spec,"OCON");put(spec,0x820000,3);
     box("SPEC",spec);
-    Bytes as;put(as,18);append(as,"AMUL");put(as,mode<<12,2);put(as,0);put(as,0);
+    Bytes as;as.reserve(64);put(as,18);append(as,"AMUL");put(as,mode<<12,2);put(as,0);put(as,0);
     put(as,11);append(as,"OCON");put(as,0x031000,3);
     put(as,26);append(as,"CURV");put(as,0x1510,2);put(as,0);
     put(as,std::bit_cast<unsigned>(1.f/255));put(as,0);put(as,0);

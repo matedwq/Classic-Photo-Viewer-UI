@@ -804,14 +804,85 @@ struct Paint {
         }
         return e;
     }
-    bool glyphs(S text, S res, State &st, Str &readable, size_t &count) {
+    // A Type 3 bullet may map to a Unicode character that has no outline
+    // in the fallback face. Accept self-contained vector procedures only.
+    bool type3(S font, const std::vector<FontCodes::Unit>& units, State& st, U depth) {
+        if (depth>=12 || units.empty()) return false;
+        auto field=[&](S dict,S name){
+            charge(budget,dict.size());
+            return file->get(fieldOf(dict,name));
+        };
+        S procs=field(font,"/CharProcs");
+        auto diff=array(field(field(font,"/Encoding"),"/Differences"));
+        auto widths=values(array(field(font,"/Widths")),256);
+        auto mat=array(field(font,"/FontMatrix"));
+        if (procs.empty() || diff.empty() || widths.empty() || values(mat,7).size()!=6) return false;
+        Matrix fm=matrix(mat);
+        U first=integer(fieldOf(font,"/FirstChar"));
+        std::array<S,256> names{};
+        charge(budget,diff.size());
+        U index=0;
+        for (S item=token(diff); !item.empty(); item=token(diff)) {
+            if (!item.starts_with('/')) index=integer(item);
+            else if (index<256) names[index++]=item;
+        }
+        // Validate every distinct procedure before adding any marks. The
+        // allowed operators cannot invoke another glyph or load resources.
+        static constexpr S pathOps[]={"m","l","c","v","y","h","re","w","j","J","n",
+            "f","f*","F","s","S","b","B","b*","B*","q","Q","cm"};
+        std::map<U,Bytes> paths;
+        for (auto u:units) {
+            if (u.id>=256 || u.id<first || u.id-first>=widths.size() || names[u.id].empty())
+                return false;
+            auto [pos,fresh]=paths.try_emplace(u.id);
+            if (fresh) {
+                charge(budget,procs.size());
+                U key=ref(fieldOf(procs,names[u.id]));
+                if (!key || !file->objects.contains(key)) return false;
+                pos->second=File::data(file->objects.at(key),budget);
+                S q=view(pos->second);
+                if (q.empty() || q.size()>65536) return false;
+                bool header=false,coloured=false;
+                for (S op=token(q);!op.empty();op=token(q)) {
+                    if (digit(op[0]) || op[0]=='.' || op[0]=='-' || op[0]=='+') continue;
+                    if (!header) {
+                        if (op!="d0" && op!="d1") return false;
+                        header=true;
+                        coloured=op=="d0";
+                    } else if (std::find(std::begin(pathOps),std::end(pathOps),op)==std::end(pathOps) &&
+                               !(coloured && (op=="rg" || op=="RG" || op=="g" || op=="G" ||
+                                              op=="k" || op=="K"))) return false;
+                }
+                if (!header) return false;
+            }
+            charge(budget,pos->second.size());
+        }
+        double dx=0,dy=0;
+        for (auto u:units) {
+            if (st.mode!=3 && st.mode!=7) {
+                auto glyph=st;
+                glyph.m=st.m*st.text*Matrix{st.font*st.textScale,0,0,st.font,dx,st.rise+dy}*fm;
+                paint(view(paths.at(u.id)),{},glyph,depth+1);
+            }
+            const double width=widths[u.id-first]*st.font;
+            dx+=(width*fm.a+st.charSpace+(u.space?st.wordSpace:0))*st.textScale;
+            dy+=width*fm.b;
+        }
+        st.text=st.text*Matrix{1,0,0,1,dx,dy};
+        return true;
+    }
+    bool glyphs(S text, S res, std::optional<S> &fontGroup, State &st, Str &readable, size_t &count, U depth) {
         if (!file || st.fontKey.empty() || text.size() > 4096)
             return false;
         auto lookup = [&](S d, S name) {
             charge(budget, d.size());
             return file->get(fieldOf(d, name));
         };
-        S font = lookup(lookup(res, "/Font"), st.fontKey);
+        // A document-wide resource dictionary can contain thousands of
+        // images. Resolve its Font entry once per content stream, including
+        // an empty entry. Each nested form has its own resource scope.
+        if (!fontGroup) fontGroup=lookup(res,"/Font");
+        S font = lookup(*fontGroup, st.fontKey);
         if (font.empty())
             return false;
         const auto &e=encoding(font);
@@ -822,6 +893,7 @@ struct Paint {
         charge(budget,readable.size());
         bool identity=e.composite;
         if (!page.detailed || (identity && !e.identity && !e.encoding)) return false;
+        if (!identity && fieldOf(font,"/Subtype")=="/Type3") return type3(font,units,st,depth);
         const Widths *metrics = nullptr;
         B mapping;
         if (identity) {
@@ -837,7 +909,9 @@ struct Paint {
                 mapping = it->second;
                 if (mapping.empty() || mapping.size()%2) return false;
             }
-            auto [it, fresh] = cidWidths.try_emplace(font, array(lookup(font, "/W")), lookup(font, "/DW"), budget);
+            auto it=cidWidths.find(font);
+            if (it==cidWidths.end())
+                it=cidWidths.try_emplace(font, array(lookup(font, "/W")), lookup(font, "/DW"), budget).first;
             metrics = &it->second;
         }
         auto desc = lookup(font, "/FontDescriptor");
@@ -1598,6 +1672,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
         y = t;
         path += Str(code) + fmt(x) + " " + fmt(y) + " ";
     };
+    std::optional<S> fontGroup;
     auto show = [&](S s) {
         auto text = textString(s);
         if (text.empty())
@@ -1605,7 +1680,7 @@ void Paint::paint(S input, S resources, State st, U depth) {
         Str readable;
         size_t count=text.size();
         try {
-            if (glyphs(text, resources, st, readable, count)) return;
+            if (glyphs(text, resources, fontGroup, st, readable, count, depth)) return;
         } catch (const std::runtime_error &) {
             // Keep a complete Unicode fallback if outline rendering failed.
         }

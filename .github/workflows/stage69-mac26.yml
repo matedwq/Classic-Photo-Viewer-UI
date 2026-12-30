@@ -1,5 +1,4 @@
-# Include the independent scalar JPEG XT base symbol in the dual-library test.
-# Qualify macOS presentation with one retired display buffer per animation.
+# Requalify 1.6.4 with scoped PDF font lookup and vector Type 3 glyphs.
 name: Stage 69 macos-26 Apple qualification and performance tests
 on:
   push:

@@ -5,6 +5,7 @@
 #include "professional.hpp"
 #include "raw.hpp"
 #include "stage40_patterns.hpp"
+#include "scene.hpp"
 #include "thumbnail_decode.hpp"
 #include <algorithm>
 #include <iostream>
@@ -12,6 +13,75 @@
 namespace {
 using namespace cpv;
 using namespace patterns;
+// A short text fragment must not pay the cost of thousands of unrelated
+// image resources. A form is free to bind the same font name differently.
+void pdf_resources(){
+    auto render=[](bool many,bool distinct){
+        std::string pdf=R"(%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 90 48]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources 5 0 R>>endobj
+4 0 obj <<>>stream
+BT /F 16 Tf 3 Tr [)";
+        for(unsigned i=0;i<2400;++i)pdf+="<0041>";
+        pdf+=R"(] TJ 0 Tr 1 0 0 1 8 26 Tm <00410041> Tj ET /Child Do
+endstream
+endobj
+5 0 obj <</XObject<</Child 8 0 R)";
+        if(many)for(unsigned i=0;i<2400;++i)pdf+="/Picture"+std::to_string(i)+" 8 0 R";
+        pdf+=R"(>>/Font<</F 6 0 R>>>>endobj
+6 0 obj <</Type/Font/Subtype/Type0/Encoding/Identity-H/ToUnicode 7 0 R>>endobj
+7 0 obj <<>>stream
+1 beginbfchar <0041> <042F> endbfchar
+endstream
+endobj
+8 0 obj <</Type/XObject/Subtype/Form/BBox[0 0 90 48]/Resources<</Font<</F )";
+        pdf+=distinct?"9":"6";
+        pdf+=R"( 0 R>>>>>>stream
+BT /F 16 Tf 8 5 Td <00410041> Tj ET
+endstream
+endobj
+9 0 obj <</Type/Font/Subtype/Type0/Encoding/Identity-H/ToUnicode 10 0 R>>endobj
+10 0 obj <<>>stream
+1 beginbfchar <0041> <004C> endbfchar
+endstream
+endobj
+%%EOF)";
+        Bytes data(pdf.begin(),pdf.end());
+        auto doc=parse_scene(data);
+        std::shared_ptr<SvgPage> page;
+        return doc.prepare(0,0,&page).pixels;
+    };
+    auto reference=render(false,true);
+    check(reference==render(true,true),"shared resource dictionary changed text");
+    check(reference!=render(false,false),"nested PDF font binding");
+}
+void pdf_type3(){
+    Bytes b;
+    append(b,R"(%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 60 40]>>endobj
+3 0 obj <</Type/Page/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj
+4 0 obj <<>>stream
+0 1 0 rg BT /F 20 Tf 8 10 Td (!!) Tj ET
+endstream
+endobj
+5 0 obj <</Type/Font/Subtype/Type3/FontMatrix[.002 0 0 .002 0 0]
+/FontBBox[0 0 300 300]/FirstChar 33/LastChar 33/Widths[500]
+/Encoding<</Differences[33 /mark]>>/CharProcs<</mark 6 0 R>>>>endobj
+6 0 obj <<>>stream
+500 0 0 0 300 300 d1 0 0 300 300 re f
+endstream
+endobj
+%%EOF)");
+    auto scene=parse_scene(b);
+    auto im=scene.draw(0,0);
+    auto green=[&](unsigned x){
+        auto i=4*(im.width*48+x);
+        return !im.pixels.at(i) && im.pixels.at(i+1)==255 && !im.pixels.at(i+2);
+    };
+    check(im.width==120 && green(20) && !green(48) && green(60),"Type 3 vector marks");
+}
 void cameras(){
     raw::Sensor s;
     s.width=s.height=s.w=s.h=s.right=s.bottom=16;
@@ -128,8 +198,8 @@ void thumbs(){
 }
 }
 int main()try{
-    cameras();colour();recycle();thumbs();
-    std::cout<<"RAW, ICC, JPEG XT, display storage and thumbnail checks passed\n";
+    cameras();colour();recycle();thumbs();pdf_resources();pdf_type3();
+    std::cout<<"RAW, ICC, JPEG XT, display storage, thumbnails and PDF checks passed\n";
 }catch(const std::exception& e){
     std::cerr<<e.what()<<'\n';
     return 1;

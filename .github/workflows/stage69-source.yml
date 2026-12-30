@@ -1,4 +1,4 @@
-# Qualify the full tree with Panasonic and Sigma preview recovery.
+# Requalify 1.6.4 with scoped PDF font lookup and vector Type 3 glyphs.
 name: Check standalone 1.6.4 source packages
 on:
   push:

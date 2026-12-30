@@ -1,5 +1,4 @@
-# Include the independent scalar JPEG XT base symbol in the dual-library test.
-# Qualify the full tree with Panasonic and Sigma preview recovery.
+# Requalify 1.6.4 with scoped PDF font lookup and vector Type 3 glyphs.
 name: Stage 69 native release qualification
 on:
   push:
