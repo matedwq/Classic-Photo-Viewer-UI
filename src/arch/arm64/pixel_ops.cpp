@@ -3,8 +3,8 @@
 #include "pixel_scalar.hpp"
 #include "decode_policy.hpp"
 
+namespace cpv { bool arm_has_dotprod() noexcept; }
 namespace cpv::pixel_ops {
-bool arm_has_dotprod() noexcept;
 const Features& features() noexcept{
     // Both supported native ABIs require Advanced SIMD.
     static const Features neon{false,false,false,false,false,false,false,true,false,arm_has_dotprod()};

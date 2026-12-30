@@ -1,4 +1,4 @@
-name: Stage 65 processor dispatch and arithmetic
+name: Stage 65 native processor dispatch and arithmetic parity
 on:
   push:
     branches: ['stage65-1.6.0']
