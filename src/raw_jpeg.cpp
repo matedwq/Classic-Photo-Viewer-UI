@@ -95,7 +95,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb,bool kodakPad){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb,bool kodakPad,bool standalone){
     const bool linearRgb=expected_components==3&&!sony422&&!canonRows&&!leaf;
     check(rows&&stride&&std::uint64_t(rows)*stride<=(linearRgb?150u:leaf?112u:64u)*1024*1024&&depth>=2&&depth<=16);
     check(!reduceRgb||(linearRgb&&rows%4==0&&stride%12==0));
@@ -257,7 +257,10 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             // byte. Still require exact sample count and the final EOI.
             if(!expected_components&&components==2&&depth==16&&!s.left&&
                s.data.size()==4&&s.data[0]==255&&!s.data[1])s.data=s.data.subspan(2);
-            check(s.marker()==0xd9&&s.data.empty());
+            // The entropy scan and EOI must be complete. Bytes following
+            // a standalone JPEG (e.g. file padding) are outside its image.
+            // Camera and TIFF payloads retain exact extent validation.
+            check(s.marker()==0xd9&&(standalone||s.data.empty()));
             if(reduceRgb)return reduced;
             if(shift)for(auto& a:samples)a=static_cast<std::uint16_t>(a<<shift);
             return samples;

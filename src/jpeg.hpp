@@ -79,6 +79,8 @@ Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominat
                           JpegZeroBased layout=JpegZeroBased::YCbCr);
 // TIFF baseline segment: explicit container color/sampling and independent global tables.
 struct CmykIcc;
+enum class TiffJpegMode { normal, interchange, rgba };
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
-                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio=false,const CmykIcc* ink=nullptr);
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio=false,const CmykIcc* ink=nullptr,unsigned depth=8,
+                       TiffJpegMode mode=TiffJpegMode::normal);
 }

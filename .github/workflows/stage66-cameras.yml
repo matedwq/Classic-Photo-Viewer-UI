@@ -1,0 +1,87 @@
+name: Stage 66 colour and mirrored camera comparisons
+on:
+  push:
+    branches: ['stage66-1.6.1']
+    paths: ['.github/workflows/stage66-cameras.yml','tools/stage59_cameras.py','tools/stage60_kodak.py']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  cameras:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+          - os: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - name: Build the same camera probe for both releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 40ae37e0de34c88332db888fc9053242b8a4a126fa1ec8b9f6cda5f99e125dc3
+          git -C old checkout --detach FETCH_HEAD
+          for tree in old .; do
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$tree" -B "$tree/out" -A ${{ matrix.arch }} -T v143
+            else
+              cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            fi
+            cmake --build "$tree/out" --target stage49_camera cpv_benchmark_inputs --config Release --parallel 4
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage63_k25.cpp "$tree/out"/libcpv_{thumbnail_core,codec}.a -o "$tree/k25"
+              xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage64_scrub.cpp "$tree/out"/libcpv_{thumbnail_core,benchmark_inputs,codec}.a -o "$tree/visit"
+            fi
+          done
+      - name: Check both revisions against the calibrated 1.6.0 K25 response
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage60_kodak.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe --same-colour > kodak.jsonl
+          else
+            sw_vers -productVersion > system.txt
+            for tree in old . . old . old old .; do
+              "$tree/visit" > visit-step.txt
+              test "$(wc -l < visit-step.txt)" -eq 36
+              sed "s/^/$tree /" visit-step.txt >> visits.txt
+            done
+            python3 tools/stage60_kodak.py old/out/stage49_camera out/stage49_camera --same-colour --quick-look old/k25 ./k25 > kodak.jsonl
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kodak-${{ matrix.os }}
+          path: |
+            kodak.jsonl
+            visits.txt
+            system.txt
+          if-no-files-found: error
+      - name: Check mirrored sensor planes and time the viewer and thumbnail
+        if: always()
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage59_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe --mirrors --same-colour > cameras.jsonl
+          else
+            python3 tools/stage59_cameras.py old/out/stage49_camera out/stage49_camera --mirrors --same-colour > cameras.jsonl
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: camera-${{ matrix.os }}
+          path: cameras.jsonl
+          if-no-files-found: error

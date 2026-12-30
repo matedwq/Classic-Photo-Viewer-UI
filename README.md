@@ -4,6 +4,8 @@ This branch keeps the full development tree for 1.5.8 and the roadmap for subseq
 
 ## Roadmap after 1.5.0
 
+[Stages 66–75](docs/ROADMAP_AFTER_1.6.0.md) cover 1.6.1 through 1.7.0. [Stage 66](docs/STAGE_66.md) covers JPEG and TIFF compatibility, thumbnail latency and animation on Apple silicon.
+
 [Stages 56–65](docs/ROADMAP_AFTER_1.5.0.md) cover 1.5.1 through 1.6.0. [Stage 63](docs/STAGE_63.md) covers document rendering, drawings, Kodak DC25 thumbnails and macOS presentation timing. [Stage 62](docs/STAGE_62.md) covers layered artwork, first photo display and thumbnails on Apple silicon. [Stage 61](docs/STAGE_61.md) covers vector animations, legacy image sequences, APNG and HDR gain maps. [Stage 60](docs/STAGE_60.md) covers camera colour, HDR and animation. [Stage 56](docs/STAGE_56.md) covers animation playback, bounded memory, first display and thumbnails. [Stage 57](docs/STAGE_57.md) covers AVIF sequence playback, HEIC and JPEG XL, partial image recovery and performance on Apple silicon. [Stage 58](docs/STAGE_58.md) covers common raster formats, PNG panorama detail, diagnostics and macOS 26 animation timing. [Stage 59](docs/STAGE_59.md) covers full sensor development, Sony Pixel Shift ARQ, additional DNG profiles and seekable thumbnails.
 
 ## Roadmap after 1.4.0

@@ -250,6 +250,25 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
                 if(copies&&std::size_t(258)*(copies+1)<=expected-out.size()){
                     r.p+=span*copies;
                     n+=258*copies;
+#ifdef CPV_PNG_PIPELINE
+                    // Extend a periodic run by complete windows of the
+                    // same checked match. Keep the normal overlap and
+                    // scanline handling in the output sink.
+                    if constexpr(!std::is_same_v<Output,Bytes>){
+                        const unsigned width=span*(copies+1);
+                        if(width>28){
+                            const auto mask=(std::uint64_t{1}<<width)-1;
+                            const unsigned group=n;
+                            while(n<32768&&expected-out.size()-n>=group&&r.p/8+8<=r.b.size()){
+                                std::uint64_t more;
+                                std::memcpy(&more,r.b.data()+r.p/8,8);
+                                if(((bits^(more>>(r.p%8)))&mask)!=0)break;
+                                r.p+=width;
+                                n+=group;
+                            }
+                        }
+                    }
+#endif
                 }
             }
         }
@@ -652,6 +671,11 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // history and the extra bytes stay in the current row. Only n
             // bytes become visible to the checksum and to future matches.
 #ifdef CPV_PNG_PIPELINE
+            if(n>=128&&n<=end-pos&&!decode_policy.scalar){
+                auto* dst=buffer.data()+pos;
+                if(distance==1){std::memset(dst,dst[-1],n);advance(n);return;}
+                if(distance>=n){std::memcpy(dst,dst-distance,n);advance(n);return;}
+            }
             // Each 16-byte load is in the history available at that step,
             // even for overlapping matches. Never write past the scanline.
             if(((n+15u)&~15u)<=end-pos&&!decode_policy.scalar){

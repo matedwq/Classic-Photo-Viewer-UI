@@ -421,7 +421,8 @@ struct Decoder {
     unsigned fullRows=0;
     bool completeDC=false;
     bool tiffStudio=false;
-    unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1;
+    TiffJpegMode mode=TiffJpegMode::normal;
+    unsigned tiffWidth=0,tiffHeight=0,tiffPhoto=0,tiffH=1,tiffV=1,tiffDepth=8;
     unsigned globalDC=0,globalAC=0;
     explicit Decoder(View b,unsigned reduction=1):c{b},denominator(reduction){dcCondition.fill(16);acCondition.fill(5);}
     unsigned outputWidth() const{return (width+denominator-1)/denominator;}
@@ -487,6 +488,7 @@ struct Decoder {
     }
     void frame(View payload){
         if(ncomp)fail("JPEG duplicate SOF");
+        if(tiff&&tiffDepth!=8)fail("TIFF JPEG precision mismatch");
         Cursor s{payload};
         precision=s.byte();
         if(precision!=8 && (precision!=12||!(extended||progressive)))fail("JPEG sample precision");
@@ -516,8 +518,9 @@ struct Decoder {
             residual->codes.resize(std::size_t(area)*ncomp);
         }
         if(tiff){
-            const unsigned expectedComponents=tiffPhoto==5?4:tiffPhoto==2||tiffPhoto==6?3:1;
+            const unsigned expectedComponents=tiffPhoto==5||mode==TiffJpegMode::rgba?4:tiffPhoto==2||tiffPhoto==6?3:1;
             if(width!=tiffWidth||height!=tiffHeight||ncomp!=expectedComponents)fail("TIFF JPEG frame mismatch");
+            if(tiffPhoto==6&&!tiffH&&!tiffV){tiffH=comp[0].h;tiffV=comp[0].v;}
             for(unsigned i=0;i<ncomp;++i){
                 if(comp[i].h!=(i==0?tiffH:1)||comp[i].v!=(i==0?tiffV:1))fail("TIFF JPEG sampling mismatch");
             }
@@ -883,7 +886,9 @@ struct Decoder {
             const bool yccIds=comp[0].id==1&&comp[1].id==2&&comp[2].id==3;
             const bool zeroIds=comp[0].id==0&&comp[1].id==1&&comp[2].id==2;
             if(adobe==0)rgb=true;
-            else if(adobe==1)rgb=false;
+            // A few exporters leave the four-channel YCCK flag on a
+            // three-channel YCbCr photo. Only trust an unambiguous order.
+            else if(adobe==1||(display&&adobe==2&&yccIds))rgb=false;
             else if(adobe!=-1)fail("JPEG unsupported Adobe transform");
             else if(jfif||yccIds||(comp[0].id=='Y'&&comp[1].id=='C'&&comp[2].id=='c'))rgb=false;
             else if(zeroIds)rgb=zeroBased==JpegZeroBased::RGB;
@@ -1091,7 +1096,8 @@ struct Decoder {
                 // A few encoders pad with zeroes before RSTn. Only allow
                 // this for display at a complete restart interval, and
                 // still require the exact next marker and reset predictors.
-                if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))bits.align(display);
+                if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))
+                    bits.align(display||mode==TiffJpegMode::interchange);
                 // AVI1 and some phone encoders append a stuffed fill byte at an
                 // aligned restart. Never search for a missing marker.
                 if(((avi1&&display&&!extended)||phoneFill)&&c.data.size()-c.p>=4&&
@@ -1184,9 +1190,9 @@ struct Decoder {
            c.data.size()-c.p>=4&&c.data[c.p]==255&&c.data[c.p+1]==0xd0+rst&&
            c.data[c.p+2]==255&&c.data[c.p+3]==0xd9)c.p+=2;
         // Some COOLPIX files leave non-one fill bits in the final byte.
-        // Only discard them after every block of a complete standalone
-        // sequential image, immediately before EOI. Restarts remain strict.
-        if(tiff||ns!=ncomp||c.data.size()-c.p<2||c.data[c.p]!=255||c.data[c.p+1]!=0xd9)
+        // Only discard them after every block of a complete interchange
+        // image, immediately before EOI. Ordinary strips remain strict.
+        if((tiff&&mode!=TiffJpegMode::interchange)||ns!=ncomp||c.data.size()-c.p<2||c.data[c.p]!=255||c.data[c.p+1]!=0xd9)
             bits.align();
         for(unsigned i=0;i<ns;++i)comp[order[i]].sequentialDone=true;
     }
@@ -1205,7 +1211,8 @@ struct Decoder {
         if(blp&&(ncomp!=4||width!=tiffWidth||height!=tiffHeight))fail("BLP JPEG layout");
         if(ncomp==4&&!tiff&&!blp){
             const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
-            if(adobe!=0&&adobe!=2&&!(adobe==-1&&named))
+            const bool numbered=display&&jfif&&comp[0].id==1&&comp[1].id==2&&comp[2].id==3&&comp[3].id==4;
+            if(adobe!=0&&adobe!=2&&!(adobe==-1&&(named||numbered)))
                 fail("JPEG unsupported four-component color layout");
         }
 #ifdef CPV_PIXEL_OPS
@@ -1291,6 +1298,7 @@ struct Decoder {
                     if(ncomp==1)d[0]=d[1]=d[2]=a;
                     else if(ncomp==4){
                         auto b=at(comp[1],x,y),z=at(comp[2],x,y),k=at(comp[3],x,y);
+                        if(mode==TiffJpegMode::rgba){d[0]=z;d[1]=b;d[2]=a;d[3]=k;continue;}
                         if(blp){d[0]=a;d[1]=b;d[2]=z;d[3]=k;continue;}
 #ifdef CPV_PIXEL_OPS
                         if(ink){
@@ -1396,15 +1404,17 @@ struct Decoder {
             if(display&&!scans&&m==0xfe&&c.data.size()-c.p>=4&&
                !c.data[c.p]&&!c.data[c.p+1]&&c.data[c.p+2]==255){c.p+=2;continue;}
             auto p=c.segment();
-            if(display&&!scans&&!ncomp&&m==0xc3&&p.size()>=6){
+            if((display||tiff)&&!scans&&!ncomp&&m==0xc3&&p.size()>=6){
                 const unsigned bits=p[0],h=p[1]*256u+p[2],w=p[3]*256u+p[4],nc=p[5];
                 if((nc!=1&&nc!=3)||p.size()!=6+3*nc||!w||!h||bits<2||bits>16||
                    std::uint64_t(w)*h>budget/(4+2*nc))fail("JPEG lossless geometry");
+                if(tiff&&(w!=tiffWidth||h!=tiffHeight||bits!=tiffDepth||tiffH!=1||tiffV!=1||
+                    (nc==1?tiffPhoto>1:tiffPhoto!=2)))fail("TIFF lossless JPEG layout");
                 // SOF3 has no IDCT. Decode the full predictive scan before display.
                 denominator=1;ncomp=nc;
                 for(unsigned i=0;i<nc;++i)comp[i].id=p[6+3*i];
                 const bool rgb=nc==3&&rgbColor();
-                auto values=raw::lossless_jpeg(c.data,w*nc,h,bits,false,nc);
+                auto values=raw::lossless_jpeg(c.data,w*nc,h,bits,false,nc,false,0,false,false,false,!tiff);
                 const unsigned maximum=(1u<<bits)-1;
                 const int centre=1<<(bits-1);
                 Image image{w,h,std::vector<Byte>(std::size_t(w)*h*4)};
@@ -1445,6 +1455,10 @@ struct Decoder {
                     if(tiff)fail("TIFF arithmetic JPEG");
                     arithmetic=true;extended=true;progressive=m==0xca;frame(p);break;
                 case 0xdc:
+                    // A damaged APP0 marker can carry a complete JFIF
+                    // header. A real DNL always follows a scan.
+                    if(display&&!scans&&!ncomp&&p.size()==14&&
+                       !std::memcmp(p.data(),"JFIF",5)&&!p[12]&&!p[13]){jfif=true;break;}
                     if(!pendingLines||scans!=1||p.size()!=2||256u*p[0]+p[1]!=height)
                         fail("JPEG unexpected DNL");
                     pendingLines=false;
@@ -1635,10 +1649,10 @@ Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominat
     return image;
 }
 Image decode_jpeg_tiff(std::span<const std::uint8_t> bytes,std::span<const std::uint8_t> tables,
-                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio,const CmykIcc* ink){
+                       unsigned width,unsigned height,unsigned photo,unsigned hsub,unsigned vsub,bool studio,const CmykIcc* ink,unsigned depth,TiffJpegMode mode){
     if(bytes.size()<4||bytes.size()>budget||tables.size()>1024u*1024u)fail("TIFF JPEG input");
     Decoder d(bytes);d.tiff=true;d.tiffWidth=width;d.tiffHeight=height;d.tiffPhoto=photo;
-    d.tiffInk=ink;d.tiffStudio=studio;d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
+    d.mode=mode;d.tiffDepth=depth;d.tiffInk=ink;d.tiffStudio=studio;d.tiffH=hsub;d.tiffV=vsub;d.loadTiffTables(tables);
     return d.run();
 }
 }
