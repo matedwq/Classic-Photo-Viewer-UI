@@ -1052,7 +1052,8 @@ int main(int argc,char** argv)try{
         for(long idx:{0L,1L,2L,0L}){
             send(s.isa,"selectItemAtIndex:",idx);
             bench_controls();
-            auto expected=string(idx==1?"Instructions    Scalar":"Instructions    NEON");
+            auto expected=string(idx==1?"Instructions    Scalar":
+                                 cpv::pixel_ops::features().dotprod?"Instructions    NEON DotProd":"Instructions    NEON");
             if(!send<BOOL>(send<id>(s.instructions,"stringValue"),"isEqualToString:",expected))return 8;
         }
         send(s.suite,"selectItemAtIndex:",1L);

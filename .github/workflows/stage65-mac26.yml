@@ -459,3 +459,5 @@ jobs:
 # Rebuild the package with native-size animated image presentation.
 
 # Confirm high-quality fitted animation surfaces in both deployment builds.
+
+# Check the detected ARM instruction set in the AppKit benchmark.
