@@ -1,0 +1,44 @@
+name: Stage 68 real animation loops on Apple silicon
+on:
+  push:
+    branches: ['stage68-1.6.3']
+    paths: ['.github/workflows/stage68-apple-loops.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: macos-15
+    timeout-minutes: 70
+    env:
+      QUALIFIED: 934ef9561870b0d3ffe9bba2974af125278200327cac42c125d44444359aeb3f
+    steps:
+      - name: Build both probes against the exact release candidate
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$QUALIFIED"
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD > tested.txt
+          test "$(cat tested.txt)" = "$QUALIFIED"
+          sw_vers -productVersion > system.txt
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build --parallel 4 --target cpv_thumbnail_core
+          for pair in stage48_playback:play stage42_replay:replay; do
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 -ffp-contract=off \
+              -Isrc -Ibuild/generated -Iports/macos-arm64 "tools/${pair%:*}.cpp" build/libcpv_{thumbnail_core,codec}.a -o "build/${pair#*:}"
+          done
+      - name: Check the Apple viewer against serial decoding and all retained thumbnails
+        run: |
+          set -euo pipefail
+          python3 tools/stage68_loops.py 0 1 > loops.txt
+          test "$(wc -l < loops.txt)" -eq 1864
+          ! grep -q ' ERR ' loops.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-loops
+          path: |
+            system.txt
+            loops.txt
+            tested.txt
