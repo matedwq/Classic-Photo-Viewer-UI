@@ -1,3 +1,4 @@
+# Qualify the corrected TIFF SampleFormat and alpha checks.
 # Check both NITF layouts, external palettes, colour bands and masked blocks.
 # Qualify the append-only 257-extension registry in both app and extension.
 # Include the host icon compiler in the deployment-target check.

@@ -1,3 +1,4 @@
+# Qualify the corrected TIFF SampleFormat and alpha checks.
 name: Stage 66 cycle and DICOM comparison
 on:
   push:

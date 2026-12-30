@@ -220,7 +220,7 @@ struct Directory {
             if(!entries.contains(tag))return 1u;
             // A single unsigned SampleFormat applies to all samples
             // on some otherwise ordinary RGB strips.
-            if(tag==339&&entries.at(tag).count==1&&scalar(tag,0)==1)return 1u;
+            if(tag==339&&photo==2&&spp==3&&entries.at(tag).count==1&&scalar(tag,0)==1)return 1u;
             auto v=values(tag,spp);
             for(auto x:v)if(x!=v.front())bad();
             return v.front();

@@ -1,3 +1,4 @@
+# Qualify the corrected TIFF SampleFormat and alpha checks.
 # Run navigation checks against the final 1.6.1 build.
 name: Stage 66 Large folder selection
 on:

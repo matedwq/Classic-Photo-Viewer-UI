@@ -1,3 +1,4 @@
+# Qualify the corrected TIFF SampleFormat and alpha checks.
 name: Stage 66 colour and mirrored camera comparisons
 on:
   push:

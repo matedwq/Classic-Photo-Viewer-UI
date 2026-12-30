@@ -1408,7 +1408,7 @@ struct Decoder {
                 const unsigned bits=p[0],h=p[1]*256u+p[2],w=p[3]*256u+p[4],nc=p[5];
                 if((nc!=1&&nc!=3)||p.size()!=6+3*nc||!w||!h||bits<2||bits>16||
                    std::uint64_t(w)*h>budget/(4+2*nc))fail("JPEG lossless geometry");
-                if(tiff&&(w!=tiffWidth||h!=tiffHeight||bits!=tiffDepth||tiffH!=1||tiffV!=1||
+                if(tiff&&(mode==TiffJpegMode::rgba||w!=tiffWidth||h!=tiffHeight||bits!=tiffDepth||tiffH!=1||tiffV!=1||
                     (nc==1?tiffPhoto>1:tiffPhoto!=2)))fail("TIFF lossless JPEG layout");
                 // SOF3 has no IDCT. Decode the full predictive scan before display.
                 denominator=1;ncomp=nc;

@@ -1,3 +1,4 @@
+# Qualify the corrected TIFF SampleFormat and alpha checks.
 name: Check standalone 1.6.1 source packages
 on:
   push:
