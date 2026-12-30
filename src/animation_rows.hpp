@@ -128,9 +128,22 @@ public:
                 if(patch){
                     while(previous->ends_[prior]<=y)++prior;
                     stop=std::min(stop,previous->ends_[prior]);
-                    if(!std::memcmp(row,previous->data_.data()+stride*prior,stride)){
+                    const auto* old=previous->data_.data()+stride*prior;
+                    if(!std::memcmp(row,old,stride)){
                         y=stop;
                         continue;
+                    }
+                    // Reuse the unmodified edges of an entire band. Every
+                    // destination row in this intersection contains old.
+                    // Compare whole pixels, including RGB under zero alpha.
+                    if(stop-y>=2&&stride>=512){
+                        std::size_t left=0,right=stride;
+                        while(right-left>=128&&!std::memcmp(row+left,old+left,128))left+=128;
+                        while(right-left>=128&&!std::memcmp(row+right-128,old+right-128,128))right-=128;
+                        if(left||right<stride){
+                            for(;y<stop;++y)std::memcpy(dst.pixels.data()+stride*y+left,row+left,right-left);
+                            continue;
+                        }
                     }
                 }
                 for(;y<stop;++y){

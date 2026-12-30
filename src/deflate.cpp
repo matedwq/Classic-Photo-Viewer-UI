@@ -260,6 +260,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             const auto start=out.size();
             out.resize(start+n);
             auto* p=out.data()+start;
+            if(d==1){std::memset(p,p[-1],n);continue;}
             while(n){
                 const auto copy=std::min(d,n);
                 std::copy_n(p-d,copy,p);p+=copy;n-=copy;d+=copy;
@@ -706,6 +707,16 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 return;
             }
 #endif
+#elif defined(CPV_AMD64)
+            // Keep short matches in registers. Every load ends before
+            // the bytes it writes and the extra store stays inside the
+            // current row, outside the committed prefix.
+            if(distance>=16 && n<=64 && ((n+15u)&~15u)<=end-pos && !decode_policy.scalar){
+                auto* dst=buffer.data()+pos;
+                for(unsigned i=0;i<n;i+=16)std::memcpy(dst+i,dst+i-distance,16);
+                advance(n);
+                return;
+            }
 #endif
             if(distance>=n&&n<=end-pos){
                 std::memcpy(buffer.data()+pos,buffer.data()+pos-distance,n);

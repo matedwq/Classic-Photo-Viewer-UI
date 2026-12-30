@@ -25,10 +25,9 @@ class ThumbnailRows {
     std::vector<Cell> sums;
     ThumbnailCancellation cancel;
     bool flip;
-#ifdef CPV_ARM64
     std::vector<std::uint8_t> strip;
     std::vector<unsigned> columnScratch;
-#ifdef __APPLE__
+#if defined(CPV_ARM64) && defined(__APPLE__)
     // Overlap inflate/unfilter with one independent NEON reduction. Only
     // the producer touches y, dy and strip. Drain before reusing the second
     // buffer or unwinding the PNG decoder (including CRC and cancel errors).
@@ -67,7 +66,6 @@ class ThumbnailRows {
             }
         });
     }
-#endif
 #endif
     // Area <= 2^26, divisor < 2^34. The rounded numerator is below
     // 2^42, so the upward reciprocal can overshoot by at most one
@@ -117,13 +115,19 @@ public:
     // scanline between strips, with a bounded pair of buffers on Apple.
     template<unsigned Step,bool Alpha>
     void png_row(std::span<const std::uint8_t> line){
-#ifdef CPV_ARM64
         constexpr unsigned maxStrip=2u<<20;
         const auto stride=width*Step;
         const auto capacity=(height+out.height-1)/out.height+1;
         // Each of the two interior sums receives at most ceil(n/2)
         // columns. Widen both before combining colour times alpha.
+#ifdef CPV_ARM64
         constexpr unsigned ratio=2;
+#else
+        // The AMD64 strip reducer accepts opaque RGB/BGRX. RGBA still
+        // needs the general premultiplied integrator on this architecture.
+        if constexpr(Alpha){ append<Step,true>(line);return; }
+        constexpr unsigned ratio=4;
+#endif
         const unsigned group=Alpha?(width/out.width+1)/2:width/out.width;
         if(!decode_policy.scalar && width>=ratio*out.width && height>=ratio*out.height &&
            height<=256*out.height && Wide(capacity)*stride<=maxStrip &&
@@ -140,7 +144,7 @@ public:
                     if(pending->group){
                         // Amortise a dispatch across complete destination
                         // rows. Never exceed the original 2 MiB strip cap.
-                        count=std::max(capacity,std::min(height/2,(maxStrip/2)/stride));
+                        count=std::max(capacity,std::min(height/2,std::min(maxStrip/2,512u<<10)/stride));
                         pending->data.resize(count*stride);
                         columnScratch.resize(width*4);
                     }
@@ -179,7 +183,6 @@ public:
             ++y;
             return;
         }
-#endif
         append<Step,Alpha>(line);
     }
     // A band owns complete destination rows. At a fractional boundary
@@ -383,14 +386,15 @@ public:
     // raster with the general integrator. No partial sums are committed.
     bool try_bgra(std::span<const std::uint8_t> bytes){
         if(y||dy||cancel.requested||decode_policy.scalar||width>16384||
-           width<4*out.width||height<4*out.height||height>256*out.height||
+           width<2*out.width||height<2*out.height||height>256*out.height||
            bytes.size()!=Wide(width)*height*4||Wide(width)*height>16777216)
             return false;
-        const auto bands=std::min({4u,out.height,1+unsigned(Wide(width)*height/262144)});
+        const auto bands=std::min({arm_decode_capacity(),out.height,1+unsigned(Wide(width)*height/262144)});
+
         // The sum of whole interior columns is at most
         // floor(width / out.width) * height * 65025.
         const bool fits=Wide(width/out.width)*height<=65536;
-        std::array<bool,4> done{},transparent{};
+        std::array<bool,6> done{},transparent{};
         heif_parallel_for(0,bands,bands,[&](std::size_t i){
             std::vector<unsigned> scratch;
             bool alpha=false;

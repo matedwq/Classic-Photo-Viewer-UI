@@ -216,6 +216,20 @@ Image render(const Plane &p, B data, U edge) {
         !p.palette && p.bytes==1 && p.kind==Kind::uint && (!p.precision||p.precision==8) &&
         !p.shift && std::isnan(p.blank) && p.gain==1 && !p.bias && !p.invert && !p.sigmoid &&
         min==0 && max==255;
+    // Fold the signed first entry, precision and clamping into one small
+    // display palette. Only opaque entries use the RGB area integrator.
+    std::array<Pixel,256> display;
+    bool indexed=!decode_policy.scalar && p.palette && !p.palette->empty() && p.bytes==1 &&
+        p.channels==1 && !p.complex && (p.kind==Kind::uint || p.kind==Kind::sint) &&
+        std::isnan(p.blank) && p.gain==1 && !p.bias;
+    if(indexed){
+        for(unsigned i=0;i<display.size();++i){
+            const uint8_t raw=uint8_t(i);
+            auto v=std::clamp(p.value(&raw)-p.firstIndex,0.,double(p.palette->size()-1));
+            display[i]=(*p.palette)[size_t(v)];
+            if(display[i][3]!=255){indexed=false;break;}
+        }
+    }
     auto pixel = [&](size_t i) -> Pixel {
         if (!lut.empty()) {
             auto v = lut[p.bytes == 1 ? data[i] : U(data[2 * i]) + 256u * data[2 * i + 1]];
@@ -268,6 +282,10 @@ Image render(const Plane &p, B data, U edge) {
             const U y=U(rowIndex);
             auto row = im.pixels.data() + size_t(p.flip ? p.h - y - 1 : y) * p.w * 4;
             const auto offset=size_t(y)*p.w;
+            if(indexed && !p.mirror){
+                for(U x=0;x<p.w;++x)std::memcpy(row+4*x,display[data[offset+x]].data(),4);
+                return;
+            }
             if(rgb8 && !p.mirror && !p.planar){
                 pixel_ops::expand24(data.data()+3*offset,row,p.w,!p.bgr);
                 return;
@@ -330,14 +348,15 @@ Image render(const Plane &p, B data, U edge) {
                 dst[3] = 255;
                 continue;
             }
-            if(rgb8){
+            if(rgb8||indexed){
                 Size rgb[3]{};
                 for(U j=r.first;j<=r.last;++j){
                     const auto wy=j==r.first?r.left:j==r.last?r.right:h;
                     U line[3]{};
                     for(U k=col.first;k<=col.last;++k){
                         const U wx=k==col.first?col.left:k==col.last?col.right:w;
-                        auto a=pixel(size_t(j)*p.w+k);
+                        const auto index=size_t(j)*p.w+k;
+                        auto a=indexed?display[data[index]]:pixel(index);
                         for(unsigned c=0;c<3;++c)line[c]+=a[c]*wx;
                     }
                     for(unsigned c=0;c<3;++c)rgb[c]+=Size(line[c])*wy;

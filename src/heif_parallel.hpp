@@ -12,6 +12,9 @@
 #endif
 
 namespace cpv {
+#ifdef CPV_WINDOWS_POOL
+void run_decode_batch(unsigned workers,void* context,void (*run)(void*,unsigned)) noexcept;
+#endif
 #ifdef CPV_ARM64
 unsigned arm_decode_capacity() noexcept;
 #endif
@@ -79,6 +82,8 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
             (*static_cast<decltype(run)*>(p))(unsigned(i));
         });
     }
+#elif defined(CPV_WINDOWS_POOL)
+    run_decode_batch(workers,&run,[](void* p,unsigned i){ (*static_cast<decltype(run)*>(p))(i); });
 #else
     {
         std::array<std::jthread,limit-1> helpers;

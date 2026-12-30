@@ -37,6 +37,29 @@ bool equal_bits(Bytes data,std::size_t a,std::size_t b,std::size_t n){
         a+=head+8*bytes;b+=head+8*bytes;n-=head+8*bytes;
         if(!n)return true;
     }
+    // Different bit phases. Compare two full words at a time, carrying
+    // the high bits from the next word. The initial tail check guarantees
+    // a complete eight-byte lookahead for either row.
+    if(n>=128){
+        const auto sa=a&7,sb=b&7;
+        const auto* x=data.data()+a/8;
+        const auto* y=data.data()+b/8;
+        auto word=[](const std::uint8_t* p){
+            std::uint64_t v;std::memcpy(&v,p,8);
+            return v;
+        };
+        auto vx=word(x),vy=word(y);
+        while(n>=128){
+            auto x1=word(x+8),x2=word(x+16),y1=word(y+8),y2=word(y+16);
+            auto lo=(vx>>sa)|(sa?x1<<(64-sa):0);
+            auto hi=(x1>>sa)|(sa?x2<<(64-sa):0);
+            auto otherLo=(vy>>sb)|(sb?y1<<(64-sb):0);
+            auto otherHi=(y1>>sb)|(sb?y2<<(64-sb):0);
+            if((lo^otherLo)|(hi^otherHi))return false;
+            vx=x2;vy=y2;x+=16;y+=16;
+            n-=128;a+=128;b+=128;
+        }
+    }
     while(n>56){
         if((read(a)^read(b))&0x00ffffffffffffffull)return false;
         n-=56;a+=56;b+=56;

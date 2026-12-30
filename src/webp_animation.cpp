@@ -60,12 +60,12 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
     }
     unsigned workers=retained>=2*1024*1024&&parsed.frames.size()>=3?3:1;
     if(workers>1&&parsed.frames.size()>=4){
-#ifdef __APPLE__
-        // Cap simultaneous scratch space for larger lossless frames.
-        workers=retained<=(24u<<20)?arm_decode_capacity():4u;
-#else
-        workers=4;
-#endif
+        // More independent frames can share the same 32 MiB scratch
+        // allowance on six-core machines. Keep large rectangles bounded.
+        const auto largest=std::max_element(parsed.frames.begin(),parsed.frames.end(),[](const auto& a,const auto& b){
+            return std::uint64_t(a.width)*a.height<std::uint64_t(b.width)*b.height;
+        });
+        workers=std::uint64_t(largest->width)*largest->height<=(8u<<20)/6 ? 6u:4u;
     }
     // Keep large rectangles serial. At most 32 MiB of simultaneous
     // output within the existing 128 MiB retained-frame budget.

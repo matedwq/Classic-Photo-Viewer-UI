@@ -3,11 +3,19 @@
 #include "pixel_scalar.hpp"
 #include "decode_policy.hpp"
 
+#ifdef _WIN32
 namespace cpv { bool arm_has_dotprod() noexcept; }
+#endif
 namespace cpv::pixel_ops {
 const Features& features() noexcept{
     // Both supported native ABIs require Advanced SIMD.
+#ifdef _WIN32
     static const Features neon{false,false,false,false,false,false,false,true,false,arm_has_dotprod()};
+#elif defined(__ARM_FEATURE_DOTPROD)
+    static constexpr Features neon{false,false,false,false,false,false,false,true,false,true};
+#else
+    static constexpr Features neon{false,false,false,false,false,false,false,true};
+#endif
     static constexpr Features fallback{};
     return decode_policy.scalar?fallback:neon;
 }

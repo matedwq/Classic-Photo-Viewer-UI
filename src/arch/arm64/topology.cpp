@@ -11,6 +11,7 @@
 #endif
 
 namespace cpv {
+#ifdef _WIN32
 bool arm_has_dotprod() noexcept {
 #if defined(_WIN32) && defined(_MSC_VER) && !defined(__clang__)
     // Windows 10 2004 and later. Older SDKs omit the name (feature 43).
@@ -21,6 +22,7 @@ bool arm_has_dotprod() noexcept {
     return false;
 #endif
 }
+#endif
 // Count physical cores by efficiency class once, outside inner loops. Give
 // interactive decodes priority on the faster cluster without pinning threads
 // or relying on a particular SoC name. Reserve capacity on low-memory PCs.

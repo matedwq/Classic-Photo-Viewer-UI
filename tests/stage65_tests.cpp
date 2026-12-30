@@ -1,4 +1,6 @@
 #include "deflate.hpp"
+#include "animation_rows.hpp"
+#include "heif_parallel.hpp"
 #include "pixel_ops.hpp"
 #include "row_sums.hpp"
 #include <algorithm>
@@ -11,6 +13,42 @@ namespace {
 using namespace cpv;
 using pack::Bytes;
 void expect(bool ok){if(!ok)throw std::runtime_error("Native arithmetic mismatch");}
+void partial_bands(){
+    constexpr unsigned w=451,h=372;
+    Image a{w,h,Bytes(4*w*h)},b=a,decoded;
+    for(unsigned y=0;y<h;++y){
+        for(unsigned x=0;x<w;++x){
+            const unsigned k=4*(y*w+x);
+            a.pixels[k]=b.pixels[k]=std::uint8_t(x);
+            a.pixels[k+1]=std::uint8_t(y/11);
+            b.pixels[k+1]=std::uint8_t(y/13);
+            // Changes below alpha zero and at the final byte must survive.
+            if(x==159 || (x==w-1 && y>=350))b.pixels[k+2]=19;
+            if(x==w-1 && y<20)a.pixels[k+3]=99;
+        }
+    }
+    AnimationRows first,second;
+    auto x=a,y=b;
+    expect(first.pack(x)&&second.pack(y));
+    first.expand(decoded);
+    expect(decoded.pixels==a.pixels);
+    second.expand(decoded,&first);
+    expect(decoded.pixels==b.pixels);
+    first.expand(decoded,&second);
+    expect(decoded.pixels==a.pixels);
+}
+void dispatch(){
+    bool caught=false;
+    try{
+        heif_parallel_for(0,129,6,[](std::size_t i){
+            if(i==83)throw std::runtime_error("stop");
+        });
+    }catch(const std::runtime_error&){caught=true;}
+    expect(caught);
+    std::array<unsigned,257> slots{};
+    heif_parallel_for(0,slots.size(),6,[&](std::size_t i){slots[i]=unsigned(i+1);});
+    for(unsigned i=0;i<slots.size();++i)expect(slots[i]==i+1);
+}
 void checksums(){
     using namespace deflate;
     for(unsigned n:{15u,16u,127u,128u,255u,256u,511u,512u,1023u,4096u,4097u,8223u,65537u}){
@@ -74,7 +112,7 @@ int main(){
         ScopedDecodePolicy policy({false,mode==2,mode==1});
         if(mode)expect(!features().vnni&&!features().avx512);
         if(mode==2)expect(!features().neon&&!features().avx2&&!features().dotprod);
-        checksums();
+        dispatch();partial_bands();checksums();
         columns<3>();columns<4>();
         std::array<std::uint8_t,256> mono{};
         for(unsigned i=0;i<256;++i)mono[i]=std::uint8_t(i);

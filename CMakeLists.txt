@@ -87,6 +87,10 @@ else()
 endif()
 set(CPV_JXL src/jxl.cpp src/jxl_effects.cpp src/jxl_icc.cpp src/jxl_coding.cpp src/jxl_modular.cpp src/jxl_vardct.cpp src/jxl_transform.cpp src/jxl_display.cpp)
 target_compile_definitions(cpv_codec PRIVATE CPV_PIXEL_OPS)
+if(WIN32)
+  target_sources(cpv_codec PRIVATE src/windows_decode_pool.cpp)
+  target_compile_definitions(cpv_codec PUBLIC CPV_WINDOWS_POOL)
+endif()
 # Limit instruction growth in the large parsers and container dispatch.
 # Retain full speed optimisation for pixel, entropy and presentation loops.
 set(compact_sources src/documents.cpp src/extra_formats.cpp src/scene.cpp
