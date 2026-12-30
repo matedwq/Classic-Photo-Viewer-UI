@@ -188,6 +188,9 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
         require(size>=28);
         auto type=f.get(at+8);
         Section item{f.get(at+12),f.get(at+16),f.get(at+20),f.get(at+24),part(bytes,at+28,size-28)};
+        // An empty contact sheet is optional. Keep validating every
+        // sensor section even when no preview can be used for colour.
+        if(type==2&&(!item.width||!item.height||item.width>16384||item.height>16384))continue;
         require(item.width&&item.height&&item.width<=16384&&item.height<=16384);
         auto pixels=item.width*item.height;
         if(type==1||type==3){

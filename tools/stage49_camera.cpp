@@ -56,7 +56,7 @@ int main(int argc,char** argv){
     std::vector<uint8_t> b;
     std::array<uint8_t,65536> chunk;
     while(auto n=std::fread(chunk.data(),1,chunk.size(),stdin)){
-        if(b.size()+n>(arq?384ull:256ull)*1024*1024)return 2;
+        if(b.size()+n>(arq?sony_arq_limit:256ull*1024*1024))return 2;
         b.insert(b.end(),chunk.data(),chunk.data()+n);
     }
     if(std::ferror(stdin)||b.empty())return 2;
