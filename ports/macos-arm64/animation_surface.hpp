@@ -13,15 +13,16 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
         const auto w=rows->width(),h=rows->height();
         const auto n=std::size_t(w)*h*4;
         auto surface=AnimationBuffers::acquire(buffers,n);
-        auto* bytes=surface->data();
         // Feed the owning provider directly. Expanding a second straight
         // BGRA frame first would double the output traffic on every advance.
         const unsigned bands=n>=(4u<<20)?std::min(3u,h):1u;
-        heif_parallel_for(0,bands,bands,[&](std::size_t i){
-            rows->render(unsigned(i*h/bands),unsigned((i+1)*h/bands),bytes,
-                [](const auto* src,auto* dst,unsigned count){
-                    pixel_ops::convert(src,dst,count,pixel_ops::Op::premultiply);
-                });
+        auto* bytes=surface->render(*rows,[&](auto* dst,const auto& old){
+            heif_parallel_for(0,bands,bands,[&](std::size_t i){
+                rows->update(unsigned(i*h/bands),unsigned((i+1)*h/bands),dst,
+                    [](const auto* src,auto* out,unsigned count){
+                        pixel_ops::convert(src,out,count,pixel_ops::Op::premultiply);
+                    },old);
+            });
         });
         return make_picture(w,h,std::move(surface),bytes,n);
     }

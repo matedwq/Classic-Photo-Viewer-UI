@@ -99,27 +99,10 @@ void transfers(){
 }
 
 void alpha(){
-    Bytes b{255,216};
-    auto box=[&](std::string_view name,const Bytes& data,unsigned seq=1,unsigned size=0){
-        Bytes body{'J','P',0,1};put(body,seq);put(body,8+(size?size:unsigned(data.size())));
-        append(body,name);body.insert(body.end(),data.begin(),data.end());marker(b,235,body);
-    };
-    Bytes f;append(f,"jpxt");put(f,0);append(f,"jpxtirfpacfp");box("ftyp",f);
-    Bytes table{8};for(unsigned i=0;i<256;++i)put(table,256*i,2);box("TONE",table);
-    Bytes spec;put(spec,10);append(spec,"LPTS");put(spec,0,2);put(spec,11);append(spec,"OCON");put(spec,0x820000,3);
-    box("SPEC",spec);
-    Bytes as;put(as,18);append(as,"AMUL");put(as,0x1000,2);put(as,0);put(as,0);
-    put(as,11);append(as,"OCON");put(as,0x031000,3);
-    put(as,26);append(as,"CURV");put(as,0x1510,2);put(as,0);
-    put(as,std::bit_cast<unsigned>(1.f/255));put(as,0);put(as,0);
-    put(as,9);append(as,"LDCT");as.push_back(0);box("ASPC",as);
-    auto a=jpeg();
-    box("ALFA",Bytes(a.begin(),a.begin()+20),1,unsigned(a.size()));
-    box("RESI",jpeg({255,216},true));
-    check(!hdr_signature(jpeg(b)),"truncated ALFA");
-    box("ALFA",Bytes(a.begin()+20,a.end()),2,unsigned(a.size()));
+    check(!hdr_signature(xtOpacity(1,true)),"truncated ALFA");
+    const auto data=xtOpacity(1);
     std::vector<float> f32;
-    auto im=decode_hdr(jpeg(b),{0,1,false,&f32});
+    auto im=decode_hdr(data,{0,1,false,&f32});
     check(im.pixels.size()==256&&im.pixels[3]==128&&f32[3]==128.f/255&&
           std::abs(f32[0]-129*256/65535.f)<1e-6,"straight alpha and residual");
 }

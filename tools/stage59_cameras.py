@@ -54,7 +54,16 @@ def compare(row, old, new, same_colour=False):
         a, b = [], []
         for exe in (old, new, new, old, new, old, old, new):
             result = capture(exe, file, "--view")
-            if n == 1111 and Path("docs/stage60-colour.json").exists():
+            if "--stage69" in sys.argv and row["ext"] == "DNG":
+                # Six DNGs with separately recorded output for each version.
+                # The underlying sensor plane and geometry must still match.
+                pins = json.loads(Path("docs/stage69-dng.json").read_text())[str(n)]
+                version = "163" if exe == old else "164"
+                assert result[4] == pins["display_" + version], (n, version, result)
+                assert result[7] == pins["thumbnail_" + version], (n, version, result)
+                if a:
+                    assert a[0][2:4] + a[0][5:7] == result[2:4] + result[5:7]
+            elif n == 1111 and Path("docs/stage60-colour.json").exists():
                 # The DP0 Quattro has an intentional display response change.
                 # Both expected fingerprints come from the independent replay.
                 data = json.loads(Path("docs/stage60-colour.json").read_text())

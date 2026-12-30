@@ -28,33 +28,6 @@ void rgb(){
         check(im.pixels[3]==17&&im.pixels[4]==255&&im.pixels[7]==0&&im.pixels[8]==0,"alpha and endpoints");
     }
 }
-Bytes printer(unsigned kind){
-    // Two points per dimension. Independent C, M, Y and black responses.
-    Bytes b(144);b[8]=kind==2?4:2;
-    set(b,12,0x70727472);set(b,16,0x434d594b);set(b,20,0x4c616220);set(b,36,0x61637370);
-    set(b,128,1);set(b,132,0x41324230);set(b,136,144);
-    if(kind==2){
-        b.resize(144+136);
-        set(b,144,0x6d414220);b[152]=4;b[153]=3;
-        set(b,156,32);set(b,168,116);set(b,172,68);
-        for(unsigned i=0;i<7;++i)set(b,176+12*i,0x63757276);
-        set(b,260,0x02020202);b[276]=2;
-    }else{
-        b.resize(144+48);
-        set(b,144,kind?0x6d667432:0x6d667431);b[152]=4;b[153]=3;b[154]=2;
-        for(unsigned i=0;i<3;++i)set(b,156+16*i,65536);
-        if(kind){put(b,0x00020002);for(unsigned i=0;i<4;++i)put(b,65535);}
-        else for(unsigned i=0;i<1024;++i)b.push_back(std::uint8_t(i));
-    }
-    for(unsigned i=0;i<16;++i){
-        for(unsigned v:{i&1?0u:i&8?100u:255u,i&4?178u:128u,i&2?190u:128u})
-            put(b,v*(kind==2?257:kind?256:1),kind?2:1);
-    }
-    if(kind==1)for(unsigned i=0;i<3;++i)put(b,65535);
-    if(!kind)for(unsigned i=0;i<768;++i)b.push_back(std::uint8_t(i));
-    set(b,0,unsigned(b.size()));set(b,140,unsigned(b.size()-144));
-    return b;
-}
 Bytes fourJpeg(const Bytes& profile,int adobe){
     Bytes b{255,216},icc;
     append(icc,"ICC_PROFILE");icc.insert(icc.end(),{0,1,1});

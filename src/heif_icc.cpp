@@ -259,13 +259,19 @@ static std::shared_ptr<const RgbLut> readLut(Bytes b,bool cmyk=false){
     const auto space=cmyk?fourcc('C','M','Y','K'):fourcc('R','G','B',' ');
     if(b.size()<132||be(b,16)!=space)return {};
     unsigned n=be(b,128);check(n<=256&&132+12*n<=b.size());
-    unsigned selected=0,relative=0;
+    // Use the profile's device-to-PCS intent when supplied. Media-relative
+    // and absolute share A2B1 here (display against the adapted white).
+    unsigned selected=0,relative=0,saturation=0;
     for(unsigned i=0;i<n;++i){
         unsigned p=132+12*i;
         if(be(b,p)==fourcc('A','2','B','0')){check(!selected);selected=p;}
         if(be(b,p)==fourcc('A','2','B','1')){check(!relative);relative=p;}
+        if(be(b,p)==fourcc('A','2','B','2')){check(!saturation);saturation=p;}
     }
-    if(!selected)selected=relative;
+    const auto intent=be(b,64);
+    if((intent==1||intent==3)&&relative)selected=relative;
+    if(intent==2&&saturation)selected=saturation;
+    if(!selected)selected=relative?relative:saturation;
     if(!selected)return {};
     auto len=be(b,0);
     check(len>=132+12*n&&len<=b.size()&&b.size()-len<=3&&len<=4*1024*1024&&

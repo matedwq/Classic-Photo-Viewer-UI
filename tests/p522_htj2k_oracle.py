@@ -63,6 +63,15 @@ def run(folder):
             else:
                 counts[suffix, 'lossy samples with delta > 1'] += int((diff > 1).sum())
                 counts[suffix, 'lossy samples'] += diff.size
+                # Record the endpoints independently. A clipped white
+                # and a wrapped reference zero are not a rounding error.
+                white = (samples == (1 << depth) - 1)
+                near_white = (samples == (1 << depth) - 2)
+                saturated = (white | near_white) & (out == 255) & (reference == 0)
+                counts[suffix, 'maximum returned as zero by reference'] += int((saturated & white).sum())
+                counts[suffix, 'one below maximum returned as zero'] += int((saturated & near_white).sum())
+                counts[suffix, 'one-code differences'] += int((diff == 1).sum())
+                assert np.all((diff <= 1) | saturated), (n, suffix, diff.max())
     print(counts)
 
 

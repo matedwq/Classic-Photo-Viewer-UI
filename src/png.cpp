@@ -614,7 +614,9 @@ Image decode_png_frame(View envelope,View stream,const PngRow* rows,bool* sameRo
     if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
     return parse_png(envelope,false,false,0,false,nullptr,rows,stream,nullptr,nullptr,sameRow);
 }
-Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
+Image decode_apng_default(View b,const PngRow* sink,bool* sameRow){
+    return parse_png(b,false,true,0,true,nullptr,sink,{},nullptr,nullptr,sameRow);
+}
 Image decode_png(View b){return parse_png(b,false);}
 void png_rows(View b,const PngRow& consume){
     if(!consume)bad();

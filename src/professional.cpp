@@ -347,12 +347,11 @@ struct XtLayer {
 struct Xt {
     B tone;
     XtLayer residual,alpha;
-    bool floating=false;
+    bool floating=false,associated=false;
 };
-// Part 9 straight opacity with a sequential eight-bit base. Require a
-// unit linear mapping. Matte, premultiplied and refined alpha require
-// different compositing or transforms and must not masquerade as this.
-void alphaSpec(B payload){
+// Part 9 unit opacity with a sequential eight-bit base. Both straight
+// and associated data can use the same independent alpha decoder.
+void alphaSpec(B payload,Xt& xt){
     Reader specs{payload};
     unsigned seen=0;
     while(!specs.data.empty()){
@@ -362,7 +361,9 @@ void alphaSpec(B payload){
         auto data=specs.take(len-8);
         unsigned flag=0;
         if(match(key,"AMUL")){
-            require(data.size()==10&&data[0]==0x10&&std::all_of(data.begin()+1,data.end(),[](Byte v){return !v;}));
+            require(data.size()==10&&(data[0]==0x10||data[0]==0x20)&&
+                    std::all_of(data.begin()+1,data.end(),[](Byte v){return !v;}));
+            xt.associated=data[0]==0x20;
             flag=1;
         }else if(match(key,"OCON")){
             require(data.size()==3&&data[0]==3&&word(data,1)==0x1000);
@@ -415,7 +416,7 @@ Xt readXt(B b){
             xt.tone=payload.subspan(1);
         }else if(match(type,"ASPC")){
             require(brand&&alphaBrand&&!alphaConfigured);
-            alphaSpec(payload);
+            alphaSpec(payload,xt);
             alphaConfigured=true;
         }else if(match(type,"SPEC")){
             require(brand&&!configured);
@@ -449,7 +450,7 @@ Xt readXt(B b){
 }
 Image xtImage(B b,const Xt& xt,ProfessionalView view){
     require(!view.layer);
-    auto image=decode_jpeg(b);
+    auto image=decode_jpeg_xt_base(b);
     const Size area=Size(image.width)*image.height;
     require(area<=32ull*1024*1024);
     const auto layer=xt.residual.decode(image.width,image.height);
@@ -478,7 +479,9 @@ Image xtImage(B b,const Xt& xt,ProfessionalView view){
                 return std::bit_cast<float>((bits<<13)+(112u<<23));
             };
             float alpha=opacity.codes.empty()?1.f:opacity.codes[i]/255.f;
-            display.store(p,channel(p[2],91881*v),channel(p[1],-22554*u-46802*v),channel(p[0],116130*u),alpha);
+            const float factor=xt.associated?(alpha>0?1/alpha:0):1;
+            display.store(p,channel(p[2],91881*v)*factor,channel(p[1],-22554*u-46802*v)*factor,
+                          channel(p[0],116130*u)*factor,alpha);
         }
     });
     return image;
@@ -767,7 +770,7 @@ Image gainImage(B b,ProfessionalView view) {
         return std::exp2(weight*std::lerp(k.lo,k.hi,t));
     };
     std::array<std::array<float,256>,3> factors;
-    const bool uniformCodes=!phone&&!direct&&weight!=0&&shared&&!decode_policy.scalar&&
+    const bool uniformCodes=!phone&&!direct&&weight!=0&&!decode_policy.scalar&&
                             Size(src.width)*src.height>=4096;
     if(direct||uniformCodes)for(unsigned c=0;c<(shared?1u:3u);++c)
         for(unsigned i=0;i<256;++i)factors[c][i]=multiplier(c,i/255.f);
@@ -833,9 +836,9 @@ Image gainImage(B b,ProfessionalView view) {
                     else if(uniformCodes){
                         const auto top=gain.pixels.data()+Size(v.lo)*gain.width*4;
                         const auto bottom=gain.pixels.data()+Size(v.hi)*gain.width*4;
-                        const auto a=top[4*u.lo+2],b=top[4*u.hi+2];
-                        const auto d=bottom[4*u.lo+2],e=bottom[4*u.hi+2];
-                        if(a==b&&a==d&&a==e)factor=factors[0][a];
+                        const auto a=top[4*u.lo+2-c],b=top[4*u.hi+2-c];
+                        const auto d=bottom[4*u.lo+2-c],e=bottom[4*u.hi+2-c];
+                        if(a==b&&a==d&&a==e)factor=factors[c][a];
                         else factor=multiplier(c,std::lerp(std::lerp(float(a),float(b),u.f),
                             std::lerp(float(d),float(e),u.f),v.f)/maximum);
                     }else factor=multiplier(c,std::lerp(line(v.lo),line(v.hi),v.f)/maximum);

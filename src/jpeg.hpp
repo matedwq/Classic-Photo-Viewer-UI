@@ -12,6 +12,8 @@ std::span<const std::uint8_t> jpeg_standard_tables() noexcept;
 // BLP1 stores independent B,G,R,A planes in a JPEG frame, without CMYK conversion.
 Image decode_blp_jpeg(std::span<const std::uint8_t> bytes,unsigned width,unsigned height);
 Image decode_jpeg(std::span<const std::uint8_t> bytes);
+// The XT reconstruction must combine the residual before unassociation.
+Image decode_jpeg_xt_base(std::span<const std::uint8_t> bytes);
 // Single-component SOF1 DNG tiles. Keep codes at sensor precision.
 std::vector<std::uint16_t> decode_jpeg_sensor(std::span<const std::uint8_t> bytes,unsigned width,unsigned height);
 // JPEG XT sequential, full sampling. Planar unsigned codes before

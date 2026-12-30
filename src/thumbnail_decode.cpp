@@ -24,6 +24,7 @@
 #include "png.hpp"
 #include "apng.hpp"
 #include "gif_playback.hpp"
+#include "gif_palette.hpp"
 #include "asset_pack.hpp"
 #include "webp_canvas.hpp"
 #include "heif_alpha.hpp"
@@ -664,6 +665,17 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         budget("Thumbnail encoded input budget");
     const auto edge=std::min(requested_edge,limits.output_edge);
     ThumbnailDecodeInfo info;Image image;
+    auto compact_poster=[&]{
+        const U count=U(info.source_width)*info.source_height;
+        return !decode_policy.scalar&&info.orientation==1&&count>=131072&&count<=(8u<<20)&&
+               std::max(info.source_width,info.source_height)>edge;
+    };
+    auto reduce_poster=[&](const AnimationRows& packed)->DecodedThumbnail{
+        ThumbnailRows rows(packed.width(),packed.height(),edge,limits,cancellation);
+        packed.each_run([&](View line,unsigned n){rows.append_equal(line,n);});
+        info.decoded_width=packed.width();info.decoded_height=packed.height();
+        return {rows.finish(),info};
+    };
     if(starts(bytes,{'P','K',3,4})){
         layers::Archive zip{TiffInput(bytes)};
         layers::CameraPackage package(zip);
@@ -821,7 +833,16 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
         else{
             info.path="apng-default-bounded";
-            try{image=decode_apng_default(bytes);}
+            try{
+                if(compact_poster()&&bytes.size()>28&&!bytes[28]){
+                    AnimationRows packed;
+                    bool same=false;
+                    image=packed.collect(info.source_width,info.source_height,[&](const PngRow& sink){
+                        decode_apng_default(bytes,&sink,&same);
+                    },&same);
+                    if(packed.matches(image))return reduce_poster(packed);
+                }else image=decode_apng_default(bytes);
+            }catch(const ThumbnailError&){throw;}
             catch(const std::runtime_error&){
                 image=apng_first_rectangle(bytes);
                 info.path="apng-first-rectangle";
@@ -832,10 +853,26 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         try{
             const auto end=gif_first_end(bytes,limits,info);
             std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
-            auto gif=decode_gif(selected);gif.width=info.source_width;gif.height=info.source_height;
+            auto gif=compact_poster()?decode_indexed_poster(selected):decode_gif(selected);
+            gif.width=info.source_width;gif.height=info.source_height;
             auto& first=gif.frames.front();
-            if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height&&
-               !first.image.pixels.empty())image=std::move(first.image);
+            if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height){
+                if(!first.indices.empty()){
+                    ThumbnailRows rows(gif.width,gif.height,edge,limits,cancellation);
+                    std::vector<std::uint8_t> line(4*gif.width);
+                    for(unsigned y=0;y<gif.height;){
+                        const auto* p=first.indices.data()+std::size_t(y)*gif.width;
+                        unsigned n=1;
+                        while(n<gif.height-y&&!std::memcmp(p,p+std::size_t(n)*gif.width,gif.width))++n;
+                        gif_detail::expand(p,line.data(),gif.width,first.palette);
+                        rows.append_equal(line,n);
+                        y+=n;
+                    }
+                    info.decoded_width=gif.width;info.decoded_height=gif.height;
+                    return {rows.finish(),info};
+                }
+                image=std::move(first.image);
+            }
             else{GifCanvas canvas(gif);image=canvas.show(first);}
         }catch(const std::runtime_error& error){
             const auto* failure=dynamic_cast<const ThumbnailError*>(&error);
@@ -865,7 +902,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             image=decode_webp_still_for_display(bytes,frame,partial);
             if(partial)info.path="webp-partial";
         }else{
-            auto first=decode_webp_frame(bytes,frame);
+            AnimationRows packed;
+            const bool compact=compact_poster()&&!frame.x&&!frame.y&&
+                frame.width==container.width&&frame.height==container.height;
+            auto first=decode_webp_frame(bytes,frame,compact?&packed:nullptr);
+            if(packed.matches(first))return reduce_poster(packed);
             if(!frame.x&&!frame.y&&first.width==container.width&&first.height==container.height)
                 image=std::move(first);
             else{

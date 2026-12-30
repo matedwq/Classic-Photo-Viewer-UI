@@ -49,12 +49,16 @@ Matrix display(const Camera& c){
     auto n=c.neutral;
     Matrix result=identity;
     if(c.matrix){
-        Matrix inv{};
+        Matrix inv{},individual{};
         Triple white{};
+        double fraction=0;
         double t=0;
         for(unsigned pass=0;pass<6;++pass){
-            auto m=mul(diagonal(c.analog),mul(interpolate(c.calibration[0],c.calibration[1],t),
-                interpolate(c.color[0],c.color[1],t)));
+            fraction=t;
+            auto calibration=interpolate(c.calibration[0],c.calibration[1],t);
+            auto colour=interpolate(c.color[0],c.color[1],t);
+            auto m=mul(diagonal(c.analog),mul(calibration,colour));
+            if(c.has_forward)individual=mul(diagonal(c.analog),calibration);
             inv=inverse(m);
             if(!c.neutral[0])n=apply3(m,d65);
             white=apply3(inv,n);
@@ -66,6 +70,16 @@ Matrix display(const Camera& c){
             double v=(white[0]-.332*sum)/denom;
             double temp=std::clamp(((449*v+3525)*v+6823.3)*v+5520.33,1800.,20000.);
             t=std::clamp((1/temp-1/a)/(1/b-1/a),0.,1.);
+        }
+        if(c.has_forward){
+            const auto reference=inverse(individual);
+            auto balance=apply3(reference,n);
+            if(std::all_of(balance.begin(),balance.end(),[](double x){return x>1e-6;})){
+                for(auto& x:balance)x=1/x;
+                const auto fm=interpolate(c.forward[0],c.forward[1],fraction);
+                inv=mul(fm,mul(diagonal(balance),reference));
+                white={.9642,1,.8249};
+            }
         }
         auto src=apply3(bradford,white),dst=apply3(bradford,d65);
         for(unsigned i=0;i<3;++i){verify(src[i]>0);dst[i]/=src[i];}
@@ -358,7 +372,12 @@ struct Lines {
                     if(v*2+.002f<h)return (r0+r1)*.5f;
                     return average;
                 };
-                v[1]=pair(b[l],b[r],a[x],d[x],v[1]);
+                // A reflected neighbour makes one gradient identically
+                // zero at a border. A real pair along the edge has two
+                // independent samples, even when the scene is textured.
+                if(s.balance_edges&&((l==r)!=(a==d)))
+                    v[1]=l==r?(a[x]+d[x])*.5f:(b[l]+b[r])*.5f;
+                else v[1]=pair(b[l],b[r],a[x],d[x],v[1]);
                 v[2-c]=pair(a[l],d[r],a[r],d[l],v[2-c]);
             }
         }
