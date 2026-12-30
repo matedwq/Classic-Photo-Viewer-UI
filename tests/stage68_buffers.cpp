@@ -24,12 +24,13 @@ int main(){
         std::memset(other->data(),3,n*2);
         for(std::size_t i=0;i<n;++i)
             if(held->data()[i]!=44)throw std::logic_error("Live provider overwritten");
-        std::array<std::jthread,3> tasks;
+        std::array<std::thread,3> tasks;
         // Providers of the same size may be released concurrently.
         for(auto& t:tasks){
             auto frame=AnimationBuffers::acquire(&buffers,n/2);
-            t=std::jthread([p=std::move(frame)]() mutable {p.reset();});
+            t=std::thread([p=std::move(frame)]() mutable {p.reset();});
         }
+        for(auto& t:tasks)t.join();
     }
     for(std::size_t i=0;i<n;++i)
         if(a->data()[i]!=101)throw std::logic_error("Retired stream invalidated frame");

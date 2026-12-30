@@ -174,7 +174,7 @@ jobs:
       - name: Compare three-frame lookahead, late readback and provider release
         run: |
           set -euo pipefail
-          xcrun clang++ -std=c++23 -arch arm64 -mmacosx-version-min=15.0 -O2 -Iports/macos-arm64 tests/stage68_buffers.cpp -o storage-check
+          xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -O2 -Iports/macos-arm64 tests/stage68_buffers.cpp -o storage-check
           ./storage-check
           for tree in base build; do
             src=baseline
