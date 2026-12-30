@@ -153,6 +153,13 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 auto* dst=out.data()+written;
                 std::memcpy(dst,src,32);
                 std::memcpy(dst+tail,src+tail,32);
+#ifdef __APPLE__
+            }else if(phrase.length>64&&phrase.length<=128){
+                const auto* src=out.data()+phrase.offset;
+                auto* dst=out.data()+written;
+                std::memcpy(dst,src,64);
+                std::memcpy(dst+(phrase.length-64),src+(phrase.length-64),64);
+#endif
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
@@ -205,13 +212,29 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
             else std::copy_n(colors[index].data(),4,f.image.pixels.data()+4*dest);
         }
     };
-    if(!(flags&64)&&!indexed&&colors.size()==256){
+    bool checked=colors.size()==256;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    // A complete index bound also admits short local palettes to the
+    // vector lookup. Fall back for reserved out-of-table transparency.
+    if(!checked&&count>=256&&!decode_policy.scalar){
+        auto peak=vdupq_n_u8(0);
+        std::size_t k=0;
+        for(;k+32<=count;k+=32){
+            auto pair=vmaxq_u8(vld1q_u8(indices.data()+k),vld1q_u8(indices.data()+k+16));
+            peak=vmaxq_u8(peak,pair);
+        }
+        auto high=vmaxvq_u8(peak);
+        for(;k<count;++k)high=std::max(high,indices[k]);
+        checked=high<colors.size();
+    }
+#endif
+    if(!(flags&64)&&!indexed&&checked){
         gif_detail::expand_rows(indices.data(),f.image.pixels.data(),count,w,colors);
         i=count;
     }else if(flags&64){
         constexpr unsigned start[]={0,4,2,1},step[]={8,8,4,2};
         for(unsigned pass=0;pass<4;++pass)for(unsigned y=start[pass];y<h;y+=step[pass]){
-            if(colors.size()<256){row(y);continue;}
+            if(!checked){row(y);continue;}
             auto offset=std::size_t(y)*w;
             if(indexed)std::memcpy(f.indices.data()+offset,indices.data()+i,w);
             else gif_detail::expand(indices.data()+i,f.image.pixels.data()+4*offset,w,colors);
@@ -220,7 +243,7 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
     }else if(direct){
         // LZW already produced display-order indices. Verify any
         // unaddressable palette entries before transferring ownership.
-        if(colors.size()<256)for(auto index:indices)if(index>=colors.size()){
+        if(!checked)for(auto index:indices)if(index>=colors.size()){
             if(index!=f.transparent_index)bad();
             colors.resize(index+1);
         }

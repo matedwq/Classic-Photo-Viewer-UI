@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <numeric>
+#include <cstring>
 #include <memory>
 
 namespace cpv {
@@ -399,9 +400,32 @@ public:
             std::vector<unsigned> scratch;
             bool alpha=false;
             const auto stop=unsigned((i+1)*out.height/bands);
-            for(unsigned target=unsigned(i*out.height/bands);target<stop;++target){
+            const auto begin=unsigned(i*out.height/bands);
+#ifdef __APPLE__
+            unsigned sameThrough=0;
+#endif
+            for(unsigned target=begin;target<stop;++target){
                 const auto a=target*height/out.height,b=((target+1)*height-1)/out.height;
                 const auto* start=bytes.data()+std::size_t(a)*width*4;
+#ifdef __APPLE__
+                // If both vertical footprints contain identical BGRA
+                // rows their exact weighted averages must coincide. Only
+                // reuse a completed result from this worker's own band.
+                if(target!=begin){
+                    const auto previous=(target-1)*height/out.height;
+                    const auto checked=std::max(previous,sameThrough);
+                    const auto stride=std::size_t(width)*4;
+                    const auto* base=bytes.data()+checked*stride;
+                    if(!std::memcmp(base,base+stride,(b-checked)*stride)){
+                        sameThrough=b;
+                        const auto line=std::size_t(out.width)*4;
+                        auto* dest=out.pixels.data()+line*(flip?out.height-1-target:target);
+                        std::memcpy(dest,flip?dest+line:dest-line,line);
+                        continue;
+                    }
+                    sameThrough=0;
+                }
+#endif
                 if(!alpha&&vertical<4,true>(start,width*4,a,b,target,scratch))continue;
                 if(!fits)return;
                 alpha=true;

@@ -141,17 +141,6 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 stream.rewind();
                 return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
             }
-            auto input=std::make_unique_for_overwrite<std::uint8_t[]>(length);
-            std::span bytes(input.get(),std::size_t(length));
-            std::copy_n(header,sizeof header,bytes.begin());
-            auto tail=bytes.subspan(sizeof header);
-            while(!tail.empty()){
-                auto n=stream.read(tail).bytes;
-                if(!n)throw std::runtime_error("Short thumbnail input");
-                tail=tail.subspan(n);
-            }
-            std::uint8_t extra;
-            if(stream.read({&extra,1}).bytes)throw std::runtime_error("Thumbnail input changed");
             // A complete APNG snapshot can use the bounded default-image
             // decoder directly, avoiding a second read of the IDAT prefix.
             {
@@ -167,19 +156,52 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 // only entries whose dimensions and byte counts could match.
                 using Ring=std::array<std::shared_ptr<const Entry>,4>;
                 static Ring recent{};
+                Ring hits{};
+                unsigned candidates=0;
                 {
-                    Ring hits;
-                    {
-                        std::lock_guard guard(lock);
-                        for(unsigned i=0;i<recent.size();++i){
-                            const auto& item=recent[i];
-                            if(item&&item->edge==edge&&item->size==length)hits[i]=item;
-                        }
-                    }
-                    for(auto& item:hits)
-                        if(item&&!std::memcmp(item->source.get(),bytes.data(),bytes.size()))
-                            return item->result;
+                    std::lock_guard guard(lock);
+                    for(const auto& item:recent)
+                        if(item&&item->edge==edge&&item->size==length&&
+                           !std::memcmp(item->source.get(),header,sizeof header))
+                            hits[candidates++]=item;
                 }
+                // Validate a possible hit in cache-sized bands. The source
+                // is immutable, so we only need a full snapshot on a miss.
+                // Rebuild the equal prefix from the last surviving entry.
+                std::size_t pos=sizeof header;
+                std::unique_ptr<std::uint8_t[]> input;
+                if(candidates){
+                    std::array<std::uint8_t,65536> band;
+                    while(pos<length){
+                        const auto n=std::min<std::size_t>(band.size(),length-pos);
+                        stream.read_at(pos,{band.data(),n});
+                        auto prior=hits[0];
+                        unsigned kept=0;
+                        for(unsigned i=0;i<candidates;++i){
+                            if(!std::memcmp(hits[i]->source.get()+pos,band.data(),n))
+                                hits[kept++]=hits[i];
+                        }
+                        candidates=kept;
+                        if(!kept){
+                            input=std::make_unique_for_overwrite<std::uint8_t[]>(length);
+                            std::memcpy(input.get(),prior->source.get(),pos);
+                            std::memcpy(input.get()+pos,band.data(),n);
+                            pos+=n;
+                            break;
+                        }
+                        pos+=n;
+                    }
+                }else{
+                    input=std::make_unique_for_overwrite<std::uint8_t[]>(length);
+                    std::memcpy(input.get(),header,sizeof header);
+                }
+                if(pos<length)stream.read_at(pos,{input.get()+pos,std::size_t(length)-pos});
+                std::uint8_t extra;
+                if(!stream.seek(length)||stream.read({&extra,1}).bytes)
+                    throw std::runtime_error("Thumbnail input changed");
+                if(candidates)return hits[0]->result;
+                hits={};
+                std::span bytes(input.get(),std::size_t(length));
                 auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
                 if((decoded.info.path=="png-default-image"||decoded.info.path=="apng-default-bounded"||
                     (dc25&&decoded.info.format=="K25")||decoded.info.format=="JPEG XL"||

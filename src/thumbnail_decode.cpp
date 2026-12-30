@@ -104,6 +104,9 @@ public:
         for(U i=0;i<count;++i){
             const U p=offset+count_+i*entry_;
             const unsigned tag=u16(bytes_,p,little);
+            // The primary JPEG IFD contributes only orientation and its
+            // next-directory pointer. Unrelated private tags can repeat.
+            if(exif&&allow_empty&&tag!=274)continue;
             if(!out.entries.emplace(tag,Directory::Entry{u16(bytes_,p+2,little),
                 integer(bytes_,p+4,field_,little),p+4+field_}).second)
                 invalid("Thumbnail duplicate TIFF tag");
@@ -142,6 +145,9 @@ ExifInfo exif_info(View bytes,const ThumbnailLimits& limits,bool preview){
         if(count<=limits.metadata_entries&&bytes.size()-reader.first<6u+12u*count)return {};
     }
     const auto primary=reader.directory(reader.first,preview,true);
+    // Some cameras use zero for unknown orientation. Discard the
+    // optional preview too, as its transform can no longer be trusted.
+    if(preview&&!reader.value(primary,274,1))return {};
     ExifInfo result;result.orientation=reader.orientation(primary);
     if(preview&&primary.next){
         // A bad optional preview does not invalidate an otherwise valid
