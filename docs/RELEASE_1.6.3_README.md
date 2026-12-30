@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.6.3
 
-Native C++23 photo viewer by **matedwq**. [Download 1.6.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.6.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.6.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage67-1.6.3/docs/STAGE_67.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.6.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.6.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.6.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage68-1.6.3/docs/STAGE_68.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -68,7 +68,7 @@ The viewer can show the first still in a chain of complete AVIF resources. Some 
 
 Capture One EIP packages can open a supported camera RAW identified by the manifest. The viewer develops the original capture without applying Capture One adjustments.
 
-The viewer develops supported 14-bit, four-channel Sony Pixel Shift ARQ captures directly from sensor strips. It keeps both green readings until normalization. Compatible Canon CR3 and C-RAW tracks may use 32-bit or 64-bit chunk offsets and separate media boxes. The Nikon High Efficiency reader follows the recorded slice height. Lossless Sony ARW images can use independent tiles. Linear RGB DNG supports separate component strips and tiles, including selected higher-resolution mobile images. Selected floating-point DNG files use a 32-bit processing plane for 16-, 24- and 32-bit input. Supported RAW captures can be developed from the sensor. Embedded previews can speed up thumbnail display. DNG support includes Bayer and selected X-Trans patterns, linear RGB, and independently encoded lossless modular JPEG XL tiles. The camera model, resolution and compression mode determine which sensor paths are available. Camera rendering can differ from the manufacturer’s JPEG.
+The viewer develops supported 14-bit, four-channel Sony Pixel Shift ARQ files directly from sensor strips. These files must already contain the assembled sensor data. It keeps both green readings until normalization. Compatible Canon CR3 and C-RAW tracks may use 32-bit or 64-bit chunk offsets and separate media boxes. The Nikon High Efficiency reader follows the recorded slice height. Lossless Sony ARW images can use independent tiles. Linear RGB DNG supports separate component strips and tiles, including selected higher-resolution mobile images. Selected floating-point DNG files use a 32-bit processing plane for 16-, 24- and 32-bit input. Supported RAW captures can be developed from the sensor. Embedded previews can speed up thumbnail display. DNG support includes Bayer and selected X-Trans patterns, linear RGB, and independently encoded lossless modular JPEG XL tiles. The camera model, resolution and compression mode determine which sensor paths are available. Camera rendering can differ from the manufacturer’s JPEG.
 
 Large JPEG photos can start with an overview. Zooming recovers visible detail at source resolution from indexed baseline data or retained progressive coefficients. This works with supported complete 8-bit grayscale and three-component photos within memory limits. Partial files and JPEG XT use the standard display path. HDR mode supports selected integer and floating-point JPEG XT residuals, including straight 8-bit alpha in a subset of Part 9. Unsupported enhancement streams retain the SDR base. ISO 21496-1 gain maps can use a matrix ICC profile for alternate primaries.
 
@@ -134,8 +134,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 66 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage67-1.6.3) retains the test suites, independent-oracle provenance,
-reports and detailed scope documentation. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+The [stage 68 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage68-1.6.3) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 
