@@ -853,7 +853,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         try{
             const auto end=gif_first_end(bytes,limits,info);
             std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
+#if defined(CPV_ARM64)
+            // The NEON reducer integrates complete vertical footprints in
+            // parallel. Passing one palette row at a time serializes this work.
+            auto gif=decode_gif(selected);
+#else
             auto gif=compact_poster()?decode_indexed_poster(selected):decode_gif(selected);
+#endif
             gif.width=info.source_width;gif.height=info.source_height;
             auto& first=gif.frames.front();
             if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height){

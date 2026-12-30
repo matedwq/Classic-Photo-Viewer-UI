@@ -1,4 +1,4 @@
-# Requalify 1.6.4 with scoped PDF font lookup and vector Type 3 glyphs.
+# Qualify the final ARM64 GIF poster path and matching shipping kits.
 name: Stage 69 macos-15 Apple qualification and performance tests
 on:
   push:
