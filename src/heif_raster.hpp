@@ -19,7 +19,7 @@ Image heif_crop(Image image,const HeifAperture& aperture);
 Image heif_rotate(Image image,HeifRotation rotation);
 Image heif_mirror(Image image,HeifMirror mirror);
 // Apply raw full-range auxiliary opacity, independently of colour VUI range.
-// Premultiplied inputs are not accepted by this straight-alpha operation.
+// Convert associated SDR colour using the original alpha precision.
 void heif_apply_alpha(Image& image,std::span<const std::uint16_t> alpha,
-    unsigned width,unsigned height,unsigned depth);
+    unsigned width,unsigned height,unsigned depth,bool associated=false);
 } // namespace cpv

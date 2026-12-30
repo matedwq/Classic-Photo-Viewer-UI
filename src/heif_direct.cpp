@@ -11,10 +11,10 @@ template<class T>void once(const T*& p,const T* value){
     if(p)malformed("HEIF duplicate selected property");p=value;
 }
 }
-HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32_t id,bool grid){
+HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32_t id,bool grid,bool avc){
     const auto* item=h.graph.items.find(id);
     if(!item||!item->located)malformed("HEIF selected item missing/location");
-    if(!(grid&&item->type==fourcc('i','o','v','l'))&&item->type!=(grid?fourcc('g','r','i','d'):fourcc('h','v','c','1')))unsupported("HEIF selected item type");
+    if(!(grid&&item->type==fourcc('i','o','v','l'))&&item->type!=(grid?fourcc('g','r','i','d'):avc?fourcc('a','v','c','1'):fourcc('h','v','c','1')))unsupported("HEIF selected item type");
     if(h.values.size()!=h.graph.properties.size())malformed("HEIF property table mismatch");
     HeifDirectProperties p;const HeifAspect* aspect=nullptr;
     bool rotation=false,mirror=false,crop=false;
@@ -46,9 +46,10 @@ HeifDirectProperties select_heif_image_properties(const HeifTyped& h,std::uint32
         }else if(std::holds_alternative<HeifAperture>(v)){
             if(crop)malformed("HEIF duplicate aperture");crop=true;p.transforms.push_back(&v);
         }else if(std::holds_alternative<HeifAux>(v))unsupported("HEIF auxiliary item pending");
+        else if(avc&&h.graph.properties[a.property_index-1].type==fourcc('a','v','c','C'))continue;
         else if(a.essential)unsupported("HEIF unknown essential property");
     }
-    if(!p.spatial||(!grid&&!p.config)||(grid&&p.config))malformed("HEIF missing/invalid hvcC/ispe");
+    if(!p.spatial||(!grid&&!avc&&!p.config)||((grid||avc)&&p.config))malformed("HEIF missing/invalid hvcC/ispe");
     return p;
 }
 HeifDirectProperties select_heif_direct(const HeifTyped& h,std::uint32_t id){

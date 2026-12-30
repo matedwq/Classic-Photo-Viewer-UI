@@ -1,3 +1,4 @@
+#include "avc.hpp"
 #include "heif_playback.hpp"
 #include "hevc_previous.hpp"
 #include "heif_direct.hpp"
@@ -132,6 +133,7 @@ void check_prediction(const HevcPicture& pic,std::vector<InterBlock>& changes,bo
 }
 struct Timeline {
     Track track;
+    B avcConfig;
     HevcConfig config;
     std::optional<HeifColor> nclx,icc;
     unsigned width{},height{};
@@ -154,7 +156,8 @@ struct Timeline {
             // Alternative picture tracks are separate presentations. Keep the
             // first primary track, consistently for thumbnails and playback.
             if(!track.samples.empty())continue;
-            track=read_track(trak,media,data,scale,true,poster);
+            const bool avc=parse_bmff(b).avc_brand;
+            track=read_track(trak,media,data,scale,true,poster,false,avc);
             auto desc=child(child(child(media,"minf"),"stbl"),"stsd");
             require(desc.size()>=94&&get(desc,8)==desc.size()-8);
             const auto dims=get(desc,40);width=dims>>16;height=dims&65535;
@@ -164,20 +167,26 @@ struct Timeline {
                 return parse_heif_property(b,p);
             };
             const auto props=desc.subspan(94);
-            auto hv=child(props,"hvcC");require(!hv.empty());
-            config=std::get<HevcConfig>(property(hv,fourcc('h','v','c','C')));
-            // Some bursts store their initial IDR as the primary still.
-            // Only a grouped burst with an exact decoder configuration and
-            // an explicit missing POC 0 can borrow it. Never scan mdat gaps.
-            if(track.predictive&&!track.samples.empty()){
-                B group;
-                for(const auto& box:parse_bmff(b).meta_children)
-                    if(box.type==fourcc('g','r','p','l'))
-                        group=child(b.subspan(box.payload_offset,box.payload_size),"brst");
-                if(group.size()==16&&get(group,0)==0&&get(group,8)==1){
-                    auto tk=child(trak,"tkhd");
-                    if(!tk.empty()&&get(group,12)==get(tk,tk[0]?20:12))
-                        link_burst(b,hv);
+            if(avc){
+                avcConfig=child(props,"avcC");
+                require(!avcConfig.empty()&&!child(props,"hvcC").data()&&(!track.predictive||poster));
+                require(!child(props,"clap").data()&&!child(props,"pasp").data());
+            }else{
+                auto hv=child(props,"hvcC");require(!hv.empty());
+                config=std::get<HevcConfig>(property(hv,fourcc('h','v','c','C')));
+                // Some bursts store their initial IDR as the primary still.
+                // Only a grouped burst with an exact decoder configuration and
+                // an explicit missing POC 0 can borrow it. Never scan mdat gaps.
+                if(track.predictive&&!track.samples.empty()){
+                    B group;
+                    for(const auto& box:parse_bmff(b).meta_children)
+                        if(box.type==fourcc('g','r','p','l'))
+                            group=child(b.subspan(box.payload_offset,box.payload_size),"brst");
+                    if(group.size()==16&&get(group,0)==0&&get(group,8)==1){
+                        auto tk=child(trak,"tkhd");
+                        if(!tk.empty()&&get(group,12)==get(tk,tk[0]?20:12))
+                            link_burst(b,hv);
+                    }
                 }
             }
             if(auto col=child(props,"colr");!col.empty()){
@@ -303,6 +312,11 @@ struct Timeline {
     };
     std::optional<Cached> anchor,previous;
     Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers){
+        if(!avcConfig.empty()){
+            auto pic=decode_avc_intra(avcConfig,track.samples.at(i),width,height,limit);
+            auto color=resolve_heif_color(pic.vui,nclx?&*nclx:nullptr);
+            return render_heif_srgb(pic,color,b,icc?&*icc:nullptr,workers);
+        }
         std::vector<unsigned> chain;
         if(!sources.empty()){
             i=sources.at(i);

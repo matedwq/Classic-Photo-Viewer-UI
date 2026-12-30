@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.1/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.1/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.1/ClassicPhotoViewer-1.6.1-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.2/ClassicPhotoViewer-1.6.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -39,7 +39,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 
 ## Supported files
 
-The [format registry](src/format_registry.hpp) lists **257 extensions** for opening files, including companion data files. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
+The [format registry](src/format_registry.hpp) lists **259 extensions** for opening files, including companion data files. Several extensions can refer to the same format. The tables list every registered extension once. The Windows file picker also accepts Lottie animation data in `.json`, compressed NIfTI volumes in `.nii.gz` and GIMP projects in `.xcf.gz` or `.xcf.bz2`.
 
 ### What to expect
 
@@ -56,6 +56,7 @@ The [format registry](src/format_registry.hpp) lists **257 extensions** for open
 | PNG, animated PNG and stereo PNG | `.png` `.apng` `.pns` |
 | GIF and WebP | `.gif` `.webp` |
 | HEIF and HEIC | `.heif` `.heic` `.hif` `.heics` `.heifs` |
+| AVC images and image sequences | `.avci` `.avcs` |
 | AVIF stills and sequences | `.avif` `.avis` `.avifs` |
 | JPEG XL and JPEG XR | `.jxl` `.jxr` `.wdp` `.hdp` |
 | TIFF and BigTIFF | `.tif` `.tiff` `.btf` `.tf8` `.bigtiff` |
@@ -66,6 +67,10 @@ The [format registry](src/format_registry.hpp) lists **257 extensions** for open
 | AV1 key frames in supported streams | `.av1` `.obu` `.ivf` |
 
 The viewer reads supported predictive lossless JPEG (SOF3) images and additional TIFF layouts, including legacy ZIP, planar YCbCr, straight RGBA JPEG strips and selected old-style JPEG scans. A damaged JPEG can display its intact rows. Unsupported layouts or missing image data can still prevent a full view.
+
+AVCI and AVCS support covers 8-bit 4:2:0 pictures with one independent IDR slice, CAVLC or PCM, square pixels and default scaling matrices. The viewer checks the crop, colour information and frame timing. Files using CABAC, inter prediction or interlacing are unsupported.
+
+HEIC and AVIF grids can reuse a tile in several positions. Supported HEIC images with associated alpha are converted to straight colour. Layered AVIF with a crop or mismatched colour and alpha previews requires both channels at the final resolution. Eligible progressive JPEG XL images can show an early pass while the viewer renders the full-quality result.
 
 ### Camera RAW and specialist cameras
 
@@ -192,4 +197,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.1_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage66-1.6.1/docs/STAGE_66.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage67-1.6.2/docs/STAGE_67.md) · [License](LICENSE)

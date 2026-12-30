@@ -1,3 +1,4 @@
+#include "avc.hpp"
 #include "scientific.hpp"
 #include "scene.hpp"
 #include "documents.hpp"
@@ -1028,6 +1029,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(result.embedded)info.path="avif-thumbnail-item";
             if(result.partial)info.path="avif-partial";
             image=std::move(result.image);
+        }else if(container.avc_brand){
+            const auto budget=std::min(limits.source_pixels,limits.decode_work_pixels);
+            const bool sequence=heif_timed(container);
+            info.format=sequence?"AVCS":"AVCI";info.path=sequence?"avcs-poster":"avci-primary";
+            image=sequence&&!container.meta?heif_poster(bytes,budget,1):decode_avci(bytes,budget,1);
+            info.source_width=image.width;info.source_height=image.height;
+            work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
         }else if(!container.meta&&heif_timed(container)){
             info.format="HEIF";info.path="heif-track-poster";
             image=heif_poster(bytes,std::min(limits.source_pixels,limits.decode_work_pixels),1);

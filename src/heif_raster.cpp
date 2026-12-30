@@ -118,14 +118,21 @@ Image heif_mirror(Image im,HeifMirror m){
         }
     return im;
 }
-void heif_apply_alpha(Image& im,std::span<const std::uint16_t> alpha,unsigned w,unsigned h,unsigned depth){
+void heif_apply_alpha(Image& im,std::span<const std::uint16_t> alpha,unsigned w,unsigned h,unsigned depth,bool associated){
     check(im);
     if(w!=im.width||h!=im.height||(depth!=8&&depth!=10&&depth!=12)||alpha.size()!=std::size_t(w)*h)
         fail("HEIF alpha geometry/depth");
     unsigned max=(1u<<depth)-1;
     if(std::any_of(alpha.begin(),alpha.end(),[&](auto v){return v>max;}))
         fail("HEIF alpha range");
-    // Validate before changing any pixel. Alpha uses full sample range.
+    // Validate before changing any pixel. Keep the original opacity
+    // precision until the division and clamp overshoot from lossy coding.
+    if(associated)for(std::size_t i=0;i<alpha.size();++i){
+        const unsigned a=alpha[i];
+        auto* px=im.pixels.data()+4*i;
+        for(unsigned c=0;c<3;++c)
+            px[c]=a?std::uint8_t(std::min(255u,(px[c]*max+a/2)/a)):0;
+    }
     for(std::size_t i=0;i<alpha.size();++i)
         im.pixels[4*i+3]=static_cast<std::uint8_t>((unsigned(alpha[i])*255+max/2)/max);
 }

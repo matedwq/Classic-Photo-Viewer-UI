@@ -6,7 +6,7 @@ bool select_heif_prediction_poster(HeifTyped&,std::span<const std::uint8_t>);
 // Project verified HDR enhancement, depth and camera matte links for SDR.
 // A gain grid requires the original bytes for its descriptor.
 void project_heif_sdr(HeifTyped& typed,std::uint32_t master,std::span<const std::uint8_t> bytes={});
-// Validates exactly one recognized straight-alpha dependency, if present.
+// Validates exactly one recognized opacity dependency, if present.
 // No image decoding; returns zero for an opaque master.
 std::uint32_t select_heif_alpha(const HeifTyped& typed,std::uint32_t master,std::span<const std::uint8_t> bytes={});
 // Direct hvc1 or flat grid with optional opacity, or a flat overlay of direct items.

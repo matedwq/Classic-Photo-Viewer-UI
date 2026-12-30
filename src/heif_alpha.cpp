@@ -69,6 +69,7 @@ constexpr std::array<std::string_view,7> camera_roles{
 };
 struct Layers {
     std::uint32_t alpha{},gain{},tone{};
+    bool associated{};
     std::array<std::uint32_t,camera_roles.size()> camera{};
     bool any_camera()const{
         return std::ranges::any_of(camera,[](auto id){return id!=0;});
@@ -152,7 +153,6 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
     auto& gain=layers.gain;
     bool gain_grid=false;
     for(const auto& r:h.graph.references){
-        if(r.type==prem&&(r.from==id||has(r,id)))defer("HEIF premultiplied alpha pending");
         if(r.type!=auxl)continue;
         if(r.from==id)bad("HEIF master has outgoing auxl");
         if(!has(r,id))continue;
@@ -208,8 +208,15 @@ Layers select_layers(const HeifTyped& h,std::uint32_t id,std::span<const std::ui
         if(item->type!=hvc1&&item->type!=grid)defer("HEIF opacity item type");
         alpha=r.from;
     }
-    if(alpha)for(const auto& r:h.graph.references){
-        if(r.type==prem&&(r.from==alpha||has(r,alpha)))defer("HEIF premultiplied alpha pending");
+    // A single prem edge must lead back to this master's exact alpha
+    // auxiliary. Other graphs may carry their own, unrelated pairs.
+    for(const auto& r:h.graph.references){
+        if(r.type==prem&&(r.from==id||has(r,id)||(alpha&&(r.from==alpha||has(r,alpha))))){
+            if(!alpha||layers.associated||r.from!=id||r.to.size()!=1||r.to.front()!=alpha)
+                defer("HEIF inconsistent premultiplied alpha link");
+            layers.associated=true;
+        }
+        if(!alpha)continue;
         if(r.type==auxl&&(has(r,alpha)||(r.from==alpha&&r.to!=std::vector<std::uint32_t>{id})))
             bad("HEIF alpha chain/cycle");
         if(r.type==dimg&&has(r,alpha))defer("HEIF alpha used as derived tile");
@@ -337,7 +344,8 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     auto projected=h;
     strip_enhancement(projected,layers);
     if(alpha)std::erase_if(projected.graph.references,[&](const auto& r){
-        return r.type==auxl&&r.from==alpha&&r.to.size()==1&&r.to.front()==id;
+        return (r.type==auxl&&r.from==alpha&&r.to.size()==1&&r.to.front()==id)||
+               (layers.associated&&r.type==prem&&r.from==id&&r.to.size()==1&&r.to.front()==alpha);
     });
     if(!alpha){
         const auto* item=projected.graph.items.find(id);
@@ -354,21 +362,25 @@ Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,s
     auto mp=select_heif_image_properties(projected,id,m->type==grid);
     auto ap=select_heif_image_properties(projected,alpha,a->type==grid);
     if(ap.icc)defer("HEIF alpha ICC");
-    if(!ap.transforms.empty())defer("HEIF opacity-local transforms pending");
+    // Identical ordered transforms on both items act once on the composed raster.
+    if(!ap.transforms.empty()&&ap.transforms!=mp.transforms)defer("HEIF different opacity transforms");
+    if(layers.associated&&mp.icc)defer("HEIF associated colour profile");
     if(mp.spatial->width!=ap.spatial->width||mp.spatial->height!=ap.spatial->height)
         defer("HEIF alpha geometry mismatch");
     auto main=layer(bytes,projected,id,false,workers);
+    if(layers.associated&&((main.color.transfer!=2&&main.color.transfer!=13)||
+       (main.color.primaries!=1&&main.color.primaries!=2)))defer("HEIF associated non-sRGB colour");
     auto im=render_heif_srgb(main.samples,main.color,bytes,main.props.icc,workers);
     // Release color YUV before decoding auxiliary pixels.
     main.samples={};
-    auto opacity=layer(bytes,projected,alpha,true,workers);
+    auto opacity=layer(bytes,projected,alpha,true,workers,true);
     const auto& p=opacity.samples.planes[0];
     if(opacity.samples.chroma){
         const unsigned neutral=1u<<(opacity.samples.bit_depth-1);
         for(unsigned c:{1u,2u})for(auto value:opacity.samples.planes[c].samples)
             if(value+1u<neutral||value>neutral+1)defer("HEIF non-neutral opacity chroma");
     }
-    heif_apply_alpha(im,p.samples,p.width,p.height,opacity.samples.bit_depth);
+    heif_apply_alpha(im,p.samples,p.width,p.height,opacity.samples.bit_depth,layers.associated);
     opacity.samples={};
     return apply_heif_transforms(std::move(im),main.props);
 }

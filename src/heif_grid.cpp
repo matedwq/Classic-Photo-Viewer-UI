@@ -1,4 +1,5 @@
 #include "heif_grid.hpp"
+#include "grid_jobs.hpp"
 #include "heif_parallel.hpp"
 #include "heif_icc.hpp"
 #include "hevc_substreams.hpp"
@@ -117,7 +118,9 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
     unsigned tw=0,th=0;
     if(plan.tiles.empty())bad("HEIF empty grid");
     const HevcConfig* shared=nullptr;
-    auto decode_tile=[&](std::size_t k){
+    const GridJobs jobs(plan.tiles);
+    auto decode_tile=[&](std::size_t job){
+        const auto k=jobs.first[job];
         auto tile=plan.tiles[k];
         auto p=select_heif_image_properties(h,tile,false);
         auto coded=parse_hevc_picture(bytes,*h.graph.items.find(tile),*p.config);
@@ -153,32 +156,34 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
                  s.luma_depth!=canvas.bit_depth||!same_color(cfg,color))
             defer("HEIF mixed grid tile format/colour");
         auto v=reconstruct_hevc_visible(coded);
-        for(unsigned c=0;c<(canvas.chroma?3u:1u);++c){
-            auto& dst=canvas.planes[c];const auto& src=v.planes[c];unsigned scale=c&&canvas.chroma!=3?2:1;
-            const unsigned sy=c&&canvas.chroma==1?2:1;
-            unsigned x=unsigned(k%g.columns)*tw/scale,y=unsigned(k/g.columns)*th/sy;
-            if(plan.overview){
-                // Box-filter each aligned 2x2 group at the coded bit depth.
-                // Never allocate the full 200 MP planes or a full BGRA raster.
-                x/=2;y/=2;
-                if(x>=dst.width||y>=dst.height||src.width!=tw/scale||src.height!=th/sy)
-                    bad("HEIF overview plane placement");
-                auto w=std::min(src.width/2,dst.width-x),ht=std::min(src.height/2,dst.height-y);
-                for(unsigned j=0;j<ht;++j){
-                    auto a=src.samples.data()+2ull*j*src.width;
-                    auto b=a+src.width;
-                    auto out=dst.samples.data()+std::size_t(y+j)*dst.width+x;
-                    for(unsigned i=0;i<w;++i)
-                        out[i]=std::uint16_t((a[2*i]+a[2*i+1]+b[2*i]+b[2*i+1]+2)/4);
+        for(auto pos=k;pos<plan.tiles.size();pos=jobs.next[pos]){
+            for(unsigned c=0;c<(canvas.chroma?3u:1u);++c){
+                auto& dst=canvas.planes[c];const auto& src=v.planes[c];unsigned scale=c&&canvas.chroma!=3?2:1;
+                const unsigned sy=c&&canvas.chroma==1?2:1;
+                unsigned x=unsigned(pos%g.columns)*tw/scale,y=unsigned(pos/g.columns)*th/sy;
+                if(plan.overview){
+                    // Box-filter each aligned 2x2 group at the coded bit depth.
+                    // Never allocate the full 200 MP planes or a full BGRA raster.
+                    x/=2;y/=2;
+                    if(x>=dst.width||y>=dst.height||src.width!=tw/scale||src.height!=th/sy)
+                        bad("HEIF overview plane placement");
+                    auto w=std::min(src.width/2,dst.width-x),ht=std::min(src.height/2,dst.height-y);
+                    for(unsigned j=0;j<ht;++j){
+                        auto a=src.samples.data()+2ull*j*src.width;
+                        auto b=a+src.width;
+                        auto out=dst.samples.data()+std::size_t(y+j)*dst.width+x;
+                        for(unsigned i=0;i<w;++i)
+                            out[i]=std::uint16_t((a[2*i]+a[2*i+1]+b[2*i]+b[2*i+1]+2)/4);
+                    }
+                    continue;
                 }
-                continue;
+                if(x>=dst.width||y>=dst.height||src.width!=tw/scale||src.height!=th/sy)
+                    bad("HEIF grid plane placement");
+                unsigned w=std::min(src.width,dst.width-x),ht=std::min(src.height,dst.height-y);
+                for(unsigned j=0;j<ht;++j)
+                    std::copy_n(src.samples.data()+std::size_t(j)*src.width,w,
+                        dst.samples.data()+std::size_t(y+j)*dst.width+x);
             }
-            if(x>=dst.width||y>=dst.height||src.width!=tw/scale||src.height!=th/sy)
-                bad("HEIF grid plane placement");
-            unsigned w=std::min(src.width,dst.width-x),ht=std::min(src.height,dst.height-y);
-            for(unsigned j=0;j<ht;++j)
-                std::copy_n(src.samples.data()+std::size_t(j)*src.width,w,
-                    dst.samples.data()+std::size_t(y+j)*dst.width+x);
         }
     };
     // Tile zero initializes the canvas and format before any parallel writes.
@@ -191,7 +196,7 @@ HeifGridSamples decode_heif_grid_samples(std::span<const std::uint8_t> bytes,con
             workers=1;break;
         }
     }
-    heif_parallel_for(1,plan.tiles.size(),workers,decode_tile);
+    heif_parallel_for(1,jobs.first.size(),workers,decode_tile);
     return {std::move(canvas),color};
 }
 Image decode_heif_grid(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers,bool overview){

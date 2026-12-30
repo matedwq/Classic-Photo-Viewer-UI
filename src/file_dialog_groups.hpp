@@ -8,7 +8,7 @@ inline constexpr wchar_t file_dialog_groups[] =
     L"PNG / APNG images (*.png;*.apng;*.pns)\0*.png;*.apng;*.pns\0"
     L"GIF images (*.gif)\0*.gif\0"
     L"WebP images (*.webp)\0*.webp\0"
-    L"HEIC / HEIF images (*.heic;*.heif;*.hif;*.heics;*.heifs)\0*.heic;*.heif;*.hif;*.heics;*.heifs\0"
+    L"HEIC / HEIF images (*.heic;*.heif;*.hif;*.heics;*.heifs;*.avci;*.avcs)\0*.heic;*.heif;*.hif;*.heics;*.heifs;*.avci;*.avcs\0"
     L"JPEG 2000 (*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc)\0*.jp2;*.j2k;*.jpc;*.j2c;*.jph;*.jhc\0"
     L"JPEG XL images (*.jxl)\0*.jxl\0"
     L"AVIF images (*.avif;*.avis;*.avifs)\0*.avif;*.avis;*.avifs\0"

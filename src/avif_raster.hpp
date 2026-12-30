@@ -45,6 +45,7 @@ class AvifGridAssembler {
     HeifGrid grid_;
     unsigned tile_width_{},tile_height_{};
     std::size_t next_{};
+    std::vector<bool> occupied_;
     bool finished_{};
     Av1NativeRaster raster_;
 public:
@@ -52,6 +53,7 @@ public:
     AvifGridAssembler(const AvifGridAssembler&)=delete;
     AvifGridAssembler& operator=(const AvifGridAssembler&)=delete;
     void add(const Av1NativeRaster& tile);
+    void place(const Av1NativeRaster& tile,std::size_t position);
     Av1NativeRaster finish();
 };
 // Alpha uses raw full-range samples, independent of colr and color transfer.
