@@ -1,0 +1,44 @@
+name: Stage 68 independent AMD64 CPV-2 repeat
+on:
+  push:
+    branches: ['stage68-1.6.3']
+    paths: ['.github/workflows/stage68-amd64-repeat.yml']
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    env:
+      REFERENCE: c44ef9c1a570f8d5ff79a3b28e5a17f0bc51dac9a0852a60982af62fd7d2a969
+      QUALIFIED: 934ef9561870b0d3ffe9bba2974af125278200327cac42c125d44444359aeb3f
+    steps:
+      - name: Rebuild the CPV-2 command line probes with the same toolchain
+        run: |
+          set -euo pipefail
+          export CL=-MP3
+          for tree in old new; do
+            sha="$REFERENCE"
+            if [ "$tree" = new ]; then sha="$QUALIFIED"; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$sha"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$sha"
+            cmake -S "$tree" -B "$tree/out" -A x64 -T v143
+            cmake --build "$tree/out" --target benchmark_tests --config Release --parallel 3
+          done
+      - name: Reverse the test order halfway through
+        run: |
+          set -euo pipefail
+          mkdir results
+          for pass in old1 new1 new2 old2 new3 old3 old4 new4; do
+            "${pass%?}/out/Release/benchmark_tests.exe" "results/$pass.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amd64-repeat
+          path: results/*.json
+          if-no-files-found: error
