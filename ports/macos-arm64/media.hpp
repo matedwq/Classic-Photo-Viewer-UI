@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include "viewer_playback.hpp"
+#include "animation_buffers.hpp"
 #include "viewport.hpp"
 #include "avif_raster.hpp"
 #include "camera_raw.hpp"
@@ -334,6 +335,7 @@ struct Media {
     std::string_view photoType;
     std::vector<float> linear;
     std::shared_ptr<ViewerPlayback> animation;
+    AnimationBuffers animationBuffers;
     std::unique_ptr<ScenePlayback> book;
     viewport::PageHistory history;
     std::shared_ptr<SvgPage> vector;
@@ -360,6 +362,7 @@ struct Media {
     std::shared_ptr<const Image> sharedStill;
     const Image& frame()const{return animation?animation->image():sharedStill?*sharedStill:still;}
     template<class T>void play(T&& a){
+        animationBuffers={};
         animation=std::make_shared<ViewerPlayback>(std::forward<T>(a));
         if(animation->finished()){still=animation->image();animation.reset();}
     }

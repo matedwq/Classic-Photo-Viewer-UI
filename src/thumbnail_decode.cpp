@@ -989,6 +989,24 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             }catch(const std::runtime_error&){}
         }
         if(preview_only&&image.pixels.empty())unsupported("No suitable camera JPEG");
+        // If a large camera JPEG is absent or invalid, use all calibrated
+        // Bayer or X-Trans sites without allocating a full-size BGRA plane.
+        // Keep small images and dedicated CRX preview tracks on their
+        // established paths. Honour custom shell admission budgets.
+        if(image.pixels.empty()&&d.bayer&&!camera.super_ccd&&d.channels==1&&
+           (format=="RAF"||format=="NEF"||format=="ARW"||format=="RWL"||format=="RW2"||
+            (format=="CR3"&&!camera.reduced_width))&&
+           limits.source_pixels==ThumbnailLimits{}.source_pixels&&
+           U(d.width)*d.height>limits.source_pixels&&U(d.width)*d.height<=48ULL*1024*1024&&
+           std::max(d.crop_width,d.crop_height)>=(camera.xtrans?6u:2u)*edge){
+            cancellation.check();
+            work(info.admitted_work_pixels,d.work_pixels,limits);
+            auto sensor=raw::unpack_camera(bytes);
+            cancellation.check();
+            info.path="camera-cfa-reduced";info.orientation=1;
+            image=raw::render_dng_thumbnail(sensor,edge);
+            geometry(image.width,image.height,limits.source_pixels,limits);
+        }
         if(image.pixels.empty()&&camera.reduced_width&&camera.reduced_height){
             cancellation.check();
             auto pixels=geometry(camera.reduced_width,camera.reduced_height,limits.source_pixels,limits);
@@ -1125,7 +1143,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
 static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signature,unsigned edge,
         const ThumbnailLimits& limits,ThumbnailCancellation cancel){
     const bool large=source.length>256ULL*1024*1024;
-    if(large&&(source.length>(384ull<<20)||!starts(signature,{'I','I',42,0,8,0,0,0})))return {};
+    if(large&&(source.length>sony_arq_limit||!starts(signature,{'I','I',42,0,8,0,0,0})))return {};
     bool tiff=starts(signature,{'I','I',42,0})||starts(signature,{'M','M',0,42});
     bool phase=starts(signature.subspan(8),{'I','I','I','I','C','w','a','R'});
     auto kind=camera_signature(signature);

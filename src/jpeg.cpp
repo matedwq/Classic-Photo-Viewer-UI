@@ -175,6 +175,49 @@ struct Huffman {
         }
         ready=true;
     }
+    // Sequential JPEG often spends more time reading small DC changes
+    // than predicting them. Include their signed amplitude in a 4 KiB
+    // table. A zero bit count always means "use the checked reader".
+    void prepareDc(){
+        fast.assign(1024,AcCode{});
+        for(unsigned n=1;n<=10;++n)for(unsigned j=0;j<count[n];++j){
+            const unsigned bits=symbols[offset[n]+j];
+            if(n+bits>10)continue;
+            const unsigned base=(first[n]+j)<<(10-n);
+            for(unsigned i=0;i<(1u<<(10-n));++i){
+                int v=int(i>>(10-n-bits));
+                if(bits&&v<(1<<(bits-1)))v-=(1<<bits)-1;
+                fast[base+i]={Byte(n+bits),0,std::int16_t(v)};
+            }
+        }
+    }
+    // With three unstuffed bytes the prefix also covers the following
+    // eight-bit AC lookup. A short EOB here proves the entire block flat.
+    // Do not consume partial codes, escape bytes or marker prefixes.
+    int difference(Bits& b,unsigned precision,const Huffman& ac,bool& eob)const{
+        eob=false;
+#ifndef CPV_JPEG_FORCE_SCALAR
+        if(!fast.empty()&&b.c.data.size()-b.c.p>=3){
+            const auto* next=b.c.data.data()+b.c.p;
+            if(next[0]!=255&&next[1]!=255&&next[2]!=255){
+                const auto window=(b.value<<24)|(unsigned(next[0])<<16)|(unsigned(next[1])<<8)|next[2];
+                const auto hit=fast[(window>>(14+b.left))&1023];
+                if(hit.bits){
+                    auto left=24+b.left-hit.bits;
+                    const auto acCode=ac.lookup[(window>>(left-8))&255];
+                    if(acCode&&acCode<16){left-=acCode;eob=true;}
+                    const auto used=3-left/8;
+                    if(used){b.c.p+=used;b.value=next[used-1];}
+                    b.left=left&7;
+                    return hit.value;
+                }
+            }
+        }
+#endif
+        auto n=decode(b);
+        if(n>precision+3)throw ScanDamage("JPEG DC category");
+        return b.receive(n);
+    }
     void prepareAc(){
         // Decode the Huffman code and the magnitude together if both fit.
         // Leave ZRL, invalid runs and longer entries on the checked reader.
@@ -528,13 +571,16 @@ struct Decoder {
         // Noninterleaved grayscale MCU is one block regardless of frame sampling.
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
-    Block coefficients(Bits& b,Component& p,bool& dcOnly){
-        Block block{};
-        auto n=dc[p.dc].decode(b);if(n>precision+3)throw ScanDamage("JPEG DC category");
-        p.predictor+=b.receive(n);
+    bool coefficients(Bits& b,Component& p,Block& block,bool direct){
+        bool eob;
+        p.predictor+=dc[p.dc].difference(b,precision,ac[p.ac],eob);
         // Bound predictor on corrupt input before multiplication.
         if(p.predictor< -(8<<precision)||p.predictor>=(8<<precision))throw ScanDamage("JPEG DC predictor range");
+        // A direct store only reads element zero on the EOB path. All
+        // IDCT paths, including averaged 2x/4x reductions, need the rest.
+        if(!eob||!direct)block.fill(0);
         block[0]=p.predictor*int(quant[p.q][0]);
+        if(eob)return true;
         unsigned k=1;
         while(k<64){
 #ifndef CPV_JPEG_FORCE_SCALAR
@@ -582,8 +628,7 @@ struct Decoder {
             if(denominator==8&&precision==8){b.get(size);continue;} // The 1x1 IDCT uses DC alone.
             block[pos]=b.receive(size)*int(quant[p.q][pos]);
         }
-        dcOnly=k==1;
-        return block;
+        return k==1;
     }
     void store(Component& p,const Samples& block,unsigned bx,unsigned by){
         const unsigned side=8/denominator;
@@ -930,19 +975,34 @@ struct Decoder {
         }
     }
 #if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
-    // Entropy prediction is sequential. A single reserved lane can transform
-    // the preceding batch while the caller reads the next one. The component
-    // planes are fully allocated before the scan and each MCU owns its bytes.
+    // Entropy prediction is sequential. The caller writes directly into
+    // the next free batch while up to two workers transform distinct MCUs.
+    // The component planes are allocated before any worker starts.
     struct ScanPipeline {
         struct Job { Block block;Component* component;unsigned x,y; };
         static constexpr unsigned batch=512;
+        struct Batch {
+            std::array<Job,batch> jobs;
+            ScanPipeline* owner;
+            dispatch_group_t group{};
+            ~Batch(){
+                if(group){
+                    dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
+                    dispatch_release(group);
+                }
+            }
+        };
         Decoder& decoder;
         DecodePolicy policy=decode_policy;
-        std::array<Job,batch> buffers[2];
-        unsigned bank=0,used=0;
-        Job* pending{};
-        dispatch_group_t group=dispatch_group_create();
-        explicit ScanPipeline(Decoder& owner):decoder(owner){}
+        Batch buffers[3];
+        unsigned banks,bank=0,used=0;
+        ScanPipeline(Decoder& owner,unsigned count):decoder(owner),banks(count){
+            for(unsigned i=0;i<banks;++i){
+                buffers[i].owner=this;
+                buffers[i].group=dispatch_group_create();
+                if(!buffers[i].group){banks=0;break;}
+            }
+        }
         void render(const Job* jobs,unsigned n) noexcept{
             for(unsigned i=0;i<n;++i){
                 const auto& j=jobs[i];
@@ -950,26 +1010,28 @@ struct Decoder {
             }
         }
         static void drain(void* context) noexcept{
-            auto& self=*static_cast<ScanPipeline*>(context);
-            ScopedDecodePolicy scope(self.policy);
-            self.render(self.pending,batch);
+            auto& work=*static_cast<Batch*>(context);
+            ScopedDecodePolicy scope(work.owner->policy);
+            work.owner->render(work.jobs.data(),batch);
         }
-        void push(Component& p,const Block& block,unsigned x,unsigned y){
-            buffers[bank][used++]={block,&p,x,y};
+        Block& next(){return buffers[bank].jobs[used].block;}
+        void commit(Component& p,unsigned x,unsigned y){
+            auto& current=buffers[bank];
+            auto& job=current.jobs[used++];
+            job.component=&p;job.x=x;job.y=y;
             if(used!=batch)return;
-            dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
-            pending=buffers[bank].data();
-            bank^=1;used=0;
-            dispatch_group_async_f(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),this,drain);
+            // Wait before handing off so that we never exceed the lane
+            // reservation, even during a burst of simple blocks.
+            bank=(bank+1)%banks;used=0;
+            dispatch_group_wait(buffers[bank].group,DISPATCH_TIME_FOREVER);
+            dispatch_group_async_f(current.group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),&current,drain);
         }
         ~ScanPipeline(){
-            // Drain even on ScanDamage. A recoverable truncation still owns
-            // every completed block, including the last incomplete batch.
-            if(group){
-                render(buffers[bank].data(),used);
-                dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
-                dispatch_release(group);
-            }
+            // On truncation, finish exactly the committed blocks. No worker
+            // may use the owner after destruction of the scan state.
+            render(buffers[bank].jobs.data(),used);
+            for(unsigned i=0;i<banks;++i)
+                dispatch_group_wait(buffers[i].group,DISPATCH_TIME_FOREVER);
         }
     };
 #endif
@@ -1009,7 +1071,10 @@ struct Decoder {
             if(!haveQuant[p.q]||(!arithmetic&&(!dc[p.dc].ready||!ac[p.ac].ready)))fail("JPEG missing table");
             if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
 #ifndef CPV_JPEG_FORCE_SCALAR
-            if(!arithmetic&&width*height>=16384&&ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+            if(!arithmetic&&width*height>=16384){
+                if(ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+                if(!decode_policy.scalar&&width*height>=262144&&dc[p.dc].fast.empty())dc[p.dc].prepareDc();
+            }
 #endif
         }
         // Some Galaxy DNG previews use a zero Se in a baseline 4:2:0
@@ -1071,11 +1136,11 @@ struct Decoder {
         const auto pixels=std::size_t(width)*height;
         const bool overlap=!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
             !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&pixels>=(2u<<20)&&pixels<=(16u<<20);
-        DecodeLanes lane(overlap?2:1);
+        DecodeLanes lane(overlap?(pixels>=6u*1024*1024?3:2):1);
         std::unique_ptr<ScanPipeline> pipeline;
         if(lane.count()>1){
-            pipeline.reset(new(std::nothrow) ScanPipeline(*this));
-            if(pipeline&&!pipeline->group)pipeline.reset();
+            pipeline.reset(new(std::nothrow) ScanPipeline(*this,lane.count()));
+            if(pipeline&&!pipeline->banks)pipeline.reset();
         }
 #endif
         for(unsigned my=y0;my<y1;++my){
@@ -1123,8 +1188,15 @@ struct Decoder {
                         block=idct(dequant);
                     }else if(mcu<resume)block.fill(128);
                     else try{
-                        bool dcOnly;
-                        auto values=coefficients(bits,p,dcOnly);
+                        Block local;
+#if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
+                        auto& values=pipeline?pipeline->next():local;
+#else
+                        auto& values=local;
+#endif
+                        const bool direct=precision==8&&(denominator==1||denominator==8)&&
+                            !decode_policy.scalar&&!residual&&sensor.empty();
+                        const bool dcOnly=coefficients(bits,p,values,direct);
                         // Consume the entropy prefix for DC prediction but
                         // never transform or allocate off-screen blocks.
                         if(mx<x0)continue;
@@ -1144,7 +1216,7 @@ struct Decoder {
                         }
 #if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
                         if(pipeline&&!dcOnly){
-                            pipeline->push(p,values,mx*h+bx,my*v+by);
+                            pipeline->commit(p,mx*h+bx,my*v+by);
                             continue;
                         }
 #endif
@@ -1153,7 +1225,7 @@ struct Decoder {
                         // At 1/2 and 1/4 preserve the averaged basis and its
                         // exact rounding, including negative half-way values.
 #ifndef CPV_JPEG_FORCE_SCALAR
-                        if(dcOnly&&precision==8&&(denominator==1||denominator==8)&&!decode_policy.scalar)
+                        if(dcOnly&&direct)
                             block.fill(Byte((std::clamp(values[0],-1024,1016)+1028)>>3));
                         else
 #endif

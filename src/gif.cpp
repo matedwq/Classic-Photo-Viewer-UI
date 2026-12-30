@@ -133,6 +133,14 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
             // Short strings dominate many camera and web palettes. Read
             // first, then store, since the extra bytes can overlap. No
             // dictionary entry refers to the uncommitted suffix.
+#if defined(__APPLE__) && defined(CPV_ARM64)
+            // One load before one store also covers overlapping short
+            // phrases. Both accesses must fit, including near the EOI.
+            if(phrase.length<=16&&expected-written>=16){
+                auto bytes16=vld1q_u8(out.data()+phrase.offset);
+                vst1q_u8(out.data()+written,bytes16);
+            }else
+#else
             if(phrase.length<=8&&expected-written>=8){
                 std::uint64_t word;
                 std::memcpy(&word,out.data()+phrase.offset,8);
@@ -141,7 +149,9 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 std::array<std::uint8_t,16> word;
                 std::memcpy(word.data(),out.data()+phrase.offset,16);
                 std::memcpy(out.data()+written,word.data(),16);
-            }else if(phrase.length<=32&&expected-written>=32){
+            }else
+#endif
+            if(phrase.length<=32&&expected-written>=32){
                 std::array<std::uint8_t,32> word;
                 std::memcpy(word.data(),out.data()+phrase.offset,32);
                 std::memcpy(out.data()+written,word.data(),32);
@@ -197,8 +207,7 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         }else colors[t][3]=0;
     }
     const bool direct=indexed&&!(flags&64);
-    if(!indexed)f.image.pixels.resize(count*4);
-    else if(!direct)f.indices.resize(count);
+    if(indexed&&!direct)f.indices.resize(count);
     std::size_t i=0;
     auto row=[&](unsigned y){
         for(unsigned x=0;x<w;++x){
@@ -227,7 +236,24 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         for(;k<count;++k)high=std::max(high,indices[k]);
         checked=high<colors.size();
     }
+    // Append each expanded line once. Fully verified, non-interlaced
+    // frames need no prior clear of the whole BGRA destination. Reuse
+    // the line only when all indices match under this frame's palette.
+    if(!indexed&&!(flags&64)&&checked&&w>=128&&w<=4096&&count>=65536&&
+       !decode_policy.scalar&&f.image.pixels.empty()){
+        std::array<std::uint8_t,4*4096> line;
+        f.image.pixels.reserve(count*4);
+        for(std::size_t pos=0;pos<count;pos+=w){
+            auto* src=indices.data()+pos;
+            if(!pos||std::memcmp(src-w,src,w))
+                gif_detail::expand(src,line.data(),w,colors);
+            f.image.pixels.insert(f.image.pixels.end(),line.data(),line.data()+4*w);
+        }
+        if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
+        return;
+    }
 #endif
+    if(!indexed)f.image.pixels.resize(count*4);
     if(!(flags&64)&&!indexed&&checked){
         gif_detail::expand_rows(indices.data(),f.image.pixels.data(),count,w,colors);
         i=count;
@@ -268,7 +294,22 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
     struct Job { std::size_t index; Bytes data; unsigned minimum,flags; bool indexed; };
     std::vector<Job> jobs;
     std::size_t pendingBytes=0, pendingPixels=0;
-    auto flush=[&]{
+    auto flush=[&](bool final=false){
+        // A short, self-contained opaque loop fits in the same 24 MiB
+        // working set as six 1 MP surfaces. Expand with the LZW workers
+        // once, so the Apple presentation queue can hold immutable frames
+        // without allocating another BGRA image on each transition.
+        bool expandAll=false;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        expandAll=viewer&&final&&jobs.size()>=3&&jobs.size()==g.frames.size()&&
+            pendingPixels<=6u*1024*1024&&!decode_policy.scalar&&
+            std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
+                return !f.x&&!f.y&&!f.transparent_index&&
+                       f.image.width==g.width&&f.image.height==g.height;
+            });
+#else
+        (void)final;
+#endif
 #ifdef CPV_ARM64
         const auto lanes=arm_decode_capacity();
 #else
@@ -277,7 +318,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?lanes:1,[&](std::size_t slot){
             auto& job=jobs[slot];
             auto& f=g.frames[job.index];
-            expand_gif(f,job.data,job.minimum,job.flags,job.indexed,job.index!=0);
+            expand_gif(f,job.data,job.minimum,job.flags,job.indexed&&!expandAll,job.index!=0);
         });
         jobs.clear();pendingBytes=pendingPixels=0;
     };
@@ -307,7 +348,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         if(tag==0x3b){
             // Orphan controls at the end have no image to affect.
             if(!c.done()||g.frames.empty())bad();
-            flush();
+            flush(true);
             return;
         }
         if(tag==0x21){
@@ -376,7 +417,9 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
         pendingPixels+=count;
         if(!batch){
             try{flush();}catch(...){g.frames.pop_back();throw;}
-        }else if(jobs.size()==12||pendingBytes>=8u<<20||pendingPixels>=8u<<20)flush();
+        }else if(jobs.size()==12||pendingBytes>=8u<<20||pendingPixels>=8u<<20){
+            flush(c.b.size()-c.p==1&&c.b[c.p]==0x3b);
+        }
         g.width=width;g.height=height;
     }
     bad();

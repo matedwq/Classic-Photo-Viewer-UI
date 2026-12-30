@@ -19,6 +19,7 @@ std::string_view camera_signature(std::span<const std::uint8_t>) noexcept;
 unsigned broadcom_preview_size(std::span<const std::uint8_t> header,std::uint64_t length,
                                 std::span<const std::uint8_t> block={}) noexcept;
 struct TiffInput;
+inline constexpr std::uint64_t sony_arq_limit=512ull<<20;
 raw::Sensor unpack_sony_arq(TiffInput);
 Image decode_sony_arq(TiffInput);
 Image sinar_thumbnail(TiffInput,unsigned root,unsigned edge,CameraInfo&);

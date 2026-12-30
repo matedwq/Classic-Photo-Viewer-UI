@@ -20,7 +20,7 @@ public:
     }
     // The PNG reader can emit rows directly, without first allocating
     // a full intermediate frame. Fall back once the sample is diverse.
-    template<class Decode> Image collect(unsigned w,unsigned h,Decode decode){
+    template<class Decode> Image collect(unsigned w,unsigned h,Decode decode,const bool* sameRow=nullptr){
         if(!w||!h||std::uint64_t(w)*h>(8u<<20)||!ends_.empty())
             throw std::runtime_error("Animation dimensions");
         const auto stride=std::size_t(w)*4;
@@ -31,7 +31,8 @@ public:
             if(row.size()!=stride||y>=h)throw std::runtime_error("Animation row");
             ++y;
             if(flat){out.pixels.insert(out.pixels.end(),row.begin(),row.end());return;}
-            if(y>1&&!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride))ends_.back()=y;
+            if(y>1&&((sameRow&&*sameRow)||!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride)))
+                ends_.back()=y;
             else{
                 ends_.push_back(y);
                 data_.insert(data_.end(),row.begin(),row.end());

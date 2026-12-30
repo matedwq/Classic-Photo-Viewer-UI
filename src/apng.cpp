@@ -106,7 +106,10 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         const bool sequential=header[12]==0&&count>=131072&&w>=64&&h>=32&&h<=65536;
         Image im;
         if(rows&&sequential){
-            im=rows->collect(w,h,[&](const PngRow& sink){decode_png_frame(png,compressed.view(),&sink);});
+            bool sameRow=false;
+            im=rows->collect(w,h,[&](const PngRow& sink){
+                decode_png_frame(png,compressed.view(),&sink,&sameRow);
+            },&sameRow);
         }else if(sequential&&!decode_policy.scalar){
             // Keep the eager API's full, owned BGRA surface. For linear
             // images initialize each byte once from a checked PNG row.

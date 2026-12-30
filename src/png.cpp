@@ -200,7 +200,7 @@ struct PngColor {
     }
 };
 #endif
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr,bool* opaque=nullptr){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr,bool* opaque=nullptr,bool* sameRow=nullptr){
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -434,6 +434,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
 #endif
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
+        // Only identical filtered bytes with a row-independent filter
+        // prove that every output component matches the previous line.
+        if(sameRow)*sameRow=repeated&&f<=1;
         if(repeated&&f<=1){
             if(native)(*direct)(prev,channels);
             else if(sink)(*sink)(line);
@@ -607,9 +610,9 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
     return parse_png(b,false,true,0,false,&view);
 }
 #endif
-Image decode_png_frame(View envelope,View stream,const PngRow* rows){
+Image decode_png_frame(View envelope,View stream,const PngRow* rows,bool* sameRow){
     if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
-    return parse_png(envelope,false,false,0,false,nullptr,rows,stream);
+    return parse_png(envelope,false,false,0,false,nullptr,rows,stream,nullptr,nullptr,sameRow);
 }
 Image decode_apng_default(View b){return parse_png(b,false,true,0,true);}
 Image decode_png(View b){return parse_png(b,false);}

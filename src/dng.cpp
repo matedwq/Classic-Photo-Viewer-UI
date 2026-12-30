@@ -283,7 +283,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
     }
     require(p==r.data.size());
 }
-void sensor(const Ifd& d,raw::Sensor& s){
+void sensor(const Ifd& d,raw::Sensor& s,bool separate=false){
     s.width=d.one(256);s.height=d.one(257);
     s.bayer=d.one(262)==32803;
     s.channels=d.one(277,1);
@@ -292,7 +292,7 @@ void sensor(const Ifd& d,raw::Sensor& s){
             U(s.width)*s.height*s.channels<=150*Mi,"DNG sensor dimensions");
     auto& bits=d.field(258,s.channels);s.depth=bits.number();
     const bool fp=s.bayer&&(s.depth==16||s.depth==24||s.depth==32)&&d.one(339,1)==3;
-    require(((s.depth>=8&&s.depth<=16)||fp)&&d.one(284,1)==1&&d.one(266,1)==1&&
+    require(((s.depth>=8&&s.depth<=16)||fp)&&d.one(284,1)==(separate?2u:1u)&&d.one(266,1)==1&&
             d.one(50975,1)==1&&!d.has(50974)&&!d.has(338));
     for(unsigned c=0;c<s.channels;++c){
         require(bits.number(c)==s.depth);
@@ -651,7 +651,17 @@ struct Layout {
     DngInfo info{};
     std::array<B,4> shift{};
     unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
-    bool tiled=false,legacy=false,floating=false,sigma=false;
+    bool tiled=false,legacy=false,floating=false,sigma=false,separate=false;
+    unsigned segments()const{return nx*ny*(separate?3:1);}
+    unsigned channels()const{return separate?1:s.channels;}
+    // Some linear mobile captures declare 16-bit storage but each
+    // independent SOF3 frame codes 12 or 14 significant bits.
+    unsigned precision(B frame)const{
+        if(s.depth==16&&frame.size()>=10&&frame[0]==0xc3&&(frame[3]==12||frame[3]==14)&&
+           std::all_of(s.white.begin(),s.white.begin()+s.channels,
+                       [&](double v){return v<(1u<<frame[3]);}))return frame[3];
+        return s.depth;
+    }
     B block(unsigned i)const{
         auto offset=raw.field(tiled?324:273).number(i);
         auto size=raw.field(tiled?325:279).number(i);
@@ -671,8 +681,10 @@ struct Layout {
         if(!w||!h||U(w)*h>16*Mi||U(w)*h<=U(info.preview_width)*info.preview_height)return;
         auto bytes=file.slice(d.one(273),d.one(279));
         if(bytes.size()<4||bytes[0]!=255||bytes[1]!=216)return;
+        const auto orientation=d.one(274,s.orientation);
+        if(!orientation||orientation>8)return;
         info.preview=bytes;info.preview_width=w;info.preview_height=h;
-        info.preview_orientation=d.one(274,s.orientation);
+        info.preview_orientation=orientation;
     }
     explicit Layout(B b):file{b,!b.empty()&&b[0]=='I'}{
         require(b.size()<=256*Mi&&has_dng_signature(b));
@@ -741,7 +753,9 @@ struct Layout {
         s.orientation=raw.one(274,main.one(274,1));
         if(s.orientation==9&&name=="Nexus 5X-LGE-google")s.orientation=1;
         require(s.orientation>=1&&s.orientation<=8);
-        sensor(raw,s);camera(main,s.camera);
+        separate=raw.one(284,1)==2;
+        if(separate)require(raw.one(262)==34892&&raw.one(277)==3);
+        sensor(raw,s,separate);camera(main,s.camera);
         s.directional=s.bayer&&s.camera.matrix&&s.depth>=12;
         if(!shift[0].empty()){
             require(!s.xtrans&&U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
@@ -775,7 +789,7 @@ struct Layout {
             // Validate the segment and padded image budgets after reading the grid.
             require(predictor==1);
             break;
-        case 34892:require(s.channels==3&&s.depth==8);break;
+        case 34892:require(!separate&&s.channels==3&&s.depth==8);break;
         default:require(false,"Unsupported DNG compression");
         }
         require(floating||predictor==1||(predictor==2&&(s.depth==8||s.depth==16)&&
@@ -786,8 +800,8 @@ struct Layout {
         require(tw&&th&&tw<=65536&&th<=65536);
         nx=(s.width+tw-1)/tw;ny=(s.height+th-1)/th;
         if(info.compression==9)require(tiled && tw==s.width && th==s.height);
-        bool singleRgb=!tiled&&ny==1&&s.channels==3&&info.compression==7;
-        require(U(nx)*ny<=65536&&U(tw)*th*s.channels<=(singleRgb?150:96)*Mi);
+        bool singleRgb=!separate&&!tiled&&ny==1&&s.channels==3&&info.compression==7;
+        require(U(nx)*ny<=(separate?65536/3:65536)&&U(tw)*th*channels()<=(singleRgb?150:96)*Mi);
         info.reduced_dng=singleRgb&&s.width%4==0&&s.height%4==0&&s.width==s.w&&s.height==s.h&&
             s.linear.empty()&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&
             s.curves[1].empty()&&s.curves[2].empty()&&!s.warp&&!s.has_gains&&!s.rgb_gain.width&&
@@ -796,18 +810,36 @@ struct Layout {
         if(info.compression==52546){
             require(U(tw)*th<=16*Mi&&U(nx)*ny<=4096&&info.work_pixels*s.channels<=150*Mi,
                     "DNG JPEG XL tile budget");
-        }else require(info.work_pixels*s.channels<=(singleRgb?150:128)*Mi);
-        raw.field(tiled?324:273,nx*ny);raw.field(tiled?325:279,nx*ny);
+        }else{
+            const bool linearTiles=s.channels==3&&info.compression==7&&U(tw)*th<=2*Mi;
+            require(info.work_pixels*s.channels<=((singleRgb||linearTiles)?150:128)*Mi);
+        }
+        raw.field(tiled?324:273,segments());raw.field(tiled?325:279,segments());
         U total=0;
-        for(unsigned i=0;i<nx*ny;++i)total+=block(i).size();
+        std::vector<std::pair<U,U>> extents;
+        for(unsigned i=0;i<segments();++i){
+            auto data=block(i);
+            total+=data.size();
+            if(separate){
+                const auto at=U(data.data()-b.data());
+                extents.emplace_back(at,at+data.size());
+            }
+        }
         require(total<=b.size(),"Repeated DNG data");
-        for(auto& d:dirs)preview(d);
+        std::sort(extents.begin(),extents.end());
+        for(unsigned i=1;i<extents.size();++i)require(extents[i-1].second<=extents[i].first);
+        for(auto& d:dirs){
+            try{preview(d);}catch(const std::runtime_error&){/* Optional JPEG only. */}
+        }
     }
     void read(unsigned i){
-        unsigned x0=(i%nx)*tw,y0=(i/nx)*th;
+        // PlanarConfiguration 2 numbers the tiles of each component
+        // consecutively. Predictor state ends at the segment boundary.
+        const unsigned plane=i/(nx*ny);
+        unsigned x0=(i%nx)*tw,y0=((i/nx)%ny)*th;
         unsigned rows=tiled?th:std::min(th,s.height-y0);
-        const unsigned stride=tw*s.channels;
-        const unsigned used=std::min(s.width-x0,tw)*s.channels;
+        const unsigned stride=tw*channels();
+        const unsigned used=std::min(s.width-x0,tw)*channels();
         const unsigned row=(stride*s.depth+7)/8;
         U size=U(row)*rows;
         B bytes=block(i);
@@ -816,15 +848,13 @@ struct Layout {
         Image lossy;
         switch(info.compression){
         case 52546:
-            jpeg=jxl_sensor(bytes,tw,rows,s.channels,s.depth);
+            jpeg=jxl_sensor(bytes,tw,rows,channels(),s.depth);
             break;
         case 7:{
-            unsigned precision=s.depth,w=stride,h=rows;
-            const auto frame=s.bayer?jpegFrame(bytes):B{};
-            if(frame.size()>=10&&frame[0]==0xc3){
-                // iPhone stores 12-bit SOF3 data in a 16-bit DNG container.
-                if(precision==16&&(frame[3]==12||frame[3]==14)&&s.white[0]<(1u<<frame[3]))
-                    precision=frame[3];
+            unsigned w=stride,h=rows;
+            const auto frame=jpegFrame(bytes);
+            const auto bits=precision(frame);
+            if(s.bayer&&frame.size()>=10&&frame[0]==0xc3){
                 // Blackmagic groups adjacent sensor rows into a single scanline.
                 if(rows%2==0&&unsigned(frame[4])*256+frame[5]==rows/2){
                     w*=2;h/=2;
@@ -852,7 +882,7 @@ struct Layout {
             if(s.bayer&&tiled&&s.depth==12&&s.linear.size()==4096&&!frame.empty()&&frame[0]==0xc1){
                 require(rows%2==0);
                 jpeg=decode_jpeg_sensor(bytes,tw*2,rows/2);
-            }else jpeg=raw::lossless_jpeg(bytes,w,h,precision,legacy);
+            }else jpeg=raw::lossless_jpeg(bytes,w,h,bits,legacy);
             break;
         }
         case 34892:
@@ -871,7 +901,7 @@ struct Layout {
                 bytes=bytes.first(static_cast<std::size_t>(size));
             require(bytes.size()==size,"DNG uncompressed byte count");
         }
-        if(predictor==2)undo_tiff_predictor2(buffer,row,s.depth,s.channels,file.le);
+        if(predictor==2)undo_tiff_predictor2(buffer,row,s.depth,channels(),file.le);
         if(!buffer.empty())bytes=buffer;
         if(floating){
             require(bytes.size()==size);
@@ -901,14 +931,27 @@ struct Layout {
         }
         for(unsigned y=0;y<rows&&y+y0<s.height;++y){
             auto dst=s.samples.data()+(std::size_t(y+y0)*s.width+x0)*s.channels;
-            if(!jpeg.empty()){std::copy_n(jpeg.data()+std::size_t(y)*stride,used,dst);continue;}
+            if(!jpeg.empty()){
+                const auto* src=jpeg.data()+std::size_t(y)*stride;
+                if(separate)for(unsigned x=0;x<used;++x)dst[3*x+plane]=src[x];
+                else std::copy_n(src,used,dst);
+                continue;
+            }
             if(!lossy.pixels.empty()){
                 auto p=lossy.pixels.data()+std::size_t(y)*tw*4;
                 for(unsigned x=0;x<used;x+=3,p+=4){dst[x]=p[2];dst[x+1]=p[1];dst[x+2]=p[0];}
                 continue;
             }
             auto p=bytes.data()+std::size_t(y)*row;
-            if(s.depth==16){
+            if(separate){
+                unsigned cache=0,left=0;
+                for(unsigned x=0;x<used;++x){
+                    while(left<s.depth){cache=cache*256+*p++;left+=8;}
+                    left-=s.depth;
+                    auto value=std::uint16_t((cache>>left)&((1u<<s.depth)-1));
+                    dst[3*x+plane]=s.depth==16&&file.le?std::byteswap(value):value;
+                }
+            }else if(s.depth==16){
                 if(file.le==(std::endian::native==std::endian::little))
                     std::memcpy(dst,p,2ull*used);
                 else for(unsigned x=0;x<used;++x,p+=2)dst[x]=std::uint16_t(file.le?p[0]+256*p[1]:p[1]+256*p[0]);
@@ -945,20 +988,20 @@ static raw::Sensor unpackLayout(Layout& layout){
                 frames[i]=raw::lossless_jpeg(layout.shift[i],s.width,s.height,s.depth);
         });
         raw::combine_pentax(s,frames);
-    }else if(layout.info.compression==52546&&layout.tw==s.width&&layout.th==s.height){
+    }else if(!layout.separate&&layout.info.compression==52546&&layout.tw==s.width&&layout.th==s.height){
         s.samples=jxl_sensor(layout.block(0),s.width,s.height,s.channels,s.depth);
     }else if(layout.info.compression==9){
         vc5::unpack(s,layout.block(0));
-    }else if(!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
+    }else if(!layout.separate&&!layout.tiled&&layout.ny==1&&s.channels==3&&layout.info.compression==7&&
        layout.info.work_pixels*3>64*Mi){
-        s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3);
+        s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,layout.precision(jpegFrame(layout.block(0))),layout.legacy,3);
     }else{
         if(layout.floating)s.floating.resize(std::size_t(s.width)*s.height);
         else s.samples.resize(std::size_t(s.width)*s.height*s.channels);
         // Each mobile DNG strip/tile owns its entropy and predictor state
         // and writes a disjoint rectangle. Bound temporary storage per worker.
-        const auto n=layout.nx*layout.ny;
-        const U words=U(layout.tw)*layout.th*s.channels;
+        const auto n=layout.segments();
+        const U words=U(layout.tw)*layout.th*layout.channels();
         if(n>=2&&words<=2*Mi&&(layout.info.compression==52546||layout.info.compression==7||layout.info.compression==8||
                               layout.info.compression==32946||layout.info.compression==1)){
             raw::rows(n,unsigned(words),[&](unsigned first,unsigned last){
@@ -1024,7 +1067,7 @@ Image reduced_dng(B b,unsigned edge){
     }
     if(!layout.info.reduced_dng||layout.info.work_pixels*3<=64*Mi)
         return raw::render_dng_thumbnail(unpackLayout(layout),edge);
-    s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,s.depth,layout.legacy,3,false,0,false,true);
+    s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,layout.precision(jpegFrame(layout.block(0))),layout.legacy,3,false,0,false,true);
     s.width=s.right=s.w=s.w/4;
     s.height=s.bottom=s.h=s.h/4;
     return raw::render_dng_thumbnail(s,edge);

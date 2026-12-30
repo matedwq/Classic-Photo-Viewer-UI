@@ -1,17 +1,19 @@
 #pragma once
 #include "cocoa.hpp"
+#include "animation_buffers.hpp"
 #include "viewer_playback.hpp"
 #include "gif_palette.hpp"
 #include "pixel_ops.hpp"
 #include "heif_parallel.hpp"
 
 namespace cpv::mac {
-inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback){
+inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback,
+                                 AnimationBuffers* buffers=nullptr){
     if(auto* rows=playback->direct_rows()){
         const auto w=rows->width(),h=rows->height();
         const auto n=std::size_t(w)*h*4;
-        auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(n);
-        auto* bytes=surface.get();
+        auto surface=AnimationBuffers::acquire(buffers,n);
+        auto* bytes=surface->data();
         // Feed the owning provider directly. Expanding a second straight
         // BGRA frame first would double the output traffic on every advance.
         const unsigned bands=n>=(4u<<20)?std::min(3u,h):1u;
@@ -35,8 +37,8 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
         auto owner=std::make_unique<std::shared_ptr<const ViewerPlayback>>(playback);
         return make_picture(im.width,im.height,std::move(owner),im.pixels.data(),im.pixels.size(),true);
     }
-    auto surface=std::make_unique_for_overwrite<std::uint8_t[]>(im.pixels.size());
-    auto* bytes=surface.get();
+    auto surface=AnimationBuffers::acquire(buffers,im.pixels.size());
+    auto* bytes=surface->data();
     constexpr std::size_t band=256*1024;
     const auto pixels=im.pixels.size()/4;
     heif_parallel_for(0,(pixels+band-1)/band,pixels>=4*band?3:1,[&](std::size_t i){

@@ -79,21 +79,36 @@ void nikon_he(Sensor& sensor,Bytes stream){
     Data in{stream};
     unsigned w=sensor.width/2,h=sensor.height/2;
     require(sensor.depth==14&&w>=64&&sensor.width%2==0&&sensor.height%4==0&&h>=2);
+    const auto length=in.get(42);
+    // Lcod ends at EOC. A TIFF writer can include zero alignment bytes
+    // in StripByteCounts. Do not let a packet read them as coded data.
+    require(length>=151&&length<=stream.size()&&stream.size()-length<=15);
+    for(auto v:stream.subspan(length))require(v==0);
+    stream=stream.first(length);in.b=stream;
+    const auto precincts=in.word(56);
     require(in.get(0)==0xff10ff50&&in.word(4)==34&&in.get(38)==0xff120027&&
-            in.get(42)==stream.size()&&in.word(50)==sensor.width&&in.word(52)==sensor.height&&
-            in.get(54)==16&&in.get(58)==0x04040812&&in.get(62)==0x44105114&&
+            in.word(50)==sensor.width&&in.word(52)==sensor.height&&
+            !in.word(54)&&precincts&&precincts<=64&&in.get(58)==0x04040812&&in.get(62)==0x44105114&&
             in.get(79)==0xff13000e&&in.get(95)==0xff140034);
     for(unsigned k=0;k<4;++k)require(in.get(83+3*k,3)==(k==2?0xe1100u:0xe1151u));
     const int black=in.word(69)&4095,knee=in.word(76);
     const auto gain=in.get(73,3)&0x3ffff;
     require(black==1008&&gain&&knee);
-    const unsigned slices=(h+31)/32;
+    // Hsl is in precincts, two rows per component in this profile.
+    // Each SLH resets the band predictors but not the vertical filter.
+    const unsigned sliceRows=2*precincts,slices=(h+sliceRows-1)/sliceRows;
     std::vector<std::size_t> starts;
+    starts.reserve(slices);
     std::size_t offset=149;
+    for(unsigned comments=0;in.word(offset)==0xff15;++comments){
+        auto size=in.word(offset+2);
+        require(comments<32&&size>=4&&size<=stream.size()-offset-2);
+        offset+=2+size;
+    }
     for(unsigned slice=0;slice<slices;++slice){
         require(in.get(offset)==0xff200004&&in.word(offset+4)==slice);
         offset+=6;starts.push_back(offset);
-        for(unsigned j=0;j<16&&slice*32+2*j<h;++j){
+        for(unsigned j=0;j<precincts&&slice*sliceRows+2*j<h;++j){
             offset+=12+in.get(offset,3);
             require(offset<=stream.size());
         }
@@ -111,7 +126,7 @@ void nikon_he(Sensor& sensor,Bytes stream){
     for(unsigned i=5;i>0;--i){
         sizes[i]=sizes[0]/2;sizes[0]-=sizes[i];
     }
-    rows(slices,128*w,[&](unsigned begin,unsigned end){
+    rows(slices,4*sliceRows*w,[&](unsigned begin,unsigned end){
         std::vector<int> work(w);
         for(unsigned slice=begin;slice<end;++slice){
             std::array<Subband,25> bands;
@@ -122,7 +137,7 @@ void nikon_he(Sensor& sensor,Bytes stream){
                 b.lengths.resize((b.size+3)/4);
             }
             auto p=starts[slice];
-            for(unsigned y=slice*32;y<std::min(h,32*(slice+1));y+=2){
+            for(unsigned y=slice*sliceRows;y<std::min(h,sliceRows*(slice+1));y+=2){
                 unsigned len=in.get(p,3),q=stream[p+3],refine=stream[p+4];
                 Bits modes(part(stream,p+5,7));
                 for(auto& b:bands){

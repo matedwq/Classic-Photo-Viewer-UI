@@ -337,7 +337,7 @@ Frame prepare(Media& m,bool advancing=false,Picture previous={}){
         f.animated=!m.animation->finished();
         f.index=m.animation->index();
         f.delayNS=m.animation->presentation_ns();
-        f.image=previous&&m.animation->unchanged()?std::move(previous):animation_surface(m.animation);
+        f.image=previous&&m.animation->unchanged()?std::move(previous):animation_surface(m.animation,&m.animationBuffers);
     }else{
         if(!m.linear.empty()){
             try{f.image=picture(im.width,im.height,std::move(m.linear));f.hdr=true;}

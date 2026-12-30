@@ -573,7 +573,7 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
     std::uint64_t n;
     source.length(n);
     if (!n) {r.error=r.thumb_error="EMPTY";return;}
-    if (n>image_input_limit&&n<=(384ull<<20)&&registered(path)==L".arq"){
+    if (n>image_input_limit&&n<=sony_arq_limit&&registered(path)==L".arq"){
         auto start=Clock::now();
         try{
             auto im=decode_sony_arq({n,&source,[](void* ctx,std::uint64_t p,std::span<std::uint8_t> dest){

@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.2/ClassicPhotoViewer-1.6.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.3/ClassicPhotoViewer-1.6.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -74,7 +74,7 @@ HEIC and AVIF grids can reuse a tile in several positions. Supported HEIC images
 
 ### Camera RAW and specialist cameras
 
-Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linear RGB and lossless modular JPEG XL tiles. Embedded thumbnails can display before the full sensor image has been developed.
+The viewer develops supported camera files from the sensor data. It can show an embedded thumbnail while the full image loads. Support depends on the camera model, resolution and compression mode.
 
 | Format or family | Extensions |
 | --- | --- |
@@ -94,9 +94,11 @@ Supported DNG layouts include Bayer and selected Fujifilm X-Trans mosaics, linea
 | Capture One Enhanced Image Package | `.eip` |
 | ARRI still frames and Casio QV | `.ari` `.cam` |
 
-For Sony ILCE-7RM3 Pixel Shift ARQ files the viewer reads all four channels in bands and keeps both green readings through normalisation. Supported DNG layouts include 16-, 24- and 32-bit floating-point Bayer samples, paired-row CinemaDNG and selected Sigma fp and fp L captures. The thumbnail reader can seek directly to the camera preview or sample aligned bands from large uncompressed DNG files without a preview.
+Canon CR3 and C-RAW support includes 32-bit and 64-bit chunk offsets and tracks in separate media boxes. The Nikon High Efficiency reader uses the slice height recorded by the camera. Sony lossless ARW can use independently indexed tiles. For selected 14-bit, four-channel Sony Pixel Shift ARQ files, the viewer reads the sensor in bands and keeps both green readings through normalisation. It does not assemble a sequence of separate exposures.
 
-A Capture One EIP can display the original camera RAW named by its manifest. Capture One adjustments are not applied. Supported modes include packed Nikon NEFs, high-resolution Panasonic and Olympus captures and single-channel 24-bit floating-point DNG mosaics.
+DNG support includes Bayer and selected X-Trans mosaics, linear RGB stored in interleaved or separate planes, and lossless modular JPEG XL tiles. The viewer also handles selected 16-, 24- and 32-bit floating-point Bayer images, paired-row CinemaDNG and Sigma fp and fp L captures. The thumbnail reader can seek directly to the camera preview or sample aligned bands from large uncompressed DNG files without a preview.
+
+A Capture One EIP can display the original camera RAW named by its manifest. Capture One adjustments are not applied. Supported modes include packed Nikon NEFs, high-resolution Panasonic and Olympus captures and selected mobile DNG files from Apple and Samsung.
 
 ### Design, animation and icons
 
@@ -197,4 +199,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage67-1.6.2/docs/STAGE_67.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage68-1.6.3/docs/STAGE_68.md) · [License](LICENSE)
