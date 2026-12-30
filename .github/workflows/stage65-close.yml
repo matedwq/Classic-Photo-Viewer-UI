@@ -1,0 +1,67 @@
+name: Stage 65 final macOS 15 presentation
+on:
+  push:
+    branches: ['stage65-1.6.0']
+    paths: ['.github/workflows/stage65-close.yml']
+permissions:
+  contents: read
+jobs:
+  clock:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Build the same instrumented viewer entry point in two disposable checkouts
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^15\.' system.txt
+          sysctl machdep.cpu.brand_string | tee -a system.txt
+          for tree in new old; do
+            rev="$GITHUB_SHA"
+            if test "$tree" = old; then rev=bed6f1017a208bdfd41d5e74021ce5316606f73a3440b6c2670d7c30bd07619a; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            dir="$tree/ports/macos-arm64"
+            mv "$dir/main.cpp" "$dir/viewer.cpp"
+            sed -i '' 's/s.front=std::move(next);/s.front=std::move(next);record_presentation(reset);/' "$dir/viewer.cpp"
+            grep -q 'record_presentation(reset);' "$dir/viewer.cpp"
+            cp new/tools/stage55_clock.cpp "$dir/main.cpp"
+            if test "$tree" = new; then
+              sed -i '' '/^        if(countShown!=frames.size())return 4;/r new/tools/stage63_layer.inc' "$dir/main.cpp"
+              grep -q 'CPV_VERIFY_LAYER' "$dir/main.cpp"
+            fi
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --parallel 4 --target ClassicPhotoViewer
+          done
+      - name: Compare frame order, pixels and deadlines across sixteen process pairs
+        run: |
+          set -euo pipefail
+          exe=out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer
+          for block in 1 2 3 4; do
+            for tree in old new new old new old old new; do
+              "$tree/$exe" > step.txt
+              test "$(grep -c '^present ' step.txt)" -eq 72
+              grep '^present ' step.txt >> "frames-$tree.txt"
+              echo "$block $tree" >> order.txt
+            done
+          done
+          for tree in old new; do
+            test "$(wc -l < "frames-$tree.txt")" -eq 1152
+          done
+          diff <(cut -d' ' -f1-4 frames-old.txt) <(cut -d' ' -f1-4 frames-new.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: long-macos-15
+          path: |
+            system.txt
+            frames-*.txt
+            order.txt
+          if-no-files-found: error
+
+      - name: Check native and fitted layer pixels and the zoom fallback outside timed playback
+        run: |
+          CPV_VERIFY_LAYER=1 new/out/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer > check.txt
+          test "$(grep -c '^present ' check.txt)" -eq 72
