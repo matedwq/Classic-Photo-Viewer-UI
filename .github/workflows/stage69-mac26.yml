@@ -1,3 +1,4 @@
+# Include the independent scalar JPEG XT base symbol in the dual-library test.
 # Qualify macOS presentation with one retired display buffer per animation.
 name: Stage 69 macos-26 Apple qualification and performance tests
 on:

@@ -1,3 +1,4 @@
+# Include the independent scalar JPEG XT base symbol in the dual-library test.
 # Qualify the full tree with Panasonic and Sigma preview recovery.
 name: Stage 69 native release qualification
 on:
