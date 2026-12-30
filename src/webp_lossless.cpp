@@ -37,6 +37,28 @@ bool equal_bits(Bytes data,std::size_t a,std::size_t b,std::size_t n){
         a+=head+8*bytes;b+=head+8*bytes;n-=head+8*bytes;
         if(!n)return true;
     }
+#ifdef CPV_ARM64
+    // Align the first row once. In the other row combine adjacent bytes
+    // in parallel. The last shifted load needs one extra byte, covered
+    // by the checked tail above. Only compare complete code bits.
+    if(n>=256){
+        const auto head=(8-(a&7))&7;
+        if(head&&((read(a)^read(b))&((1ull<<head)-1)))return false;
+        a+=head;b+=head;n-=head;
+        const auto right=vdupq_n_s8(-int(b&7)),left=vdupq_n_s8(8-int(b&7));
+        while(n>=256){
+            auto* x=data.data()+a/8;
+            auto* y=data.data()+b/8;
+            auto diff=[&](unsigned off){
+                auto lo=vshlq_u8(vld1q_u8(y+off),right);
+                auto hi=vshlq_u8(vld1q_u8(y+off+1),left);
+                return veorq_u8(vld1q_u8(x+off),vorrq_u8(lo,hi));
+            };
+            if(vmaxvq_u8(vorrq_u8(diff(0),diff(16))))return false;
+            a+=256;b+=256;n-=256;
+        }
+    }
+#endif
     // Different bit phases. Compare two full words at a time, carrying
     // the high bits from the next word. The initial tail check guarantees
     // a complete eight-byte lookahead for either row.

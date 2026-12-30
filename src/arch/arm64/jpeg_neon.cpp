@@ -41,13 +41,44 @@ static Samples project(const Block& c,const Basis& a){
     return out;
 }
 Samples neon_kernel(const Block& c,const Basis& a){
-    auto high=vdupq_n_u32(0);
-    for(unsigned row=0;row<8;++row){
-        auto p=c.data()+row*8;
-        high=vorrq_u32(high,vreinterpretq_u32_s32(vld1q_s32(p+4)));
-        if(row>=4)high=vorrq_u32(high,vreinterpretq_u32_s32(vld1q_s32(p)));
+    // Detect blocks constant along an axis. Use the same ordered FP64
+    // products as project<8>, omitting only zero coefficients. Horizontal
+    // and vertical gradients then require just eight samples, not 64.
+    auto lower=vdupq_n_u32(0),upper=lower,high=lower;
+    for(unsigned row=1;row<8;++row){
+        const auto* p=c.data()+row*8;
+        const auto lo=vreinterpretq_u32_s32(vld1q_s32(p));
+        lower=vorrq_u32(lower,lo);
+        upper=vorrq_u32(upper,vreinterpretq_u32_s32(vld1q_s32(p+4)));
+        if(row>=4)high=vorrq_u32(high,lo);
     }
-    if(vmaxvq_u32(high))return project<8>(c,a);
+    const auto rows=vorrq_u32(lower,upper);
+    upper=vorrq_u32(upper,vreinterpretq_u32_s32(vld1q_s32(c.data()+4)));
+    const auto columns=vorrq_u32(upper,vsetq_lane_u32(0,
+        vorrq_u32(lower,vreinterpretq_u32_s32(vld1q_s32(c.data()))),0));
+    const bool vertical=!vmaxvq_u32(columns);
+    if(vertical||!vmaxvq_u32(rows)){
+        float64x2_t sums[4]{};
+        for(int k=0;k<8;++k){
+            const auto value=double(c[vertical?8*k:k]);
+            const auto factor=vertical?value*a[0][0]:value;
+            for(int j=0;j<4;++j)
+                sums[j]=vaddq_f64(sums[j],vmulq_n_f64(vld1q_f64(a[k].data()+2*j),factor));
+        }
+        auto sample=[&](int j){
+            auto v=vertical?sums[j]:vmulq_n_f64(sums[j],a[0][0]);
+            return rounded(vaddq_f64(vdupq_n_f64(128.),vmulq_n_f64(v,.25)));
+        };
+        auto line=pack(vcombine_s32(sample(0),sample(1)),vcombine_s32(sample(2),sample(3)));
+        Samples result;
+        if(vertical){
+            std::uint8_t col[8];
+            vst1_u8(col,line);
+            for(unsigned y=0;y<8;++y)vst1_u8(result.data()+8*y,vdup_n_u8(col[y]));
+        }else for(unsigned y=0;y<8;++y)vst1_u8(result.data()+8*y,line);
+        return result;
+    }
+    if(vmaxvq_u32(vorrq_u32(high,upper)))return project<8>(c,a);
     // Sparse low-frequency blocks are common in chroma planes. Remove
     // only zero products, keeping every remaining FP64 operation in order.
     auto mid=vorrq_s32(vld1q_s32(c.data()+16),vld1q_s32(c.data()+24));

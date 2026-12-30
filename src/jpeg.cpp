@@ -175,6 +175,43 @@ struct Huffman {
         }
         ready=true;
     }
+    // Sequential JPEG often spends more time reading small DC changes
+    // than predicting them. Include their signed amplitude in a 4 KiB
+    // table. A zero bit count always means "use the checked reader".
+    void prepareDc(){
+        fast.assign(1024,AcCode{});
+        for(unsigned n=1;n<=10;++n)for(unsigned j=0;j<count[n];++j){
+            const unsigned bits=symbols[offset[n]+j];
+            if(n+bits>10)continue;
+            const unsigned base=(first[n]+j)<<(10-n);
+            for(unsigned i=0;i<(1u<<(10-n));++i){
+                int v=int(i>>(10-n-bits));
+                if(bits&&v<(1<<(bits-1)))v-=(1<<bits)-1;
+                fast[base+i]={Byte(n+bits),0,std::int16_t(v)};
+            }
+        }
+    }
+    int difference(Bits& b,unsigned precision)const{
+#ifndef CPV_JPEG_FORCE_SCALAR
+        if(!fast.empty()&&b.c.data.size()-b.c.p>=2){
+            const auto* next=b.c.data.data()+b.c.p;
+            if(next[0]!=255&&next[1]!=255){
+                const auto window=(b.value<<16)|(unsigned(next[0])<<8)|next[1];
+                const auto hit=fast[(window>>(6+b.left))&1023];
+                if(hit.bits){
+                    const auto left=16+b.left-hit.bits;
+                    const auto used=2-left/8;
+                    if(used){b.c.p+=used;b.value=next[used-1];}
+                    b.left=left&7;
+                    return hit.value;
+                }
+            }
+        }
+#endif
+        auto n=decode(b);
+        if(n>precision+3)throw ScanDamage("JPEG DC category");
+        return b.receive(n);
+    }
     void prepareAc(){
         // Decode the Huffman code and the magnitude together if both fit.
         // Leave ZRL, invalid runs and longer entries on the checked reader.
@@ -530,8 +567,7 @@ struct Decoder {
     }
     Block coefficients(Bits& b,Component& p,bool& dcOnly){
         Block block{};
-        auto n=dc[p.dc].decode(b);if(n>precision+3)throw ScanDamage("JPEG DC category");
-        p.predictor+=b.receive(n);
+        p.predictor+=dc[p.dc].difference(b,precision);
         // Bound predictor on corrupt input before multiplication.
         if(p.predictor< -(8<<precision)||p.predictor>=(8<<precision))throw ScanDamage("JPEG DC predictor range");
         block[0]=p.predictor*int(quant[p.q][0]);
@@ -1009,7 +1045,10 @@ struct Decoder {
             if(!haveQuant[p.q]||(!arithmetic&&(!dc[p.dc].ready||!ac[p.ac].ready)))fail("JPEG missing table");
             if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
 #ifndef CPV_JPEG_FORCE_SCALAR
-            if(!arithmetic&&width*height>=16384&&ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+            if(!arithmetic&&width*height>=16384){
+                if(ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+                if(!decode_policy.scalar&&width*height>=262144&&dc[p.dc].fast.empty())dc[p.dc].prepareDc();
+            }
 #endif
         }
         // Some Galaxy DNG previews use a zero Se in a baseline 4:2:0

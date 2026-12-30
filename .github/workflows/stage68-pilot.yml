@@ -1,0 +1,63 @@
+name: Stage 68 paired Apple JPEG and animation development measurements
+on:
+  push:
+    branches: ['stage68-1.6.3']
+    paths: ['.github/workflows/stage68-pilot.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  apple:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
+    # A separate Apple qualification can retry capacity timeouts independently
+    # of the longer Windows CPV-2 comparison.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Configure Apple silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl machdep.cpu.brand_string
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          sw_vers -productVersion > apple-version.txt
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build --target cpv_benchmark_inputs cpv_thumbnail_core --parallel 4
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" c44ef9c1a570f8d5ff79a3b28e5a17f0bc51dac9a0852a60982af62fd7d2a969
+          git -C baseline checkout --detach FETCH_HEAD
+          cmake -S baseline -B base -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build base --target cpv_benchmark_inputs cpv_thumbnail_core --parallel 4
+      - name: Compare frame handoff on the same macOS host
+        run: |
+          set -euo pipefail
+          sw_vers -productVersion > system.txt
+          for tree in base build; do
+            src=.
+            label=new
+            if [ "$tree" = base ]; then src=baseline; label=old; fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              -I"$src/src" -I"$tree/generated" -I"$src/ports/macos-arm64" tools/stage58_surface.cpp \
+              "$tree"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -framework CoreGraphics -framework CoreFoundation -framework Foundation -o "$label-probe"
+          done
+          for label in old new new old new old old new old new new old new old old new; do
+            "./$label-probe" >> "$label.txt"
+          done
+          test "$(wc -l < old.txt)" -eq 432
+          diff <(cut -d' ' -f1-3 old.txt) <(cut -d' ' -f1-3 new.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-${{ matrix.os }}
+          path: |
+            system.txt
+            old.txt
+            new.txt
