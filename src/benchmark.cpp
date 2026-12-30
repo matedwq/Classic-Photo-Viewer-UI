@@ -186,9 +186,9 @@ static std::string instructions(){
     auto add=[&](bool available,const char* name){
         if(available){if(!list.empty())list+=' ';list+=name;}
     };
-    add(f.neon,"NEON");
+    add(f.neon,"NEON");add(f.dotprod,"DotProd");
     add(f.sse2,"SSE2");add(f.ssse3,"SSSE3");add(f.sse41,"SSE4.1");
-    add(f.avx2,"AVX2");add(f.fma3,"FMA3");add(f.bmi2,"BMI2");add(f.avx512,"AVX-512");
+    add(f.avx2,"AVX2");add(f.fma3,"FMA3");add(f.bmi2,"BMI2");add(f.avx512,"AVX-512");add(f.vnni,"VNNI");
     return list.empty()?"Scalar":list;
 }
 std::string selected_instructions(Simd isa){

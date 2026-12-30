@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.9/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.9/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.5.9/ClassicPhotoViewer-1.5.9-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.0/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.0/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.0/ClassicPhotoViewer-1.6.0-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -190,4 +190,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.5.9_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage64-1.5.9/docs/STAGE_64.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.0_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage65-1.6.0/docs/STAGE_65.md) · [License](LICENSE)

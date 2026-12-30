@@ -145,7 +145,6 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 std::array<std::uint8_t,32> word;
                 std::memcpy(word.data(),out.data()+phrase.offset,32);
                 std::memcpy(out.data()+written,word.data(),32);
-#ifdef __APPLE__
             }else if(phrase.length>32&&phrase.length<=64){
                 // Cover a medium phrase with two fixed loads. Both ranges
                 // lie inside the completed phrase, even at the buffer end.
@@ -154,7 +153,6 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 auto* dst=out.data()+written;
                 std::memcpy(dst,src,32);
                 std::memcpy(dst+tail,src+tail,32);
-#endif
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
@@ -248,10 +246,10 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false){
     std::vector<Job> jobs;
     std::size_t pendingBytes=0, pendingPixels=0;
     auto flush=[&]{
-#ifdef __APPLE__
+#ifdef CPV_ARM64
         const auto lanes=arm_decode_capacity();
 #else
-        constexpr unsigned lanes=4;
+        const auto lanes=pendingPixels>=2u*1024*1024?6u:4u;
 #endif
         heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?lanes:1,[&](std::size_t slot){
             auto& job=jobs[slot];

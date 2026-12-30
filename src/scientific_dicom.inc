@@ -70,8 +70,16 @@ Image medicalRle(B b, Plane p, U edge) {
                 continue;
             U run = op < 128 ? op + 1 : 257 - op;
             check(run <= size - k && (op < 128 ? run : 1) <= end - pos);
-            for (U j = 0; j < run; j++)
-                pixels[(k++) * n + i] = b[pos + (op < 128 ? j : 0)];
+            auto* dst = pixels.data() + size_t(k)*n + i;
+            if (n==1) {
+                if (op<128) std::memcpy(dst,b.data()+pos,run);
+                else std::memset(dst,b[pos],run);
+            } else if (op<128) {
+                for (U j=0; j<run; ++j) dst[j*n]=b[pos+j];
+            } else {
+                for (U j=0; j<run; ++j) dst[j*n]=b[pos];
+            }
+            k+=run;
             pos += op < 128 ? run : 1;
         }
     }
@@ -129,20 +137,16 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     if (syntax == "1.2.840.10008.1.2.1.99") {
         V tmp;
         auto bytes = fetch(input, m.at, input.length - m.at, tmp);
-        auto owned = std::make_shared<V>();
-        try {
-            *owned = deflate::inflate_raw_bounded(bytes, pack::limit);
-        } catch (const std::runtime_error &) {
+        // Consume the compressed member once. A zero at the end may be
+        // part of the bitstream, so only inspect bytes past the end code.
+        size_t used = 0;
+        auto owned = std::make_shared<V>(deflate::inflate_medical(bytes,pack::limit,used));
+        auto tail = bytes.subspan(used);
+        if (tail.size() == 8) {
             // Some writers retain the gzip trailer without a gzip header.
-            if (bytes.size() > 8 && bits(bytes, bytes.size() - 4, 4) <= pack::limit) {
-                auto size = bits(bytes, bytes.size() - 4, 4);
-                *owned = deflate::inflate_raw_bounded(bytes.first(bytes.size() - 8), pack::limit);
-                check(owned->size() == size && scene::crc(*owned) == bits(bytes, bytes.size() - 8, 4));
-            } else {
-                if (bytes.empty() || bytes.back() != 0)
-                    throw;
-                *owned = deflate::inflate_raw_bounded(bytes.first(bytes.size() - 1), pack::limit);
-            }
+            check(owned->size()==bits(tail,4,4) && scene::crc(*owned)==bits(tail,0,4));
+        } else {
+            check(tail.empty() || (tail.size()==1 && tail.front()==0));
         }
         auto result = dicom(TiffInput(*owned), *owned, true);
         result.draw = [draw = std::move(result.draw), owned](U i, U edge) { return draw(i, edge); };
@@ -450,11 +454,9 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
         if(frameDeflate){
             check(p.bytesPerPlane()<=pack::limit);
             V raw;
-            try{raw=deflate::inflate_raw_bounded(b,p.bytesPerPlane());}
-            catch(const std::runtime_error&){
-                if(b.empty()||b.back()!=0)throw;
-                raw=deflate::inflate_raw_bounded(b.first(b.size()-1),p.bytesPerPlane());
-            }
+            size_t used=0;
+            raw=deflate::inflate_medical(b,p.bytesPerPlane(),used);
+            check(used==b.size()||(used+1==b.size()&&b.back()==0));
             if(bitFrame){
                 check(p.channels==1 && raw.size()==(p.bytesPerPlane()+7)/8);
                 raw.resize(p.bytesPerPlane());

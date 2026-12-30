@@ -7,6 +7,8 @@
 #include "jpeg.hpp"
 #include "raw_jpeg.hpp"
 #include "heif_parallel.hpp"
+#include "decode_policy.hpp"
+#include "pixel_ops.hpp"
 #include "tiff_fax.hpp"
 #include "jxr.hpp"
 #include "jxl.hpp"
@@ -160,7 +162,7 @@ Image render(const Plane &p, B data, U edge) {
     // Find extrema in the integer domain before applying the linear
     // calibration. No per-sample doubles, identical window endpoints.
     if ((!std::isfinite(min) || !std::isfinite(max)) && !color && !p.complex &&
-        !p.precision && !p.shift && (p.kind==Kind::uint || p.kind==Kind::sint) &&
+        (!p.precision || p.precision==8*p.bytes) && !p.shift && (p.kind==Kind::uint || p.kind==Kind::sint) &&
         p.bytes<=2 && std::isnan(p.blank)) {
         // Flipping the sign bit orders two's complement samples as
         // unsigned integers. Remove the bias before rescaling.
@@ -210,10 +212,33 @@ Image render(const Plane &p, B data, U edge) {
             lut[j] = level(p.value(raw));
         }
     }
+    const bool rgb8 = !decode_policy.scalar && color && p.channels==3 && !p.ybr && !p.complex &&
+        !p.palette && p.bytes==1 && p.kind==Kind::uint && (!p.precision||p.precision==8) &&
+        !p.shift && std::isnan(p.blank) && p.gain==1 && !p.bias && !p.invert && !p.sigmoid &&
+        min==0 && max==255;
+    // Fold the signed first entry, precision and clamping into one small
+    // display palette. Only opaque entries use the RGB area integrator.
+    std::array<Pixel,256> display;
+    bool indexed=!decode_policy.scalar && p.palette && !p.palette->empty() && p.bytes==1 &&
+        p.channels==1 && !p.complex && (p.kind==Kind::uint || p.kind==Kind::sint) &&
+        std::isnan(p.blank) && p.gain==1 && !p.bias;
+    if(indexed){
+        for(unsigned i=0;i<display.size();++i){
+            const uint8_t raw=uint8_t(i);
+            auto v=std::clamp(p.value(&raw)-p.firstIndex,0.,double(p.palette->size()-1));
+            display[i]=(*p.palette)[size_t(v)];
+            if(display[i][3]!=255){indexed=false;break;}
+        }
+    }
     auto pixel = [&](size_t i) -> Pixel {
         if (!lut.empty()) {
             auto v = lut[p.bytes == 1 ? data[i] : U(data[2 * i]) + 256u * data[2 * i + 1]];
             return {v, v, v, 255};
+        }
+        if (rgb8) {
+            auto* q=data.data()+(p.planar?i:3*i);
+            const auto stride=p.planar?pixels:1;
+            return {q[p.bgr?0:2*stride],q[stride],q[p.bgr?2*stride:0],255};
         }
         double first = sample(i, 0);
         if (!std::isfinite(first))
@@ -256,6 +281,27 @@ Image render(const Plane &p, B data, U edge) {
         heif_parallel_for(0,p.h,pixels>=262144?4:1,[&](size_t rowIndex){
             const U y=U(rowIndex);
             auto row = im.pixels.data() + size_t(p.flip ? p.h - y - 1 : y) * p.w * 4;
+            const auto offset=size_t(y)*p.w;
+            if(indexed && !p.mirror){
+                for(U x=0;x<p.w;++x)std::memcpy(row+4*x,display[data[offset+x]].data(),4);
+                return;
+            }
+            if(rgb8 && !p.mirror && !p.planar){
+                pixel_ops::expand24(data.data()+3*offset,row,p.w,!p.bgr);
+                return;
+            }
+            if(!lut.empty() && !p.mirror && !decode_policy.scalar){
+                // All VOI, signed and endian transforms are already in lut.
+                // Store one opaque word per sample, including the alpha byte.
+                auto* src=data.data()+p.bytes*offset;
+                auto write=[&](U x,U index){
+                    const U v=0xff000000u|0x010101u*lut[index];
+                    std::memcpy(row+4*x,&v,4);
+                };
+                if(p.bytes==1)for(U x=0;x<p.w;++x)write(x,src[x]);
+                else for(U x=0;x<p.w;++x)write(x,src[2*x]+256u*src[2*x+1]);
+                return;
+            }
             for (U x = 0; x < p.w; ++x) {
                 auto v = pixel(size_t(y) * p.w + x);
                 std::memcpy(row + size_t(p.mirror ? p.w - x - 1 : x) * 4, v.data(), 4);
@@ -300,6 +346,23 @@ Image render(const Plane &p, B data, U edge) {
                 }
                 dst[0] = dst[1] = dst[2] = uint8_t((sum + pixels / 2) / pixels);
                 dst[3] = 255;
+                continue;
+            }
+            if(rgb8||indexed){
+                Size rgb[3]{};
+                for(U j=r.first;j<=r.last;++j){
+                    const auto wy=j==r.first?r.left:j==r.last?r.right:h;
+                    U line[3]{};
+                    for(U k=col.first;k<=col.last;++k){
+                        const U wx=k==col.first?col.left:k==col.last?col.right:w;
+                        const auto index=size_t(j)*p.w+k;
+                        auto a=indexed?display[data[index]]:pixel(index);
+                        for(unsigned c=0;c<3;++c)line[c]+=a[c]*wx;
+                    }
+                    for(unsigned c=0;c<3;++c)rgb[c]+=Size(line[c])*wy;
+                }
+                for(unsigned c=0;c<3;++c)dst[c]=uint8_t((rgb[c]+pixels/2)/pixels);
+                dst[3]=255;
                 continue;
             }
             Size sums[4]{};

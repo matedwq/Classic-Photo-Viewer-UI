@@ -1,10 +1,42 @@
 #pragma once
 #include "../../decode_policy.hpp"
-#include <emmintrin.h>
+#include <immintrin.h>
+#include "../../pixel_ops.hpp"
 #include <cstdint>
 #include <cstring>
 
 namespace cpv::pixel_ops {
+// The non-negative weights sum to the input height. With height <= 65536,
+// even a column of 255s totals < 2^24. Every multiply and addition below
+// is exact in binary32, including for partial edge rows. Keep FMA local:
+// colour transforms and IDCTs must retain their original rounding.
+#if !defined(_MSC_VER)
+__attribute__((target("avx2,fma"),noinline))
+#else
+__declspec(noinline)
+#endif
+inline unsigned vertical_fma(const std::uint8_t* row,std::size_t stride,unsigned count,
+                             unsigned last,unsigned top,unsigned bottom,unsigned middle,unsigned* out) noexcept{
+    const auto a=_mm256_set1_ps(float(top)),b=_mm256_set1_ps(float(bottom)),c=_mm256_set1_ps(float(middle));
+    unsigned x=0;
+    for(;x+16<=count;x+=16){
+        auto sum=_mm256_setzero_si256();
+        for(unsigned j=1;j<last;++j){
+            auto s=_mm_loadu_si128(reinterpret_cast<const __m128i*>(row+stride*j+x));
+            sum=_mm256_add_epi16(sum,_mm256_cvtepu8_epi16(s));
+        }
+        for(unsigned i=0;i<16;i+=8){
+            auto first=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(row+x+i));
+            auto final=_mm_loadl_epi64(reinterpret_cast<const __m128i*>(row+x+i+stride*last));
+            auto mid=i?_mm256_extracti128_si256(sum,1):_mm256_castsi256_si128(sum);
+            auto v=_mm256_mul_ps(c,_mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(mid)));
+            v=_mm256_fmadd_ps(a,_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(first)),v);
+            v=_mm256_fmadd_ps(b,_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(final)),v);
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(out+x+i),_mm256_cvttps_epi32(v));
+        }
+    }
+    return x;
+}
 // Keep BGR and BGRX packed, including across vector boundaries. Between
 // the fractional edges there are at most 255 rows, so each intermediate
 // lane fits uint16_t. Expand *before* adding the weighted contributions.
@@ -13,6 +45,10 @@ inline void vertical_sums(const std::uint8_t* row,std::size_t stride,unsigned wi
                           unsigned last,unsigned top,unsigned bottom,unsigned middle,unsigned* out) noexcept{
     const auto zero=_mm_setzero_si128();
     unsigned x=0;
+    const auto& cpu=features();
+    if(cpu.avx2&&cpu.fma3&&last>=1&&last<=256&&width*Step>=128&&
+       std::uint64_t(last-1)*middle+top+bottom<=65536)
+        x=vertical_fma(row,stride,width*Step,last,top,bottom,middle,out);
     for(;x+16<=width*Step;x+=16){
         auto load=[&](unsigned j){return _mm_loadu_si128(reinterpret_cast<const __m128i*>(row+j*stride+x));};
         auto lo=zero,hi=zero;

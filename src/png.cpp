@@ -418,15 +418,25 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       // Reuse the inflater's byte comparison (including the filter).
       // Only None/Sub are independent of the pixels on the previous row.
       bool repeated=false;
-      const bool reuseRow=streaming&&!frame.empty()&&!recover&&!edge&&!native&&!wide&&!interlace&&
-                          depth==8&&color==6&&row>=512&&row<32768&&!decode_policy.scalar;
+      const bool frameRows=!frame.empty()&&!native&&color==6;
+      // For an independent None/Sub scanline the native reducer can read
+      // the preceding unfiltered RGB(A) row again. Keep the Apple producer
+      // pipeline for large static rasters when it has a worker available.
+#if defined(CPV_ARM64) && defined(__APPLE__)
+      const bool directRows=native&&expected<(8u<<20);
+#else
+      const bool directRows=native;
+#endif
+      const bool reuseRow=streaming&&(frameRows||directRows)&&!recover&&!edge&&!wide&&!interlace&&
+                          depth==8&&row>=512&&row<32768&&!decode_policy.scalar;
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
       bool previousInImage=false;
 #endif
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
         if(repeated&&f<=1){
-            if(sink)(*sink)(line);
+            if(native)(*direct)(prev,channels);
+            else if(sink)(*sink)(line);
             else{
                 auto dst=image.pixels.data()+row*y;
                 std::memcpy(dst,dst-row,row);

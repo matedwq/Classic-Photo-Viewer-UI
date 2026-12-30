@@ -8,17 +8,23 @@ namespace cpv::pixel_ops {
 // legal only when XSAVE and OSXSAVE are both advertised.
 struct Features {
     bool sse2, ssse3, sse41, avx2, fma3, bmi2, avx512;
-    bool neon=false;
+    bool neon=false, vnni=false, dotprod=false;
 };
-constexpr Features capabilities(unsigned d1,unsigned c1,unsigned b7,unsigned xcr0) noexcept {
+constexpr Features capabilities(unsigned d1,unsigned c1,unsigned b7,unsigned xcr0,unsigned c7=0) noexcept {
     const bool sse2=(d1&(1u<<26))!=0;
     const bool xmm=sse2 && (c1&(1u<<9));
     const bool ymm=xmm && (c1&0x1c000000u)==0x1c000000u && (xcr0&6)==6;
     const bool avx2=ymm && (c1&(1u<<19)) && (b7&32u);
+    const bool zmm=avx2 && (xcr0&0xe6)==0xe6 && (b7&0x40010000u)==0x40010000u;
     return {sse2,xmm,xmm && (c1&(1u<<19)),avx2,ymm && (c1&(1u<<12)),
-            (b7&256u)!=0,avx2 && (xcr0&0xe6)==0xe6 && (b7&0x40010000u)==0x40010000u};
+            (b7&256u)!=0,zmm,false,zmm && (c7&(1u<<11))};
 }
 const Features& features() noexcept;
+#ifdef CPV_AMD64
+// One positive multiple of 64 bytes, up to 4096. Reduction modulo 65521
+// is done by the caller after the last incomplete group.
+void adler_blocks(const std::uint8_t*,unsigned,unsigned&,unsigned&) noexcept;
+#endif
 void expand_mono(const std::uint8_t* src,std::uint8_t* dst,std::size_t pixels) noexcept;
 void expand24(const std::uint8_t* src,std::uint8_t* dst,std::size_t pixels,bool rgb) noexcept;
 #ifdef CPV_ARM64
