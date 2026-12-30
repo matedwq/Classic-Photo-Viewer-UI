@@ -4,9 +4,10 @@
 #include "decode_policy.hpp"
 
 namespace cpv::pixel_ops {
+bool arm_has_dotprod() noexcept;
 const Features& features() noexcept{
     // Both supported native ABIs require Advanced SIMD.
-    static constexpr Features neon{false,false,false,false,false,false,false,true};
+    static const Features neon{false,false,false,false,false,false,false,true,false,arm_has_dotprod()};
     static constexpr Features fallback{};
     return decode_policy.scalar?fallback:neon;
 }

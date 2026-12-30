@@ -9,24 +9,25 @@
 #endif
 
 namespace cpv::pixel_ops {
+#include "adler_wide.inc"
 namespace {
 Features detect() noexcept{
-    unsigned c=0,d=0,b=0,state=0;
+    unsigned c=0,d=0,b=0,state=0,c7=0;
 #if defined(_MSC_VER)
     int regs[4]{};
     __cpuid(regs,0);const int top=regs[0];
     if(top<1)return {};
     __cpuidex(regs,1,0);c=unsigned(regs[2]);d=unsigned(regs[3]);
-    if(top>=7){__cpuidex(regs,7,0);b=unsigned(regs[1]);}
+    if(top>=7){__cpuidex(regs,7,0);b=unsigned(regs[1]);c7=unsigned(regs[2]);}
     if((c&0x1c000000u)==0x1c000000u)state=unsigned(_xgetbv(0));
 #else
     unsigned a=0,unused=0,high=0;
     if(!__get_cpuid(1,&a,&unused,&c,&d))return {};
-    if(__get_cpuid_max(0,nullptr)>=7)__cpuid_count(7,0,a,b,unused,high);
+    if(__get_cpuid_max(0,nullptr)>=7)__cpuid_count(7,0,a,b,c7,high);
     if((c&0x1c000000u)==0x1c000000u)
         __asm__ volatile("xgetbv":"=a"(state),"=d"(unused):"c"(0));
 #endif
-    return capabilities(d,c,b,state);
+    return capabilities(d,c,b,state,c7);
 }
 #if !defined(_MSC_VER)
 __attribute__((target("ssse3"),noinline))
@@ -204,7 +205,7 @@ void avx512(const std::uint8_t* s,std::uint8_t* d,std::size_t n,Op op) noexcept{
 }
 const Features& features() noexcept{
     static const auto f=detect();
-    static const auto limited=[](){auto copy=f;copy.avx512=false;return copy;}();
+    static const auto limited=[](){auto copy=f;copy.vnni=copy.avx512=false;return copy;}();
     static constexpr Features scalar_only{};
     if(decode_policy.scalar)return scalar_only;
     return decode_policy.disable512?limited:f;
@@ -228,10 +229,27 @@ static void mono_blocks(const std::uint8_t* src,std::uint8_t* dst,std::size_t bl
         }
     }
 }
+#if !defined(_MSC_VER)
+__attribute__((target("bmi2,avx2"),noinline))
+#else
+__declspec(noinline)
+#endif
+static void mono_wide(const std::uint8_t* src,std::uint8_t* dst,std::size_t blocks) noexcept {
+    const auto reverse=_mm_setr_epi8(7,6,5,4,3,2,1,0,-1,-1,-1,-1,-1,-1,-1,-1);
+    const auto opaque=_mm256_set1_epi32(-16777216);
+    for(std::size_t i=0;i<blocks;++i){
+        const auto bits=_pdep_u64(src[i],0x0101010101010101ull);
+        const auto v=_mm_shuffle_epi8(_mm_cvtsi64_si128(static_cast<long long>(bits)),reverse);
+        const auto mask=_mm256_sub_epi32(_mm256_setzero_si256(),_mm256_cvtepu8_epi32(v));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst+32*i),_mm256_or_si256(mask,opaque));
+    }
+}
 void expand_mono(const std::uint8_t* src,std::uint8_t* dst,std::size_t n) noexcept{
     std::size_t x=0;
-    if(features().bmi2&&features().sse41){
-        mono_blocks(src,dst,n/8);
+    const auto& cpu=features();
+    if(cpu.bmi2&&cpu.sse41){
+        if(cpu.avx2 && n>=64)mono_wide(src,dst,n/8);
+        else mono_blocks(src,dst,n/8);
         x=n/8*8;
     }
     for(;x<n;++x){

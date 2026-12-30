@@ -1,6 +1,9 @@
 #include <cstring>
 #include <bit>
 #include "decode_policy.hpp"
+#ifdef CPV_PIXEL_OPS
+#include "pixel_ops.hpp"
+#endif
 #include "deflate.hpp"
 #include <algorithm>
 #include "build_architecture.hpp"
@@ -125,15 +128,39 @@ void fixedCode(Writer& w,unsigned s){
 // Adler-32 over whole scanlines. Within each group of 16 bytes, byte i
 // contributes (16-i) times to the second sum. Each reduction spans at most
 // 4096 bytes, so both unsigned accumulators fit even for all 0xff input.
+#if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64) && defined(_MSC_VER) && !defined(__clang__)
+// Keep ARMv8.2 instructions in a non-inlined function. Windows on ARM64
+// also runs on CPUs without dot product support.
+__declspec(noinline) static void adler_dot(View& chunk,unsigned& a,unsigned& b){
+#define CPV_DOT_CHECKSUM
+#include "arch/arm64/adler.inc"
+#undef CPV_DOT_CHECKSUM
+}
+#endif
 void update_adler(View v,unsigned& a,unsigned& b){
     while(!v.empty()){
         auto chunk=v.first(std::min<std::size_t>(4096,v.size()));
         v=v.subspan(chunk.size());
         if(!decode_policy.scalar&&chunk.size()>=16){
 #if defined(CPV_ARM64)
+#if defined(CPV_PIXEL_OPS) && defined(_MSC_VER) && !defined(__clang__)
+            if(pixel_ops::features().dotprod)adler_dot(chunk,a,b);
+            else
+#endif
+            {
 #include "arch/arm64/adler.inc"
+            }
 #elif !defined(CPV_ICON_HOST)
+#ifdef CPV_PIXEL_OPS
+            if(chunk.size()>=128 && pixel_ops::features().sse41){
+                const auto n=unsigned(chunk.size()&~std::size_t(63));
+                pixel_ops::adler_blocks(chunk.data(),n,a,b);
+                chunk=chunk.subspan(n);
+            }
+#endif
+            if(chunk.size()>=16){
 #include "arch/amd64/adler.inc"
+            }
 #endif
         }
         for(auto x:chunk){a+=x;b+=a;}
@@ -374,7 +401,7 @@ Bytes dynamic(const std::vector<Token>& tokens){
 }
 }
 template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false,bool pdf=false,
-        std::size_t inputLimit=pack::limit+pack::limit/4+65536){
+        std::size_t inputLimit=pack::limit+pack::limit/4+65536,std::size_t* rawEnd=nullptr){
     if(input.size()<(raw?1u:6u)||input.size()>inputLimit)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
@@ -414,6 +441,10 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
         auto tail=input.subspan(end);
         if(!tail.empty()&&!(tail.size()==1&&(tail[0]==10||tail[0]==13))&&
            !(tail.size()==2&&tail[0]==13&&tail[1]==10))bad();
+    }
+    if(raw&&rawEnd){
+        *rawEnd=(r.p+7)/8;
+        return;
     }
     if(member)input=input.first(6+(r.p+7)/8);
     if((!member&&(r.p+7)/8!=r.b.size())||(!bounded&&out.size()!=expected))bad();
@@ -741,6 +772,15 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
+Bytes inflate_medical(View input,std::size_t limit,std::size_t& consumed){
+    if(limit>pack::limit)bad();
+    Bytes out;
+    // Most scans expand by less than 2x. Avoid repeatedly reallocating
+    // the completed prefix without reserving the full decode ceiling.
+    out.reserve(std::min(limit,2*std::min(input.size(),std::size_t(8)<<20)));
+    inflate_into(input,limit,false,out,true,false,true,false,pack::limit+pack::limit/4+65536,&consumed);
+    return out;
+}
 Bytes inflate_raw_bounded(View input,std::size_t limit){
     if(limit>pack::limit)bad();
     Bytes out;

@@ -2,7 +2,7 @@
             // the end of each bounded group. Weights descend from 16 to 1.
             static constexpr std::uint8_t weights[]={16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1};
             const auto w=vld1q_u8(weights);
-#if defined(__APPLE__) && defined(__ARM_FEATURE_DOTPROD)
+#if defined(CPV_DOT_CHECKSUM) || defined(__ARM_FEATURE_DOTPROD)
             const auto one=vdupq_n_u8(1);
             // Accumulate four independent dot products per 64 bytes.
             // Each update covers <=4096 bytes. All sums fit in uint32.
@@ -31,7 +31,7 @@
             while(chunk.size()>=16){
                 const auto x=vld1q_u8(chunk.data());
                 prior=vaddq_u32(prior,sum);
-#if defined(__APPLE__) && defined(__ARM_FEATURE_DOTPROD)
+#if defined(CPV_DOT_CHECKSUM) || defined(__ARM_FEATURE_DOTPROD)
                 sum=vdotq_u32(sum,x,one);
                 weighted=vdotq_u32(weighted,x,w);
 #else

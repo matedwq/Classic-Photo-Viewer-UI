@@ -20,6 +20,9 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
                        bool* identicalToPrevious=nullptr);
 // Complete RFC 1950 stream of unknown size, with a strict output ceiling.
 Bytes inflate_raw_bounded(View input,std::size_t limit);
+// Return the end of the first RFC 1951 member. Only DICOM owns the
+// external padding / trailer policy. Ordinary raw inputs stay strict.
+Bytes inflate_medical(View input,std::size_t limit,std::size_t& consumed);
 Bytes inflate_zlib_bounded(View input,std::size_t limit);
 // PDF producers may include the stream's final EOL in /Length.
 Bytes inflate_pdf_stream(View input,std::size_t limit);

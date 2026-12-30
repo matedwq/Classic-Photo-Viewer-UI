@@ -1,0 +1,48 @@
+name: Stage 65 processor dispatch and arithmetic
+on:
+  push:
+    branches: ['stage65-1.6.0']
+    paths: ['.github/workflows/stage65-isa.yml']
+permissions:
+  contents: read
+jobs:
+  simd:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest, macos-15, macos-latest, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          mkdir probe
+          cat >probe/CMakeLists.txt <<'CMAKE'
+          cmake_minimum_required(VERSION 3.25)
+          project(NativeProbe LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|ARM64|aarch64" OR CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+            set(platform ../src/arch/arm64/pixel_ops.cpp ../src/arch/arm64/topology.cpp)
+          else()
+            set(platform ../src/arch/amd64/pixel_ops.cpp)
+          endif()
+          add_executable(check ../tests/stage65_tests.cpp ../src/deflate.cpp ${platform})
+          target_include_directories(check PRIVATE ../src)
+          target_compile_definitions(check PRIVATE CPV_PIXEL_OPS)
+          if(APPLE)
+            target_compile_options(check PRIVATE -mcpu=apple-m1)
+          endif()
+          CMAKE
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S probe -B build -A "$RUNNER_ARCH" -T v143
+            cmake --build build --config Release --parallel 3
+            build/Release/check.exe
+          else
+            cmake -S probe -B build -DCMAKE_BUILD_TYPE=Release
+            cmake --build build --parallel 3
+            build/check
+          fi

@@ -72,7 +72,15 @@ struct Adaptive {
     List<State> top,row;
     i64 output{},largest{},est[4]{};
     explicit Adaptive(const std::array<int,11>& v,unsigned w):params(v),top(w),row(w){}
-    void prepare(unsigned x,const Around& a){
+    // Most predictive errors on natural images are small. Index by their
+    // exact sum (no logarithmic approximation). Larger values retain the
+    // original 64-bit bit_width calculation, including UINT_MAX + 1.
+    static unsigned weight(unsigned e, unsigned scale){
+        const int s=std::max(0,int(std::bit_width(u64(e)+1))-6);
+        return 4+((scale*reciprocal[(e>>s)+1])>>s);
+    }
+    using Table=std::array<std::array<unsigned,256>,4>;
+    void prepare(unsigned x,const Around& a,const Table* table=nullptr){
         if(!x)row.swap(top);
         const auto& up=top[x];const auto& ul=top[x?x-1:0];const auto& ur=top[std::min<size_t>(x+1,top.size()-1)];
         i64 w=x?row[x-1].residual:0,n=up.residual,l=ul.residual,r=ur.residual;
@@ -89,8 +97,7 @@ struct Adaptive {
             if(x)e+=row[x-1].costs[i];
             if(x>=2)e+=row[x-2].costs[i];
             if(x&&x+1==row.size())e+=row[x-1].costs[i];
-            int s=std::max(0,int(std::bit_width(u64(e)+1))-6);
-            weight[i]=4+((unsigned(p[7+i])*reciprocal[(e>>s)+1])>>s);
+            weight[i]=table&&e<256?(*table)[i][e]:Adaptive::weight(e,unsigned(p[7+i]));
             sum+=weight[i];
         }
         int shift=int(std::bit_width(sum))-5;
@@ -213,6 +220,39 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
                     prediction=std::clamp(n+w-up[-1],std::min(n,w),std::max(n,w));
                 }else prediction=Around(dst,x,y).predict(fixed.predictor,0);
                 row[x]=narrow(prediction+fixed.bias+i64(residual(fixed.context))*fixed.multiplier);
+            }
+        }
+        return;
+    }
+    // A common modular RGB tree branches on channel, stream, gradient,
+    // west-minus-northwest and the largest error. Keep the predictor state
+    // identical but avoid building 16 properties and a reference list per
+    // sample. Check the entire tree once, including less frequent leaves.
+    if(fast && tree.weighted && dst.data.size()>=4096 &&
+       std::all_of(tree.nodes.begin(),tree.nodes.end(),[](const Node& node){
+           const auto k=node.property;
+           return k<0 ? node.predictor==5||node.predictor==6 : k==0||k==1||k==9||k==10||k==15;
+       })){
+        Adaptive wp(weights,dst.w);
+        Adaptive::Table table;
+        for(unsigned i=0;i<4;++i)
+            for(unsigned e=0;e<256;++e)table[i][e]=Adaptive::weight(e,unsigned(weights[7+i]));
+        for(unsigned y=0;y<dst.h;++y){
+            int* row=dst.data.data()+size_t(y)*dst.w;
+            for(unsigned x=0;x<dst.w;++x){
+                Around a(dst,x,y);
+                wp.prepare(x,a,&table);
+                const Node* leaf=&fixed;
+                for(unsigned step=depth;leaf->property>=0;++step){
+                    require(step<128,"JPEG XL MA tree depth");
+                    const auto k=leaf->property;
+                    const i64 v=k==15 ? wp.largest : k==10 ? a.w-a.nw : k==9 ? a.w+a.n-a.nw :
+                                k==0 ? c : sid;
+                    leaf=&tree.nodes[leaf->next+(narrow(v)<=leaf->split)];
+                }
+                const auto v=i64(residual(leaf->context))*leaf->multiplier+leaf->bias;
+                row[x]=narrow(v+a.predict(leaf->predictor,wp.output));
+                wp.record(x,row[x]);
             }
         }
         return;
