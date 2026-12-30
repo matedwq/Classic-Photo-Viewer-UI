@@ -30,7 +30,12 @@ int main(){try{
     q=h;q.graph.associations.push_back({2,2,false});reject(q,false);
     q=h;std::get<HeifAux>(q.values[0]).type="urn:unknown";reject(q,true);
     q=h;std::get<HeifAux>(q.values[0]).subtype.size=1;reject(q,true);
-    q=h;q.graph.references.push_back({fourcc('p','r','e','m'),1,{2}});reject(q,true);
+    q=h;q.graph.references.push_back({fourcc('p','r','e','m'),1,{2}});
+    if(select_heif_alpha(q,1)!=2)return 1;
+    auto duplicate=q;duplicate.graph.references.push_back(q.graph.references.back());reject(duplicate,true);
+    q.graph.references.back().to={3};reject(q,true);
+    q.graph.references.back().to={1};q.graph.references.back().from=2;reject(q,true);
+    q.graph.references.back().from=1;q.graph.references.back().to={2,3};reject(q,true);
     q=h;q.graph.references.push_back({fourcc('a','u','x','l'),3,{2}});reject(q,false);
     q=h;q.graph.references.push_back({fourcc('d','i','m','g'),3,{2}});reject(q,true);
     q=h;q.graph.items.items[1].type=fourcc('i','o','v','l');reject(q,true);
@@ -166,6 +171,6 @@ int main(){try{
     view=g;cfg.luma_depth=10;view.values.push_back(cfg);view.graph.properties.resize(7);
     view.graph.associations.back().property_index=7;must_fail(view);
     std::cout<<"Apple HEIC gain grid: SDR, alpha, 8/10-bit and "<<rejected<<" rejection cases PASS\n";
-    std::cout<<"HEIF alpha graph: 6 positive / "<<invalid<<" malformed / "<<unsupported<<" unsupported rejected PASS\n";
-    return invalid==8&&unsupported==9?0:1;
+    std::cout<<"HEIF alpha graph: 7 positive / "<<invalid<<" malformed / "<<unsupported<<" unsupported rejected PASS\n";
+    return invalid==8&&unsupported==12?0:1;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

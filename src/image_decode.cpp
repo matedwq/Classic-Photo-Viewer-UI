@@ -1,3 +1,4 @@
+#include "avc.hpp"
 #include "scene.hpp"
 #include "extra_formats.hpp"
 #include "j2k.hpp"
@@ -152,6 +153,7 @@ static Image decode_impl(std::span<const std::uint8_t> b,bool* heif_base,bool* s
                 throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         }
         if(container.av1_brand)return decode_avif_for_display(b,heif_base,3,nullptr,incomplete);
+        if(container.avc_brand)return decode_avci(b,64u*1024*1024,3);
         if(!container.heif_brand)
             throw std::runtime_error("Unsupported HEIF/BMFF codec or sequence");
         return decode_heif_image_primary(b,heif_base);

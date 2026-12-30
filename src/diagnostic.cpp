@@ -83,7 +83,6 @@ Text signature(Bytes b) {
     if (b.size() >= 4 && ((b[0]=='I' && b[1]=='I' && (b[2]==42 || b[2]==43) && !b[3]) ||
                           (b[0]=='M' && b[1]=='M' && !b[2] && (b[3]==42 || b[3]==43)))) return "TIFF";
     // Distinguish the ISO/IEC 23008-12 AVC image brands from HEVC.
-    // Identification only. Do not register an unsupported video handler.
     if(b.size()>=16&&b[4]=='f'&&b[5]=='t'&&b[6]=='y'&&b[7]=='p'&&
        b[8]=='a'&&b[9]=='v'&&b[10]=='c'&&(b[11]=='i'||b[11]=='s'))
         return b[11]=='i'?"AVCI":"AVCS";
@@ -533,7 +532,7 @@ void check_all(Bytes b,Result& r,const Progress& progress){
         frames(WebpPlayback(std::move(webp)));
     }else if(has_jxl_signature(b))frames(JxlPlayback(b));
     else if(avif_kind(b)==AvifKind::sequence)frames(AvifPlayback(b));
-    else if(r.format=="HEIF"&&heif_timed(b))frames(HeifPlayback(b));
+    else if((r.format=="HEIF"||r.format=="AVCS")&&heif_timed(b))frames(HeifPlayback(b));
     else if(has_svg_signature(b)){
         bool active=false;
         Image first;

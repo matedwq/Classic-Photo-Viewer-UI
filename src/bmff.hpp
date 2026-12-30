@@ -20,7 +20,7 @@ struct BmffFile {
     FourCC major_brand{};
     std::uint32_t minor_version{};
     std::vector<FourCC> compatible_brands;
-    bool heif_brand{},hevc_brand{},av1_brand{},sequence_brand{};
+    bool heif_brand{},hevc_brand{},av1_brand{},sequence_brand{},avc_brand{};
     std::vector<BmffBox> top,meta_children;
     std::optional<BmffBox> meta;
 };

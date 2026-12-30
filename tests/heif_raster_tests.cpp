@@ -25,7 +25,7 @@ int main(){try{
     std::vector<std::uint8_t> long_grid{0,1,1,0,0,0,0,3,0,0,0,3};
     expect(compose_heif_grid(parse_heif_grid(long_grid),std::vector<Image>{p,p}),3,3,{1,2,3,4,5,6,1,2,3});
     unsigned alpha_cases=0;
-    for(unsigned depth:{8u,10u}){
+    for(unsigned depth:{8u,10u,12u}){
         unsigned max=(1u<<depth)-1;Image im{max+1,1,std::vector<std::uint8_t>((max+1)*4,77)};
         std::vector<std::uint16_t> a(max+1);
         for(unsigned i=0;i<=max;++i)a[i]=static_cast<std::uint16_t>(i);
@@ -34,6 +34,13 @@ int main(){try{
             for(unsigned c=0;c<3;++c)if(im.pixels[4*i+c]!=77)return 1;
             if(im.pixels[4*i+3]!=(i*255+max/2)/max)return 1;
             ++alpha_cases;
+        }
+        heif_apply_alpha(im,a,max+1,1,depth,true);
+        for(unsigned i=0;i<=max;++i){
+            unsigned v=i?(77*max+i/2)/i:0;
+            if(v>255)v=255;
+            for(unsigned c=0;c<3;++c)if(im.pixels[4*i+c]!=v)return 1;
+            if(im.pixels[4*i+3]!=(i*255+max/2)/max)return 1;
         }
     }
     unsigned invalid=0;
@@ -56,5 +63,5 @@ int main(){try{
     bad([&]{auto q=p;heif_apply_alpha(q,std::vector<std::uint16_t>(6),3,2,14);});
     bad([&]{auto q=p;q.pixels.pop_back();heif_rotate(q,{0});});
     std::cout<<"HEIF raster 10 geometry anchors / "<<alpha_cases<<" alpha values / "<<invalid<<" invalid rejected PASS\n";
-    return alpha_cases==1280&&invalid==18?0:1;
+    return alpha_cases==5376&&invalid==18?0:1;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

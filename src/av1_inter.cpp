@@ -1344,7 +1344,16 @@ std::shared_ptr<const Av1Picture> Av1Video::decode_sample(Bytes bytes,bool layer
         f.disable_cdf=bits.read();
         f.screen_tools=s.screen_tools==2?bits.read():s.screen_tools;
         if(f.screen_tools)frame.integer=s.integer_mv==2?bits.read():s.integer_mv;
-        if(s.frame_id_present)f.current_frame_id=bits.read(s.frame_id_length);
+        if(s.frame_id_present){
+            f.current_frame_id=bits.read(s.frame_id_length);
+            // AV1 5.9.2 mark_ref_frames. Age slots in modular ID space,
+            // including wraparound. A stale slot must not survive until
+            // a later show_existing_frame or consume the live pixel budget.
+            const unsigned mask=(1u<<s.frame_id_length)-1;
+            const unsigned window=1u<<s.delta_frame_id_length;
+            for(auto& slot:slots_)if(slot&&
+                ((f.current_frame_id-slot->raster.frame.current_frame_id)&mask)>window)slot.reset();
+        }
         f.size_override=switching||bits.read();
         f.order_hint=bits.read(s.order_hint_bits);
         frame.primary=(f.error_resilient||intra)?7:bits.read(3);

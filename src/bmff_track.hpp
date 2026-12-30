@@ -143,7 +143,7 @@ inline Track read_fragments(const MediaData& data,B trak,unsigned scale,bool aux
     return result;
 }
 // AVIS and HEVC image tracks in presentation order. Sync indices are one-based.
-inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false,bool allowSingle=false) {
+inline Track read_track(B trak, B media, const MediaData& data,unsigned movieScale,bool hevc=false,bool poster=false,bool allowSingle=false,bool avc=false) {
     Track track;
     auto mdhd = child(media, "mdhd");
     require(!mdhd.empty() && mdhd[0] <= 1);
@@ -213,7 +213,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
     auto table = child(child(media, "minf"), "stbl");
     const auto composition=child(table,"ctts");
     auto desc = child(table, "stsd");
-    require(get(desc, 4) == 1 && get(desc, 12) == (hevc?fourcc('h','v','c','1'):fourcc('a', 'v', '0', '1')));
+    require(get(desc, 4) == 1 && get(desc, 12) == (avc?fourcc('a','v','c','1'):hevc?fourcc('h','v','c','1'):fourcc('a', 'v', '0', '1')));
     if(!data.fragments.empty()){
         const auto sizes=child(table,"stsz");
         require(get(sizes,8)==0&&!composition.data()&&!child(table,"stz2").data());

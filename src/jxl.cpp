@@ -21,6 +21,8 @@ Bytes unpack(Bytes b,List<uint8_t>& joined){
     b=b.subspan(12);
     bool brand=false,complete=false;
     Bytes raw;
+    List<Bytes> fragments;
+    size_t total=0;
     unsigned next=0,count=0;
     while(!b.empty()){
         require(++count<65536&&b.size()>=8,"Invalid JPEG XL box list");
@@ -39,9 +41,10 @@ Bytes unpack(Bytes b,List<uint8_t>& joined){
             unsigned seq=unsigned(big(part));
             require(brand&&!complete&&(seq&0x7fffffff)==next&&part.size()>4,"Invalid JPEG XL fragment order");
             ++next;complete=(seq>>31)!=0;
-            // A single final fragment is already a contiguous codestream.
-            if(next==1&&complete)raw=part.subspan(4);
-            else joined.insert(joined.end(),part.begin()+4,part.end());
+            // Validate the entire sequence before allocating the joined
+            // codestream. The disjoint payloads are bounded by the file.
+            fragments.push_back(part.subspan(4));
+            total+=part.size()-4;
         }else if(type==0x6a786c6c){
             require(!next&&!complete&&part.size()==1&&(part[0]==5||part[0]==10),"Invalid JPEG XL level");
         }else require(brand&&type!=0x4a584c20,"Invalid JPEG XL signature box");
@@ -49,7 +52,11 @@ Bytes unpack(Bytes b,List<uint8_t>& joined){
     // Some encoders omit the final flag. Section lengths and the last
     // frame still have to consume the complete concatenated codestream.
     require(complete||next,"Incomplete JPEG XL container");
-    return next&&!raw.data()?Bytes(joined):raw;
+    if(!next)return raw;
+    if(next==1)return fragments[0];
+    joined.reserve(total);
+    for(auto data:fragments)joined.insert(joined.end(),data.begin(),data.end());
+    return Bytes(joined);
 }
 std::pair<unsigned,unsigned> dimensions(Bits& b){
     bool compact=b.get()!=0;
@@ -697,12 +704,28 @@ JxlInfo jxl_info(std::span<const uint8_t> b){
 namespace {
 Image oriented(Image src,unsigned o){
     if(o==1)return src;
-    Image dst{src.width,src.height,{}};dst.pixels.resize(src.pixels.size());
-    if(o>=5)std::swap(dst.width,dst.height);
-    for(unsigned y=0;y<src.height;y++)for(unsigned x=0;x<src.width;x++){
-        unsigned u=o>=5?y:x,v=o>=5?x:y;
-        if(o==2||o==3||o==6||o==7)u=dst.width-1-u;
-        if(o==3||o==4||o==7||o==8)v=dst.height-1-v;
+    if(o<=4){
+        // In-place flips avoid a second full canvas, including its alpha.
+        const auto pitch=std::size_t(4)*src.width;
+        auto data=src.pixels.data();
+        if(o==2)for(unsigned y=0;y<src.height;++y){
+            auto p=data+pitch*y;
+            for(unsigned x=0;x<src.width/2;++x)
+                std::swap_ranges(p+4*x,p+4*x+4,p+pitch-4*(x+1));
+        }
+        if(o==3)for(std::size_t i=0;i<src.pixels.size()/8;++i)
+            std::swap_ranges(data+4*i,data+4*i+4,data+src.pixels.size()-4*(i+1));
+        if(o==4)for(unsigned y=0;y<src.height/2;++y)
+            std::swap_ranges(data+y*pitch,data+(y+1)*pitch,data+(src.height-1-y)*pitch);
+        return src;
+    }
+    Image dst{src.height,src.width,{}};dst.pixels.resize(src.pixels.size());
+    // Keep the source and transposed destination blocks hot together.
+    for(unsigned row=0;row<src.height;row+=32)for(unsigned col=0;col<src.width;col+=32)
+    for(unsigned y=row;y<std::min(row+32,src.height);y++)for(unsigned x=col;x<std::min(col+32,src.width);x++){
+        unsigned u=y,v=x;
+        if(o==6||o==7)u=dst.width-1-u;
+        if(o==7||o==8)v=dst.height-1-v;
         std::copy_n(src.pixels.data()+4*(y*src.width+x),4,dst.pixels.data()+4*(v*dst.width+u));
     }
     return dst;
@@ -813,9 +836,12 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progres
             // rebuilds that dependency chain from byte zero for the final pass.
             // Extra channels must all have arrived with the first colour pass.
             const bool completeMask=!j.extras||(!f.band[0]&&!f.band[1]&&!f.band[2]);
+            // Retain at most 128 MiB for the preview surface and compressed
+            // input together. The full pass keeps its original decode limits.
+            const bool fits=area<=(32u<<20)&&area*4+bytes.size()<=(128u<<20);
             refining_=progressive&&!decode_policy.serial&&!poster&&!j.animated&&visible&&f.last&&
                 !f.modular&&f.passes>1&&j.xyb&&completeMask&&!f.noise&&!f.splines&&
-                area>=(1u<<18)&&area<=(16u<<20)&&bytes.size()<=(32u<<20);
+                area>=(1u<<18)&&fits;
             f.firstPassOnly=refining_;
             auto im=r.image(f);
             if(!f.level&&!(f.reference&&f.encoded)){
@@ -835,7 +861,10 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progres
         jxl::require(bytes.size()<=(256u<<20),"JPEG XL playback input limit");
         // Only a live stream needs ownership. Leave single-frame input
         // available to the viewer for photo views and its recent cache.
-        stream_=std::make_unique<Stream>(bytes,owned);
+        // A fragmented jxlp stream has already been validated and joined.
+        // Reuse that buffer for every replay, including the full-quality pass.
+        if(!r.assembled.empty())stream_=std::make_unique<Stream>(bytes,&r.assembled);
+        else stream_=std::make_unique<Stream>(bytes,owned);
         if(!refining_)frame_=stream_->next(true);
         if(done_)stream_.reset();
         else prepare();
