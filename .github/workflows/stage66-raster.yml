@@ -1,0 +1,54 @@
+name: Stage 66 Apple raster comparisons
+on:
+  push:
+    branches: ['stage66-1.6.1']
+    paths: ['.github/workflows/stage66-raster.yml']
+permissions:
+  contents: read
+jobs:
+  raster:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    steps:
+      - name: Compare identical inputs on the same Apple host
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          sysctl machdep.cpu.brand_string | tee -a system.txt
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          for tree in old new; do
+            rev=40ae37e0de34c88332db888fc9053242b8a4a126fa1ec8b9f6cda5f99e125dc3
+            if test "$tree" = new; then rev=$GITHUB_SHA; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --config Release --target cpv_thumbnail_core --parallel 4
+            xcrun clang++ -std=c++23 -O3 -ffp-contract=off -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks \
+              -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage66_raster.cpp \
+              "$tree/out"/libcpv_{thumbnail_core,codec}.a -o "$tree/check"
+          done
+          : > paired.txt
+          for t in old new new old new old old new new old old new old new new old; do
+            "$t/check" > row.txt
+            test "$(wc -l <row.txt)" = 4
+            awk -v t="$t" '{print t,$0}' row.txt | tee -a paired.txt
+          done
+          test "$(awk '{print $2,$3}' paired.txt | sort -u | wc -l)" = 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raster-${{ matrix.os }}
+          path: |
+            paired.txt
+            system.txt
