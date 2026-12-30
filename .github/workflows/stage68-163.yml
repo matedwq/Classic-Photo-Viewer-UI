@@ -1,4 +1,4 @@
-# Qualify the bounded JPEG pipeline and single-write GIF expansion.
+# Qualify the full tree with Panasonic and Sigma preview recovery.
 name: Stage 68 native release qualification
 on:
   push:

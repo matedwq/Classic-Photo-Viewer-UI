@@ -139,6 +139,14 @@ void nikon(){
         bytes[152]=6;bytes[57]=0;reject([&]{read(bytes);});
     }
 }
+void previews(){
+    Bytes jpeg{255,216,255,224,0,3,0,255,192,0,11,8,0,96,1,0,1,1,17,0};
+    check(raw::camera::preview_dimensions(jpeg)==std::pair{256u,96u});
+    jpeg[10]=12;
+    check(!raw::camera::preview_dimensions(jpeg).first);
+    jpeg[10]=11;jpeg[3]=218;
+    check(!raw::camera::preview_dimensions(jpeg).first);
+}
 void sequential(){
     // Uneven bottom edge, short final batch, two lane counts. Exercise
     // early EOB and compare every sample against serial decoding.
@@ -162,6 +170,6 @@ void gradients(){
 }
 }
 int main()try{
-    linear();sony();nikon();gradients();sequential();
+    linear();sony();nikon();gradients();previews();sequential();
     std::cout<<"Linear RGB planes, Pixel Shift, Nikon HE slices and JPEG axes passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

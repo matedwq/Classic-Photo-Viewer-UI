@@ -190,7 +190,12 @@ CameraInfo foveon(Bytes bytes,Sensor* sensor){
         Section item{f.get(at+12),f.get(at+16),f.get(at+20),f.get(at+24),part(bytes,at+28,size-28)};
         // An empty contact sheet is optional. Keep validating every
         // sensor section even when no preview can be used for colour.
-        if(type==2&&(!item.width||!item.height||item.width>16384||item.height>16384))continue;
+        if(type==2&&(!item.width||!item.height||item.width>16384||item.height>16384)){
+            if(item.format!=18&&item.format!=25)continue;
+            const auto [w,h]=preview_dimensions(item.data);
+            if(!w||!h||w>16384||h>16384)continue;
+            item.width=w;item.height=h;
+        }
         require(item.width&&item.height&&item.width<=16384&&item.height<=16384);
         auto pixels=item.width*item.height;
         if(type==1||type==3){

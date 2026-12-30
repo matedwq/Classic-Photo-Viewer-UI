@@ -1,4 +1,4 @@
-# Qualify the bounded JPEG pipeline and single-write GIF expansion.
+# Qualify the full tree with Panasonic and Sigma preview recovery.
 name: Check standalone 1.6.3 source packages
 on:
   push:

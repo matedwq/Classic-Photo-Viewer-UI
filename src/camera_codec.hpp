@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace cpv::raw::camera {
 using Bytes=std::span<const std::uint8_t>;
@@ -43,6 +44,22 @@ struct Data{
     }
     unsigned word(std::size_t pos)const{return get(pos,2);}
 };
+// Inspect only the header. The JPEG reader still validates the entire
+// selected image before it is used for a thumbnail or colour reference.
+inline std::pair<unsigned,unsigned> preview_dimensions(Bytes b){
+    if(b.size()<4||b.size()>64*1024*1024||b[0]!=255||b[1]!=216)return {};
+    Data data{b};
+    for(std::size_t k=2;k+9<=b.size()&&k<1024*1024;){
+        if(b[k]!=255)return {};
+        const auto code=b[k+1];
+        if(code==218||code==217)return {};
+        const auto n=data.word(k+2);
+        if(n<2||n>b.size()-k-2)return {};
+        if(code>=192&&code<=194&&n>=8)return {data.word(k+7),data.word(k+5)};
+        k+=2+n;
+    }
+    return {};
+}
 // MSB-first codes. Prefix lookup may look across the final byte but
 // consumption always validates the number of physically present bits.
 class Bits{

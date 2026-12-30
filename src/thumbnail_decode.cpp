@@ -994,7 +994,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         // Keep small images and dedicated CRX preview tracks on their
         // established paths. Honour custom shell admission budgets.
         if(image.pixels.empty()&&d.bayer&&!camera.super_ccd&&d.channels==1&&
-           (format=="RAF"||format=="NEF"||format=="ARW"||format=="RWL"||
+           (format=="RAF"||format=="NEF"||format=="ARW"||format=="RWL"||format=="RW2"||
             (format=="CR3"&&!camera.reduced_width))&&
            limits.source_pixels==ThumbnailLimits{}.source_pixels&&
            U(d.width)*d.height>limits.source_pixels&&U(d.width)*d.height<=48ULL*1024*1024&&

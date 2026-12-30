@@ -384,7 +384,9 @@ Text identify(Bytes b){
     if(type==85){
         unsigned n=0;
         Ifd root(f,f.get(4),n);
-        if(!root.field(280)&&root.field(273)&&root.field(279)&&
+        // Older unversioned RAW and version 3 predate the RW2 layout.
+        // A standard strip is also valid with later packed modes.
+        if(!root.field(280)&&root.field(273)&&root.field(279)&&root.num(45)<4&&
            (root.str(271)=="LEICA"||root.str(271)=="Panasonic"))return "RAW";
         return root.str(271)=="LEICA"||root.str(271)=="LEICA CAMERA AG"?"RWL":"RW2";
     }
@@ -534,23 +536,9 @@ struct Layout{
     unsigned split_x{},split_y{};
     unsigned sony_origin{},tile_base{};
     void preview(Bytes b){
-        // Read only bounded JPEG header segments for shell size selection.
-        if(b.size()<4||b.size()>64*1024*1024||b[0]!=255||b[1]!=216)return;
-        Data data{b};
-        for(std::size_t k=2;k+9<=b.size()&&k<1024*1024;){
-            if(b[k]!=255)return;
-            auto code=b[k+1];
-            if(code>=192&&code<=194){
-                unsigned w=data.word(k+7),h=data.word(k+5);
-                if(w&&h&&std::uint64_t(w)*h>std::uint64_t(info.preview_width)*info.preview_height){
-                    info.preview_width=w;info.preview_height=h;info.preview=b;
-                }
-                return;
-            }
-            if(code==218||code==217)return;
-            auto n=data.word(k+2);
-            if(n<2)return;
-            k+=2+n;
+        const auto [w,h]=preview_dimensions(b);
+        if(std::uint64_t(w)*h>std::uint64_t(info.preview_width)*info.preview_height){
+            info.preview_width=w;info.preview_height=h;info.preview=b;
         }
     }
     // Optional single-strip camera RGB for Explorer. Invalid optional
