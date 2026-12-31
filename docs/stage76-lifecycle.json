@@ -1,0 +1,52 @@
+{
+  "macos-15": {
+    "host": "macOS",
+    "arch": "ARM64",
+    "cases": [
+      "install 1.7.0",
+      "upgrade 1.7.1",
+      "bundle and receipt removal"
+    ],
+    "os": "15.8.3",
+    "previous": "963c0aebb4ddbf3d4783000a145d0fa77bfdf32d884f6d11cf8daa28622706bc",
+    "candidate": "dd68f85eda6d412068f50456834e13ba915a66fe55c6ee715f919a65e9aa64d0"
+  },
+  "windows-11-arm": {
+    "host": "Windows",
+    "arch": "ARM64",
+    "cases": [
+      "install 1.7.0",
+      "upgrade 1.7.1",
+      "native removal",
+      "clean installation with thumbnails disabled",
+      "setup removal"
+    ],
+    "previous": "c3c9175a80445a42cb62af8010e09d38b3394c0a72a313c9a64d5837beb80049",
+    "candidate": "45241027095a826a3fff686cc7ddbe26afb2347929a65bbcd987dcf92c437eab"
+  },
+  "windows-latest": {
+    "host": "Windows",
+    "arch": "X64",
+    "cases": [
+      "install 1.7.0",
+      "upgrade 1.7.1",
+      "native removal",
+      "clean installation with thumbnails disabled",
+      "setup removal"
+    ],
+    "previous": "c22ddf96306e1de71cc534189d9a4bddcdd880e253ec6fc56475ec3d95ad1273",
+    "candidate": "a981a2d63bf4fc626a3bbe31126fe27af944540066e9e838c447ea21384878b4"
+  },
+  "macos-26": {
+    "host": "macOS",
+    "arch": "ARM64",
+    "cases": [
+      "install 1.7.0",
+      "upgrade 1.7.1",
+      "bundle and receipt removal"
+    ],
+    "os": "26.7.3",
+    "previous": "963c0aebb4ddbf3d4783000a145d0fa77bfdf32d884f6d11cf8daa28622706bc",
+    "candidate": "dd68f85eda6d412068f50456834e13ba915a66fe55c6ee715f919a65e9aa64d0"
+  }
+}
