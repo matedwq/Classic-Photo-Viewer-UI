@@ -369,7 +369,7 @@ void readPatches(Bits& b,Frame& f,const JxlInfo& j){
     }
     in.finish();
 }
-Image Reader::image(Frame& f,Planes* sensor){
+Image Reader::image(Frame& f,Planes* sensor,const OpaqueBands* bands){
     Bits b{f.sections[0]};
     if(f.patches)readPatches(b,f,info);
     if(f.splines)readStrokes(b,f);
@@ -378,7 +378,7 @@ Image Reader::image(Frame& f,Planes* sensor){
     if(!b.get())for(auto& v:dq){v=b.half();require(v>0,"JPEG XL dequant scale");}
     require(!f.reference||f.modular||info.xyb,"JPEG XL encoded VarDCT reference");
     if(info.blackIndex<info.extras)require(f.modular&&!f.reference&&!info.xyb,"JPEG XL CMYK frame type");
-    if(!f.modular)return vardct(f,info,b,dq);
+    if(!f.modular)return vardct(f,info,b,dq,bands);
     require(!f.useLF,"JPEG XL modular LF prediction");
 
     std::unique_ptr<Tree> tree;
@@ -733,7 +733,7 @@ Image oriented(Image src,unsigned o){
 }
 Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
                     std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview,
-                    std::vector<int>& gray,std::uint64_t grayLimit){
+                    std::vector<int>& gray,std::uint64_t grayLimit,const OpaqueBands* bands){
     jxl::Reader r(bytes);
     info=r.info;preview=false;
     auto accepts=[&](unsigned w,unsigned h){
@@ -771,6 +771,16 @@ Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxi
             return oriented(r.image(f),info.orientation);
         }
         jxl::require(f.level||f.reference||(info.width<=maxAxis&&info.height<=maxAxis),"JPEG XL thumbnail dimensions");
+        // A single direct YCbCr frame has no canvas, colour or alpha
+        // operation left after group conversion. A group row owns 256
+        // scanlines. Restrict its scratch space to at most 8 MiB.
+        if(bands&&!decode_policy.scalar&&!i&&!info.extras&&!info.animated&&info.orientation==1&&
+           !f.modular&&f.ycbcr&&!f.subX&&!f.subY&&!f.level&&!f.reference&&f.last&&
+           !f.color.mode&&!f.opacity.mode&&!f.x&&!f.y&&f.w==info.width&&f.h==info.height&&
+           f.w<=8192&&f.gx>=4&&f.gy>=2&&std::uint64_t(f.w)*f.h>=(2u<<20)){
+            info.work=r.area;
+            return r.image(f,nullptr,bands);
+        }
         auto im=r.image(f);
         if(f.level||(f.encoded&&f.reference))continue;
         im=r.compose(f,std::move(im));

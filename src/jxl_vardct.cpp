@@ -99,7 +99,7 @@ void modular(Bits& b,Planes& channels,const Tree* tree,unsigned sid,unsigned dep
     Modular m;m.read(b,channels,tree,sid);m.invert(channels,depth);
 }
 }
-Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
+Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq,const OpaqueBands* bands){
     const bool subsampled=f.subX||f.subY;
     require(info.xyb||(f.ycbcr&&!f.gab&&!f.epf&&!f.patches&&f.skipSmooth),"JPEG XL non-XYB VarDCT profile");
     const unsigned bw=ceilDiv(f.w,8u<<f.subX)<<f.subX,bh=ceilDiv(f.h,8u<<f.subY)<<f.subY;
@@ -232,7 +232,9 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
     // coefficients are hot. Subsampled chroma still needs neighbouring blocks.
     const bool direct=f.ycbcr&&!subsampled&&!decode_policy.scalar;
     Image raster{f.w,f.h,{}};
-    if(direct)raster.pixels.resize(size_t(f.w)*f.h*4);
+    unsigned bandTop=0;
+    if(bands)require(direct&&f.gx==ceilDiv(f.w,256)&&f.gy==ceilDiv(f.h,256),"JPEG XL band grid");
+    else if(direct)raster.pixels.resize(size_t(f.w)*f.h*4);
     Grid grid(direct?0:size_t(bw)*bh*64);
     auto ycc=[](uint8_t* p,float l,float cb,float cr){
         auto byte=[](float v){return uint8_t(std::clamp(v*255+128.5f,0.f,255.f));};
@@ -258,7 +260,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
         }
     }
     const Pixel gain=f.ycbcr?Pixel{1,1,1}:Pixel{std::pow(.8f,float(f.xScale)-2),1,std::pow(.8f,float(f.bScale)-2)};
-    heif_parallel_for(0,f.count(),f.count()>=4?4:1,[&](size_t group){
+    auto drawGroup=[&](size_t group){
         unsigned g=unsigned(group);
         std::array<List<float>,3> coeff;
         std::array<Bits,11> parts{};
@@ -346,7 +348,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 ycc(row,low[i][1],low[i][0],low[i][2]);
                 for(unsigned k=1;k<8;++k)std::memcpy(row+4*k,row,4);
                 for(unsigned dy=0;dy<height;++dy)
-                    std::memcpy(raster.pixels.data()+4*(size_t(top+dy)*f.w+left),row,4*width);
+                    std::memcpy(raster.pixels.data()+4*(size_t(top-bandTop+dy)*f.w+left),row,4*width);
                 continue;
             }
             for(unsigned c=0;c<3;c++)if(all||c==1){
@@ -358,7 +360,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
                 const unsigned left=(ox+x)*8,top=(oy+y)*8;
                 const unsigned width=std::min(8u,f.w-left),height=std::min(8u,f.h-top);
                 for(unsigned dy=0;dy<height;dy++){
-                    auto* dst=raster.pixels.data()+4*(size_t(top+dy)*f.w+left);
+                    auto* dst=raster.pixels.data()+4*(size_t(top-bandTop+dy)*f.w+left);
                     for(unsigned dx=0;dx<width;dx++){
                         unsigned at=dy*8+dx;
                         ycc(dst+4*dx,coeff[1][at],coeff[0][at],coeff[2][at]);
@@ -380,7 +382,20 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq){
             if(info.extras)extra.group(parts[pass],alpha,tree.get(),f,g,false,info.alpha,pass);
             parts[pass].end();
         }
-    });
+    };
+    if(bands){
+        // Readers join before the next row reuses the same allocation.
+        // Entropy state and all AC passes still belong to the full group.
+        for(unsigned gy=0;gy<f.gy;++gy){
+            bandTop=gy*256;
+            raster.height=std::min(256u,f.h-bandTop);
+            raster.pixels.resize(size_t(f.w)*raster.height*4);
+            heif_parallel_for(gy*f.gx,(gy+1)*f.gx,4,drawGroup);
+            (*bands)(raster,f.h);
+        }
+        return {};
+    }
+    heif_parallel_for(0,f.count(),f.count()>=4?4:1,drawGroup);
     if(direct)return raster;
     if(f.ycbcr){
         Image out{f.w,f.h,{}};out.pixels.resize(size_t(f.w)*f.h*4);

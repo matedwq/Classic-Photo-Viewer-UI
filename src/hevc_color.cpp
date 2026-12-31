@@ -203,6 +203,31 @@ static Image convert_picture(const HevcVisiblePicture& p,const HevcColorConfig& 
         }
     };
     if(std::uint64_t(w)*h<512*1024)workers=1;
+    auto renderRows=[&](unsigned first,unsigned end,std::uint8_t* destRows){
+        // Neighbouring luma rows often repeat in flat or tiled photos.
+        // Reuse only within this worker and only if every contributing
+        // chroma tap is constant vertically, even across a phase change.
+        auto same=[](const auto& plane,unsigned a,unsigned b){
+            auto* start=plane.samples.data()+std::size_t(a)*plane.width;
+            return a==b||!std::memcmp(start,start+plane.width,
+                std::size_t(b-a)*plane.width*sizeof(*start));
+        };
+        for(unsigned y=first;y<end;++y){
+            auto* dest=destRows+std::size_t(y-first)*w*4;
+            if(y>first&&!decode_policy.scalar&&same(p.planes[0],y-1,y)){
+                unsigned a=y-1,b=y;
+                if(p.chroma==1){
+                    a=axis(y-1,sy[cfg.location],p.planes[1].height).a;
+                    b=axis(y,sy[cfg.location],p.planes[1].height).b;
+                }
+                if(!p.chroma||(same(p.planes[1],a,b)&&same(p.planes[2],a,b))){
+                    std::memcpy(dest,dest-4*w,4*w);
+                    continue;
+                }
+            }
+            row(y,dest);
+        }
+    };
     if(sink){
         // Cap the shared BGRA staging buffer at 8 MiB even for wide grids.
         const auto lines=std::min({h,512u,2097152u/w});
@@ -212,8 +237,8 @@ static Image convert_picture(const HevcVisiblePicture& p,const HevcColorConfig& 
             band.pixels.resize(std::size_t(band.height)*w*4);
             heif_parallel_for(0,(band.height+15)/16,workers,[&](std::size_t index){
                 const auto begin=unsigned(index)*16;
-                for(auto i=begin;i<std::min(begin+16,band.height);++i)
-                    row(first+i,band.pixels.data()+std::size_t(i)*w*4);
+                renderRows(first+begin,first+std::min(begin+16,band.height),
+                           band.pixels.data()+std::size_t(begin)*w*4);
             });
             (*sink)(band);
         }
@@ -224,29 +249,7 @@ static Image convert_picture(const HevcVisiblePicture& p,const HevcColorConfig& 
         const unsigned first=static_cast<unsigned>(strip)*32;
         const unsigned end=std::min(first+32,h);
         if(reduction==1){
-            // Neighbouring luma rows often repeat in flat or tiled photos.
-            // Reuse only within this worker and only if every contributing
-            // chroma tap is constant vertically, even across a phase change.
-            auto same=[](const auto& plane,unsigned a,unsigned b){
-                auto* start=plane.samples.data()+std::size_t(a)*plane.width;
-                return a==b||!std::memcmp(start,start+plane.width,
-                    std::size_t(b-a)*plane.width*sizeof(*start));
-            };
-            for(unsigned y=first;y<end;++y){
-                auto* dest=out.pixels.data()+std::size_t(y)*w*4;
-                if(y>first&&!decode_policy.scalar&&same(p.planes[0],y-1,y)){
-                    unsigned a=y-1,b=y;
-                    if(p.chroma==1){
-                        a=axis(y-1,sy[cfg.location],p.planes[1].height).a;
-                        b=axis(y,sy[cfg.location],p.planes[1].height).b;
-                    }
-                    if(!p.chroma||(same(p.planes[1],a,b)&&same(p.planes[2],a,b))){
-                        std::memcpy(dest,dest-4*w,4*w);
-                        continue;
-                    }
-                }
-                row(y,dest);
-            }
+            renderRows(first,end,out.pixels.data()+std::size_t(first)*w*4);
             return;
         }
         std::vector<std::uint8_t> line(w*4);

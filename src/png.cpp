@@ -200,7 +200,7 @@ struct PngColor {
     }
 };
 #endif
-static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr,bool* opaque=nullptr,bool* sameRow=nullptr){
+static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bool defaultOnly=false,[[maybe_unused]] const ProfessionalView* view=nullptr,const PngRow* sink=nullptr,View frame={},const PngNativeRow* direct=nullptr,bool* opaque=nullptr,bool* sameRow=nullptr,std::vector<std::uint8_t>* workspace=nullptr){
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
@@ -429,10 +429,13 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
 #endif
       auto consume=[&](View bytes){
         const auto f=bytes[0];if(f>4)bad();
-        // Only identical filtered bytes with a row-independent filter
-        // prove that every output component matches the previous line.
-        if(sameRow)*sameRow=repeated&&f<=1;
-        if(repeated&&f<=1){
+        // A zero Up delta also proves equality. The previous samples stay
+        // in place even across a run of Up rows followed by a Paeth row.
+        static constexpr std::uint8_t zero[32768]{};
+        const bool copy=(repeated&&f<=1)||(reuseRow&&f==2&&y&&bytes[1]==0&&
+                                            !std::memcmp(bytes.data()+1,zero,row));
+        if(sameRow)*sameRow=copy;
+        if(copy){
             if(native)(*direct)(prev,channels);
             else if(sink)(*sink)(line);
             else{
@@ -446,9 +449,10 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
 #if defined(__APPLE__)
         // A filter-free RGBA row already has the final samples. Retain
         // the BGRA result as predictor history, just like Sub below.
-        if(f==0&&!edge&&!sink&&!native&&!wide&&!interlace&&depth==8&&color==6&&
+        if(f==0&&!edge&&!native&&!wide&&!interlace&&depth==8&&color==6&&
            !decode_policy.scalar&&pixel_ops::features().neon){
-            pixel_ops::convert(bytes.data()+1,image.pixels.data()+row*y,w,pixel_ops::Op::swap_rb);
+            pixel_ops::convert(bytes.data()+1,sink?line.data():image.pixels.data()+row*y,w,pixel_ops::Op::swap_rb);
+            if(sink)(*sink)(line);
             previousInImage=true;
             ++y;return;
         }
@@ -600,7 +604,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         ++y;
         prev.swap(current);
       };
-      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline,reuseRow?&repeated:nullptr);
+      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline,reuseRow?&repeated:nullptr,workspace);
       else while(y<pass.h){
           consume(View(filtered).subspan(offset,row+1));
           if(!interlace&&recover&&image.height!=h)return image;
@@ -616,9 +620,9 @@ Image decode_png_hdr(View b,const ProfessionalView& view){
     return parse_png(b,false,true,0,false,&view);
 }
 #endif
-Image decode_png_frame(View envelope,View stream,const PngRow* rows,bool* sameRow){
+Image decode_png_frame(View envelope,View stream,const PngRow* rows,bool* sameRow,std::vector<std::uint8_t>* workspace){
     if(stream.empty()||envelope.size()>pack::limit||stream.size()>pack::limit-envelope.size())bad();
-    return parse_png(envelope,false,false,0,false,nullptr,rows,stream,nullptr,nullptr,sameRow);
+    return parse_png(envelope,false,false,0,false,nullptr,rows,stream,nullptr,nullptr,sameRow,workspace);
 }
 Image decode_apng_default(View b,const PngRow* sink,bool* sameRow){
     return parse_png(b,false,true,0,true,nullptr,sink,{},nullptr,nullptr,sameRow);

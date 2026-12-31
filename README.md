@@ -1,8 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.7.0 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.7.1 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.7.0
+
+[Stage 76](docs/STAGE_76.md) covers 1.7.1, thumbnail generation, animation and qualification on all three platforms.
 
 [Stages 76–85](docs/ROADMAP_AFTER_1.7.0.md) cover 1.7.1 through 1.8.0. The cycle starts with thumbnail generation, animation, memory and scheduling.
 

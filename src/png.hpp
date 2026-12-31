@@ -18,7 +18,7 @@ PngDisplay decode_png_for_display(std::span<const std::uint8_t> bytes);
 // APNG validates the source chunks and supplies the concatenated frame
 // stream separately. The small PNG envelope contains a single empty IDAT.
 using PngRow=std::function<void(std::span<const std::uint8_t>)>;
-Image decode_png_frame(std::span<const std::uint8_t> envelope,std::span<const std::uint8_t> stream,const PngRow* rows=nullptr,bool* sameRow=nullptr);
+Image decode_png_frame(std::span<const std::uint8_t> envelope,std::span<const std::uint8_t> stream,const PngRow* rows=nullptr,bool* sameRow=nullptr,std::vector<std::uint8_t>* workspace=nullptr);
 // Decode only the independently encoded APNG poster, without later frames.
 Image decode_apng_default(std::span<const std::uint8_t> bytes,const PngRow* sink=nullptr,bool* sameRow=nullptr);
 // Strict non-interlaced BGRA scanlines. The consumer must discard all

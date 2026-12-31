@@ -136,7 +136,7 @@ Image render_heif_srgb(const HevcVisiblePicture& samples,HevcColorConfig color,
     if(profile)heif_icc_to_srgb(im,bytes,profile,workers);
     return im;
 }
-Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
+Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers,const OpaqueBands* bands){
     auto p=select_heif_direct(h,id);
     auto coded=parse_hevc_picture(bytes,*h.graph.items.find(id),*p.config);
     if(!hevc_intra_supported(coded))unsupported("HEIF HEVC scope deferred");
@@ -154,6 +154,13 @@ Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& h,
     }
     validate_heif_direct_geometry(p,s);
     auto color=resolve_heif_color(coded.sps.vui,p.nclx);
+    // The band consumer is only attached to an opaque primary. Transforms
+    // keep the full surface until their geometry has been resolved.
+    if(bands&&p.transforms.empty()&&std::uint64_t(w)*hgt>=(2u<<20)){
+        render_heif_srgb_strips(reconstruct_hevc_visible(coded),color,bytes,p.icc,workers,
+            [&](Image& strip){(*bands)(strip,hgt);});
+        return {};
+    }
     auto im=render_heif_srgb(reconstruct_hevc_visible(coded),color,bytes,p.icc,workers);
     return apply_heif_transforms(std::move(im),p);
 }

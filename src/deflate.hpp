@@ -17,7 +17,7 @@ Bytes inflate_zlib_member(View input,std::size_t expected);
 // complete row. The caller must discard the result on any error (including Adler).
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
                        const std::function<void(View)>& row,bool allowWorker=false,
-                       bool* identicalToPrevious=nullptr);
+                       bool* identicalToPrevious=nullptr,Bytes* workspace=nullptr);
 // Complete RFC 1950 stream of unknown size, with a strict output ceiling.
 Bytes inflate_raw_bounded(View input,std::size_t limit);
 // Return the end of the first RFC 1951 member. Only DICOM owns the

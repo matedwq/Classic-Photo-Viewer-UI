@@ -665,6 +665,19 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         budget("Thumbnail encoded input budget");
     const auto edge=std::min(requested_edge,limits.output_edge);
     ThumbnailDecodeInfo info;Image image;
+    // Integral area weights carry across bands without an intermediate
+    // rounding step. Commit only after every contributing group succeeded.
+    std::unique_ptr<ThumbnailRows> bandRows;
+    auto consume=[&](const Image& band,unsigned fullHeight){
+        cancellation.check();
+        if(!bandRows){
+            info.decoded_width=band.width;info.decoded_height=fullHeight;
+            bandRows=std::make_unique<ThumbnailRows>(band.width,fullHeight,edge,limits,cancellation);
+        }
+        if(info.decoded_width!=band.width||info.decoded_height!=fullHeight)
+            invalid("Thumbnail strip geometry");
+        bandRows->batch<4,false>(band.pixels,4ull*band.width,band.height);
+    };
     auto compact_poster=[&]{
         const U count=U(info.source_width)*info.source_height;
         return !decode_policy.scalar&&info.orientation==1&&count>=131072&&count<=(8u<<20)&&
@@ -732,8 +745,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     }else if(has_jxl_signature(bytes)){
         JxlInfo j;bool preview=false;
         std::vector<int> gray;
+        const OpaqueBands sink=std::ref(consume);
         image=jxl_thumbnail(bytes,edge,limits.source_axis,std::min(limits.source_pixels,limits.decode_work_pixels),
-                            limits.frames,j,preview,gray,std::min(limits.jpeg_coded_pixels,limits.decode_work_pixels));
+                            limits.frames,j,preview,gray,std::min(limits.jpeg_coded_pixels,limits.decode_work_pixels),
+                            decode_policy.scalar?nullptr:&sink);
         info.format="JPEG XL";info.path=preview?"jxl-preview":"jxl-native";
         info.source_width=j.width;info.source_height=j.height;
         work(info.admitted_work_pixels,j.work,limits);
@@ -1140,7 +1155,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             }else if(reduce){
                 info.path="heif-box-4";
                 image=reduced_heif(bytes,typed,selected,workers,edge,limits,cancellation,info);
-            }else try{image=decode_heif_image(bytes,typed,selected,workers);}
+            }else try{
+                const OpaqueBands sink=std::ref(consume);
+                const bool stream=!decode_policy.scalar&&selected==typed.graph.items.primary_id;
+                image=decode_heif_image(bytes,typed,selected,workers,stream?&sink:nullptr);
+            }
             catch(const HeifUnsupported&){
                 // An unusable optional preview must not hide a supported master.
                 const auto primary=typed.graph.items.primary_id;
@@ -1190,6 +1209,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         }
     }else unsupported("Thumbnail image signature");
     cancellation.check();
+    if(bandRows)return {bandRows->finish(),info};
     info.decoded_width=image.width;info.decoded_height=image.height;
     return {finish_thumbnail(std::move(image),edge,info.orientation,limits,cancellation),info};
 }
