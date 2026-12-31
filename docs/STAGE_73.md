@@ -364,3 +364,18 @@ The [Windows source kits](https://github.com/matedwq/Classic-Photo-Viewer-UI/act
 The application, extension and remaining files inside both macOS packages matched their respective qualified bundles. Both declare macOS 15.0 as the minimum system. The package built on macOS 15 is the one distributed for both systems.
 
 The platform timings come from hosted runners. Screen presentation, physical camera hardware and real Finder scheduling require separate checks. Windows installers are unsigned. The macOS application and extension use ad hoc signatures. The macOS package is not notarised.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.6.8) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52934920850)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.6.7 and skipped the update from 1.6.8.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.6.8-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewer-1.6.8-Windows-ARM64-source.zip) | 1931338 | `2270ff68d8661bd8c34a35e9e025f4180bee9547e6875b6294b60ff820ddd601` |
+| [ClassicPhotoViewer-1.6.8-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewer-1.6.8-Windows-x64-AMD64-source.zip) | 1932971 | `f7cc11aa67f9cff0abb1348e31bbd6781af22e9cd7fefdf15385a5272f61e2c1` |
+| [ClassicPhotoViewer-1.6.8-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewer-1.6.8-macOS-Apple-silicon-arm64-source.zip) | 1785711 | `478b6edaae094d1891c634a1651ee355c0c52065289af39a24c9050d91d0687c` |
+| [ClassicPhotoViewer-1.6.8-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewer-1.6.8-macOS-Apple-silicon-arm64.pkg) | 6358443 | `c59385ce682e335b072a79919c169f0fd7f28b5d766a00e8195be949d0017397` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewerSetup-arm64.exe) | 13620736 | `fe19ed32a5ebc1fd18c3fb19de4711dec09598ef1528ce5154d441a1d8970a4a` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewerSetup.exe) | 14348288 | `bc267e627fce484434ba38d9c18630d8fa5e4271208f6a38996e196347681aa1` |
