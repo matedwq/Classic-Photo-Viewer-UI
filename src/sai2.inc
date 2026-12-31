@@ -82,31 +82,171 @@ Image sai_composite(B b,unsigned w,unsigned h,unsigned edge){
     require(payload.data.size()<=3);
     return std::move(grid.image);
 }
+// A layer row is a sparse list of 32x32 blocks. The low nibble of
+// each tag checks the tile column, including negative origins. Each
+// plane is a continuous bit stream with its own predictor and zero runs.
+struct SaiPaint {
+    using Tile=std::array<std::array<unsigned short,1024>,4>;
+    static void residuals(Tile& tile,B bytes){
+        Size bit=0;
+        for(auto& plane:tile){
+            for(unsigned i=0;i<1024;){
+                auto p=bit>>3;
+                require(p<bytes.size());
+                unsigned bits=0;
+                for(Size k=0;k<4&&p+k<bytes.size();++k)bits|=unsigned(bytes[p+k])<<(8*k);
+                bits>>=bit&7;
+                unsigned prefix=unsigned(std::countr_zero(bits));
+                require(prefix<=7);
+                unsigned q=2*prefix+((bits>>(prefix+1))&1),run=1;
+                int delta=0;
+                if(q==15){
+                    run=8+((bits>>9)&127);
+                    require(run<=1024-i);
+                    bit+=16;
+                }else if(q){
+                    unsigned mask=(1u<<q)-1,v=bits>>(prefix+2);
+                    delta=int(mask+(v&mask));
+                    if(v&(1u<<q))delta=-delta;
+                    bit+=prefix+q+3;
+                }else bit+=2;
+                require(bit<=bytes.size()*8);
+                do{
+                    int left=(i&31)?plane[i-1]:0;
+                    int above=i>=32?plane[i-32]:0;
+                    int diag=(i&31)&&i>=32?plane[i-33]:0;
+                    int value=std::clamp(left+above-diag,0,16384)+delta;
+                    require(unsigned(value)<=16384);
+                    plane[i++]=static_cast<unsigned short>(value);
+                }while(--run);
+            }
+        }
+        require((bit+7)/8==bytes.size());
+    }
+    static void paint(Canvas& canvas,B layer,B data,Budget& work){
+        auto x=coord(le(layer,28)),y=coord(le(layer,32));
+        auto w=le(layer,36),h=le(layer,40);
+        auto dx=coord(le(layer,20)),dy=coord(le(layer,24));
+        if(!w&&!h)return;
+        require(w&&h&&w<=4096&&h<=4096&&match(data,"dpcm"));
+        auto key=text(part(layer,44,4));
+        auto mode=key=="mult"?Blend::multiply:blend(key);
+        auto opacity=le(layer,48);
+        require(opacity<=100);
+        Reader in{data.subspan(4)},lengths{in.take(h*4)};
+        for(unsigned row=0;row<h;++row){
+            Reader line{in.take(lengths.u32(true))};
+            const int top=dy+32*(y+int(row));
+            unsigned col=0;
+            while(col<w){
+                require(line.byte()==255);
+                auto tag=line.byte();
+                require((tag&15)==((unsigned(x)+col)&15));
+                if(!(tag>>4)){
+                    col+=line.u16(true)+1;
+                    require(col<=w);
+                    continue;
+                }
+                work.use(32,32);
+                int left=dx+32*(x+int(col++));
+                bool solid=(tag>>4)==5;
+                require(solid||(tag>>4)==10);
+                B block=line.take(solid?8:line.u16(true));
+                Tile tile;
+                bool ready=false;
+                canvas.visit(left,top,32,32,[&](Byte* dst,unsigned u,unsigned v){
+                    if(!ready){
+                        if(solid)for(unsigned k=0;k<4;++k){
+                            auto value=le(block,2*k,2);
+                            require(value<=16384);
+                            tile[k][0]=static_cast<unsigned short>(value);
+                        }else residuals(tile,block);
+                        ready=true;
+                    }
+                    unsigned p=solid?0:v*32+u;
+                    if(!tile[3][p])return;
+                    Byte pixel[4];
+                    double exact[4];
+                    for(unsigned k=0;k<4;++k){
+                        exact[k]=tile[k][p]*(255./16384);
+                        pixel[k]=Byte(exact[k]+.5);
+                    }
+                    canvas.paint(dst,pixel,(opacity*255+50)/100,mode,exact);
+                });
+            }
+            require(line.byte()==255&&line.byte()==(240+((unsigned(x)+w)&15))&&line.data.empty());
+        }
+        require(in.data.size()<=3);
+    }
+    static Image render(B file,unsigned w,unsigned h,unsigned edge){
+        std::map<unsigned,B> streams;
+        std::vector<B> layers;
+        unsigned count=le(file,32);
+        for(unsigned i=0;i<count;++i){
+            auto p=64+i*16;
+            auto tag=text(part(file,p,4));
+            if(tag!="layr"&&tag!="lpix")continue;
+            Size pos=le(file,p+8),end=i+1<count?Size(le(file,p+24)):file.size();
+            require(!le(file,p+12)&&pos>=64+16*count&&pos<end&&end<=file.size());
+            auto bytes=part(file,pos,end-pos);
+            auto id=le(file,p+4);
+            if(tag=="lpix")require(streams.emplace(id,bytes).second);
+            else{
+                require(bytes.size()>=56&&match(bytes,"layr")&&le(bytes,4)==id&&layers.size()<1024);
+                if(bytes[54]&1)layers.push_back(bytes);
+            }
+        }
+        require(!layers.empty());
+        Canvas canvas(w,h,edge);
+        Budget work;
+        for(auto i=layers.rbegin();i!=layers.rend();++i){
+            require(match(i->subspan(16),"norm")&&(*i)[54]==1);
+            auto stream=streams.find(le(*i,4));
+            require(stream!=streams.end());
+            paint(canvas,*i,stream->second,work);
+            streams.erase(stream);
+        }
+        return std::move(canvas.image);
+    }
+};
 Scene sai2(B b){
     const auto w=le(b,20),h=le(b,24),n=le(b,32);
     geometry(w,h);
     require(n&&n<=65536&&64+16*Size(n)<=b.size());
     B canvas;
+    bool paint=false,tiles=false;
     for(unsigned i=0;i<n;++i){
         Size p=64+16*i;
+        if(match(b.subspan(p),"layr"))paint=true;
+        if(match(b.subspan(p),"lpix"))tiles=true;
         if(!match(b.subspan(p),"intg"))continue;
         auto begin=le(b,p+8);
         auto end=i+1<n?Size(le(b,p+24)):b.size();
-        if(le(b,p+12)||begin<64+16*n||end>b.size()||begin>=end)break;
-        canvas=b.subspan(begin,end-begin);
-        break;
+        if(le(b,p+12)||begin<64+16*n||end>b.size()||begin>=end)continue;
+        auto candidate=b.subspan(begin,end-begin);
+        if(match(candidate,"dpcm")){canvas=candidate;break;}
     }
-    if(!match(canvas,"dpcm"))return sai_poster(b);
+    // A poster-only project must validate the JSSF at parse time and
+    // expose its actual dimensions and preview flag to the caller.
+    const bool merged=!canvas.empty();
+    if(!merged&&!(paint&&tiles))return sai_poster(b);
     Scene s{{"SAI2",w,h}};
-    s.projection=std::make_shared<Scene::Projection>(Scene::Projection::merged);
+    s.projection=std::make_shared<Scene::Projection>(merged?Scene::Projection::merged:Scene::Projection::layers);
     s.draw=[b,canvas,w,h,source=s.projection](unsigned,unsigned edge){
         if(edge){
             try{return sai_poster(b).poster(edge);}
             catch(const std::runtime_error&){}
         }
+        if(!canvas.empty()){
+            try{
+                auto im=sai_composite(canvas,w,h,edge);
+                if(!edge)*source=Scene::Projection::merged;
+                return im;
+            }catch(const std::runtime_error&){}
+        }
         try{
-            auto im=sai_composite(canvas,w,h,edge);
-            if(!edge)*source=Scene::Projection::merged;
+            auto im=SaiPaint::render(b,w,h,edge);
+            if(!edge)*source=Scene::Projection::layers;
             return im;
         }catch(const std::runtime_error&){
             if(edge)throw;

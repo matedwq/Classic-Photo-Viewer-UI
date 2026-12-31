@@ -39,13 +39,54 @@ struct Layer {
     std::unique_ptr<std::array<std::array<Byte,256>,3>> channels;
     bool pass=false;
     Str adjustment;
+    B coefficients;
+    // Photoshop mixer rows contain one percentage per source channel
+    // followed by a signed constant. Keep black separate until display.
+    std::array<double,4> mixer(const std::array<double,4>& src,unsigned count)const{
+        auto get=[&](unsigned at){return double(std::int16_t(word(coefficients,4+at*2)))/100.;};
+        std::array<double,4> out{};
+        for(unsigned k=0;k<count;++k){
+            unsigned base=word(coefficients,2)?0:k*5;
+            double value=get(base+4);
+            for(unsigned c=0;c<count;++c)value+=src[c]*get(base+c);
+            out[k]=std::clamp(value,0.,1.);
+        }
+        return out;
+    }
+    void correct(std::array<double,4>& ink,unsigned opacity,Byte* dst)const{
+        auto result=ink;
+        if(adjustment=="mixr")result=mixer(ink,4);
+        else{
+            double r=dst[2]/255.,g=dst[1]/255.,b=dst[0]/255.;
+            auto hi=std::max({r,g,b}),lo=std::min({r,g,b});
+            double mid=r+g+b-hi-lo;
+            // Red, yellow, green, cyan, blue, magenta, whites, neutrals, blacks.
+            double weights[]{r==hi?hi-mid:0,b==lo?mid-lo:0,g==hi?hi-mid:0,
+                             r==lo?mid-lo:0,b==hi?hi-mid:0,g==lo?mid-lo:0,
+                             std::max(0.,2*lo-1),1-std::abs(hi-.5)-std::abs(lo-.5),
+                             std::max(0.,1-2*hi)};
+            for(unsigned j=0;j<9;++j)if(weights[j]>0){
+                for(unsigned k=0;k<4;++k){
+                    double v=std::int16_t(word(coefficients,12+8*j+2*k))*.01;
+                    if(!word(coefficients,2))v*=v>0?1-ink[k]:ink[k];
+                    result[k]+=weights[j]*v;
+                }
+            }
+        }
+        for(unsigned k=0;k<4;++k)
+            ink[k]+=opacity/255.*(std::clamp(result[k],0.,1.)-ink[k]);
+        for(unsigned k=0;k<3;++k)dst[2-k]=unit((1-ink[k])*(1-ink[3]));
+    }
     unsigned amount{};
     std::array<Byte,256> curve{};
     void adjust(Byte* dst, unsigned opacity, Blend blendMode)const{
         if(!dst[3]||!opacity)return;
         std::array<Byte,4> result{};
         result[3]=255;
-        if(adjustment=="thrs"){
+        if(adjustment=="mixr"){
+            auto value=mixer({dst[2]/255.,dst[1]/255.,dst[0]/255.,0},3);
+            for(unsigned k=0;k<3;++k)result[2-k]=unit(value[k]);
+        }else if(adjustment=="thrs"){
             unsigned luma=(299*dst[2]+587*dst[1]+114*dst[0]+500)/1000;
             result[0]=result[1]=result[2]=luma>=amount?255:0;
         }else for(unsigned k=0;k<3;++k)result[k]=curve[channels?(*channels)[k][dst[k]]:dst[k]];
@@ -198,6 +239,11 @@ Layer record(Reader &r, bool large) {
         if((key=="vmsk" || key=="vsms") && block.size()>=8 && dword(block,0)==3 && !(dword(block,4)&4))
             l.path=block;
         if(key=="curv")curves(l,block);
+        if((key=="mixr"||key=="selc")&&block.size()>=(key=="mixr"?44u:84u)&&
+           word(block,0)==1&&word(block,2)<=1){
+            l.coefficients=block;
+            l.adjustment=key;
+        }
         if(key=="lfx2"){
             try{PhotoshopStyle(block).apply(l);}
             catch(const std::runtime_error&){/* retain compatible legacy effects */}
@@ -332,6 +378,8 @@ Bytes vector_mask(const Layer& layer,const Canvas& canvas,Budget& budget){
 } // namespace
 Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mode, bool large,
                        unsigned edge) {
+    // Match the grayscale proof used by the merged duotone reader.
+    if(mode==8)mode=1;
     require(((mode == 1 || mode == 3 || mode == 4 || mode == 9) && (depth == 8 || depth == 16)) ||
             ((mode == 1 || mode == 3) && depth == 32), "Unsupported Photoshop layer model");
     Reader section{b};
@@ -356,6 +404,12 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
     std::vector<Layer> list;
     for (int i = 0; i < count; ++i)
         list.push_back(record(r, large));
+    bool needsInk=false;
+    for(auto& l:list){
+        if(l.adjustment=="selc"&&mode!=4)l.adjustment={};
+        if(l.adjustment=="mixr"&&mode!=4&&mode!=3)l.adjustment={};
+        if(l.visible&&mode==4&&(l.adjustment=="selc"||l.adjustment=="mixr"))needsInk=true;
+    }
     for (auto &l : list)
         for (auto &p : l.planes)
             p.bytes = r.take(p.size);
@@ -379,11 +433,15 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
     struct Group {
         Canvas canvas;
         Bytes clip;
+        // A compact inverse black plate suffices to recover C/M/Y from
+        // the displayed colour of a normal raster stack.
+        Bytes black;
     };
     std::vector<Group> stack;
     auto push = [&]() {
         require(stack.size() < 24 && Size(w) * h * (stack.size() + 1) <= 80ull * 1024 * 1024);
-        stack.push_back({Canvas(w, h, edge), {}});
+        stack.push_back({Canvas(w, h, edge), {}, {}});
+        if(needsInk)stack.back().black.resize(stack.back().canvas.image.pixels.size()/4,255);
     };
     push();
     bool raster = false;
@@ -509,7 +567,14 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                     else clip=Byte(alpha);
                 }
                 if(alpha && dst[3]){
-                    l.adjust(dst,alpha,m);
+                    if(mode==4&&(l.adjustment=="selc"||l.adjustment=="mixr")){
+                        auto& k=g.black[Size(dst-g.canvas.image.pixels.data())/4];
+                        std::array<double,4> ink{};
+                        ink[3]=1-k/255.;
+                        if(k)for(unsigned c=0;c<3;++c)ink[c]=1-std::min(1.,double(dst[2-c])/k);
+                        l.correct(ink,alpha,dst);
+                        k=unit(1-ink[3]);
+                    }else l.adjust(dst,alpha,m);
                     g.canvas.reset_pixel(dst);
                 }
                 return;
@@ -547,6 +612,13 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                     s[3] = Byte(mul(s[3], a));
                 else
                     a = Byte(mul(s[3], l.opacity));
+            }
+            if(needsInk&&s[3]){
+                auto& k=g.black[Size(dst-g.canvas.image.pixels.data())/4];
+                unsigned value=fill?255:depth==16?(word(black,2*pos)+128)/257:black[pos];
+                auto a=mul(s[3],l.opacity);
+                if(!dst[3])k=Byte(value);
+                else k=Byte((a*value+(255-a)*k+127)/255);
             }
             if(!fill&&depth==16){
                 if(!mask.empty()||!g.clip.empty()||!shape.empty())precise[3]=s[3];

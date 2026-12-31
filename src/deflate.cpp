@@ -555,10 +555,26 @@ struct RowFlight {
         // Handoff preserves 32 KiB of history, including a complete prior
         // scanline for the widths eligible for comparison. Only this
         // ordered consumer touches the flag and the decoded row buffers.
-        update_adler(block.subspan(first,last-first),a,b);
+        if(!identical){
+            update_adler(block.subspan(first,last-first),a,b);
+            for(auto p=first;p<last;p+=stride)emit(block.subspan(p,stride));
+            return;
+        }
+        // Reuse the checksum of the previous complete filtered scanline.
+        // The first row of a slab still checks against its 32 KiB history,
+        // but starts a fresh checksum delta.
+        unsigned lastA=0,lastB=0;
         for(auto p=first;p<last;p+=stride){
-            if(identical)*identical=p>=stride&&stride<=32768&&block[p]<=1&&
+            *identical=p>=stride&&stride<=32768&&block[p]<=1&&
                 !std::memcmp(block.data()+p,block.data()+p-stride,stride);
+            auto startA=a,startB=b;
+            if(*identical&&p!=first){
+                constexpr unsigned mod=65521;
+                auto delta=(a+mod-lastA)%mod;
+                b=(b+b+mod-lastB+unsigned(stride)*delta)%mod;
+                a=(a+delta)%mod;
+            }else update_adler(block.subspan(p,stride),a,b);
+            lastA=startA;lastB=startB;
             emit(block.subspan(p,stride));
         }
     }
@@ -626,7 +642,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             buffer.resize(std::min(total,width+(same&&total>=(4u<<20)?393216:131072)));
         }
         std::size_t size()const{return count;}
-        void advance(std::size_t n){
+        void advance(std::size_t n,[[maybe_unused]] bool exactRow=false){
             pos+=n;count+=n;
             if(pos!=end)return;
 #ifdef CPV_PNG_PIPELINE
@@ -645,8 +661,8 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // in the starting A. Compare every byte, including the filter.
             // Compaction always preserves 32768 bytes of history.
             const auto startA=a,startB=b;
-            const bool same=stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
-                            !std::memcmp(line.data(),line.data()-stride,stride);
+            const bool same=(exactRow||stride>=512)&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
+                            (exactRow||!std::memcmp(line.data(),line.data()-stride,stride));
             if(identical)*identical=same;
             if(same){
                 constexpr unsigned mod=65521;
@@ -683,6 +699,13 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
 #ifdef CPV_PNG_PIPELINE
             if(n>=128&&n<=end-pos&&!decode_policy.scalar){
                 auto* dst=buffer.data()+pos;
+                if(n==258&&distance>=258){
+                    // The maximum DEFLATE length dominates long repeated
+                    // animation rows. Give the compiler a fixed copy size.
+                    std::memcpy(dst,dst-distance,258);
+                    advance(258,distance==stride&&stride==258);
+                    return;
+                }
                 if(distance==1){std::memset(dst,dst[-1],n);advance(n);return;}
                 if(distance>=n){std::memcpy(dst,dst-distance,n);advance(n);return;}
             }
@@ -769,6 +792,17 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             while(n){
                 const auto amount=std::min<std::size_t>(n,end-pos);
                 auto* dst=buffer.data()+pos;
+#ifdef CPV_PNG_PIPELINE
+                // A full distance-stride match proves byte equality including
+                // the filter. Still retain the entire 32 KiB history and let
+                // advance apply the exact incremental Adler recurrence.
+                if(distance==stride&&amount==stride){
+                    std::memcpy(dst,dst-distance,stride);
+                    advance(stride,true);
+                    n-=unsigned(stride);
+                    continue;
+                }
+#endif
                 if(distance>=amount)std::memcpy(dst,dst-distance,amount);
                 else if(distance==1)std::memset(dst,dst[-1],amount);
                 else if(distance==3&&amount>=12){

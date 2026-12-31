@@ -55,18 +55,35 @@ struct CorelPage {
             json.substr(end).find("\"width\":\"0\"") != Str::npos);
     Str fill = json.substr(0, end);
     require(fill.find("\"type\":\"1\"") != Str::npos);
-    constexpr Str key = "\"primaryColor\":\"RGB255,USER,";
+    constexpr Str key = "\"primaryColor\":\"";
     auto at = fill.find(key);
     require(at != Str::npos);
     fill.remove_prefix(at + key.size());
-    for (unsigned c = 0; c < 3; ++c) {
-      auto comma = fill.find(',');
-      require(comma != Str::npos);
-      shape.bgra[2 - c] = Byte(integer(fill.substr(0, comma), 255));
-      fill.remove_prefix(comma + 1);
+    auto component=[&](unsigned limit){
+      auto comma=fill.find(',');
+      require(comma!=Str::npos);
+      auto value=integer(fill.substr(0,comma),limit);
+      fill.remove_prefix(comma+1);
+      return value;
+    };
+    if(fill.starts_with("CMYK,USER,")){
+      fill.remove_prefix(10);
+      for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(100-component(100));
+      unsigned keyInk=100-component(100);
+      for(unsigned c=0;c<3;++c)shape.bgra[c]=Byte((shape.bgra[c]*keyInk*255+5000)/10000);
+    }else if(fill.starts_with("GRAY,USER,")){
+      fill.remove_prefix(10);
+      shape.bgra[0]=shape.bgra[1]=shape.bgra[2]=Byte(component(255));
+    }else{
+      require(fill.starts_with("RGB255,USER,"));
+      fill.remove_prefix(12);
+      for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(component(255));
     }
-    require(fill.starts_with("100,"));
-    shape.bgra[3] = 255;
+    // A tint changes the ink strength over white, including over
+    // other objects. It does not make the object translucent.
+    auto tint=component(100);
+    for(unsigned c=0;c<3;++c)shape.bgra[c]=Byte(255-((255-shape.bgra[c])*tint+50)/100);
+    shape.bgra[3]=255;
     shape.style = true;
   }
   void walk(B list, unsigned depth, bool layer, Shape *object = nullptr) {

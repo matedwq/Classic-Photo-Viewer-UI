@@ -269,11 +269,19 @@ Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
     }
     Budget work;
     unsigned visible=0;
+    ClipRun run(canvas);
+    auto clippedAt=[&](Size pos){
+        auto layer=doc.resolve(ArtPlist::read(ids,pos,doc.ref));
+        return doc.integer(layer,"clipped")!=0;
+    };
+    bool hidden=false;
     for(Size pos=ids.size();pos;){
         pos-=doc.ref;
         auto layer=doc.resolve(ArtPlist::read(ids,pos,doc.ref));
-        if(doc.integer(layer,"hidden"))continue;
-        require(!doc.integer(layer,"type")&&!doc.integer(layer,"clipped"));
+        bool clipped=clippedAt(pos);
+        if(!clipped){run.finish();hidden=doc.integer(layer,"hidden")!=0;}
+        if(hidden||doc.integer(layer,"hidden"))continue;
+        require(!doc.integer(layer,"type"));
         const auto legacy=doc.integer(layer,"blend");
         const auto extended=doc.integer(layer,"extendedBlend");
         require(!legacy||!extended||legacy==extended);
@@ -291,15 +299,17 @@ Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
         double opacity=field[0]==0x22?double(std::bit_cast<float>(dword(field,1))):
             std::bit_cast<double>(std::uint64_t(ArtPlist::read(field,1,8)));
         require(opacity>=0&&opacity<=1);
-        if(!opacity)continue;
+        if(!opacity){if(!clipped)hidden=true;continue;}
+        auto alpha=unit(opacity);
+        run.begin(clipped,pos&&clippedAt(pos-doc.ref),alpha,modes[value]);
         work.use(plane.w,plane.h);
         plane.select(doc,layer);
         auto image=plane.draw(a,edge);
-        auto alpha=unit(opacity);
         for(Size i=0;i<image.pixels.size();i+=4)if(image.pixels[i+3])
-            canvas.paint(canvas.image.pixels.data()+i,image.pixels.data()+i,alpha,modes[value]);
+            run.paint(canvas.image.pixels.data()+i,image.pixels.data()+i,alpha,modes[value],clipped);
         ++visible;
     }
+    run.finish();
     require(visible);
     return std::move(canvas.image);
 }

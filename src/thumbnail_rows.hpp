@@ -159,7 +159,7 @@ public:
                     if(pending->group){
                         // Amortise a dispatch across complete destination
                         // rows. Never exceed the original 2 MiB strip cap.
-                        count=std::max(capacity,std::min(height/2,std::min(maxStrip/2,512u<<10)/stride));
+                        count=std::max(capacity,std::min(height/2,(maxStrip/2)/stride));
                         pending->data.resize(count*stride);
                         columnScratch.resize(width*4);
                     }

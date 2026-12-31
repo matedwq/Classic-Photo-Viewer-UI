@@ -36,6 +36,7 @@ struct ClipStack {
     int layer;
     unsigned w, h, nx, ny, fill;
     std::string block;
+    bool blank{};
   };
   unsigned w{}, h{};
   int root{};
@@ -145,6 +146,14 @@ struct ClipStack {
               dword(a, 50),
               dword(a, 148),
               std::string(text(block))};
+      // Empty layers can omit their external stream. Confirm every
+      // slot is the length of an empty begin/end block before accepting.
+      Size tiles=Size(p.nx)*p.ny;
+      if(tiles&&tiles<=(a.size()-152)/4){
+        auto base=a.size()-4*tiles;
+        p.blank=true;
+        for(Size j=0;j<tiles;++j)if(dword(a,base+j*4)!=104){p.blank=false;break;}
+      }
       planes.emplace(r("MainId").number(), std::move(p));
     });
     table("ExternalChunk", [&](const Row &r) {
@@ -160,13 +169,13 @@ struct ClipStack {
     require(it != map.end());
     return it->second;
   }
-  void paint(Canvas &canvas, B file, int id, Budget &work) const {
+  void paint(Canvas &canvas, B file, int id, Budget &work, ClipRun* run=nullptr) const {
     const auto &layer = lookup(layers, id);
     const auto &p = lookup(planes, lookup(info, lookup(maps, layer.mipmap)));
     require(p.layer == id && p.w && p.h && p.w <= 100000 && p.h <= 100000 &&
             p.nx == (p.w + 255) / 256 && p.ny == (p.h + 255) / 256);
     require(layer.opacity >= 0 && layer.opacity <= 256 && !layer.mask &&
-            !layer.clip);
+            (!layer.clip||(run&&layer.clip==1)));
     // Composite codes at the start of the CLIP table are shared by paper
     // and paint planes. Do not guess later correction/effect modes.
     constexpr Blend modes[]{Blend::normal,Blend::darken,Blend::multiply,Blend::burn,
@@ -177,18 +186,21 @@ struct ClipStack {
             layer.mode!=9 && layer.mode!=11 && (id!=root || !layer.mode));
     auto mode=modes[layer.mode];
     auto alpha = unsigned(layer.opacity * 255 + 128) / 256;
+    if(run)run->begin(layer.clip!=0,layer.next&&lookup(layers,layer.next).clip,alpha,mode);
     work.use(p.w, p.h);
     if (id == root)
       require(p.w == w && p.h == h && !layer.x && !layer.y && alpha == 255);
     if (layer.kind == 1584) {
-      require(p.fill == 0xffffffff && p.w == w && p.h == h);
+      require(p.fill == 0xffffffff && p.w >= w && p.h >= h && p.w-w<256 && p.h-h<256 && !layer.x && !layer.y);
       constexpr Byte white[]{255, 255, 255, 255};
       canvas.visit(0, 0, w, h, [&](Byte *d, unsigned, unsigned) {
-        canvas.paint(d, white, alpha, mode);
+        if(run)run->paint(d,white,alpha,mode,layer.clip!=0);
+        else canvas.paint(d, white, alpha, mode);
       });
       return;
     }
     require(!p.fill);
+    if(id!=root&&p.blank&&!chunks.contains(p.block))return;
     Size at = lookup(chunks, p.block);
     require(at <= file.size());
     Reader r{file.subspan(at)};
@@ -226,7 +238,8 @@ struct ClipStack {
                          return;
                        auto c = raw.data() + 65536 + 4 * i;
                        Byte color[]{c[0], c[1], c[2], raw[i]};
-                       canvas.paint(dst, color, alpha, mode);
+                       if(run)run->paint(dst,color,alpha,mode,layer.clip!=0);
+                       else canvas.paint(dst, color, alpha, mode);
                      });
       }
   }
@@ -248,26 +261,42 @@ struct ClipStack {
     bool any = false;
     auto sequence=[&](auto &self,Canvas &dst,int id,unsigned depth)->void {
       require(depth<=12);
+      ClipRun run(dst);
+      bool hidden=false;
       while(id){
         require(remaining-- != 0 && id!=root);
         const auto &l=lookup(layers,id);
-        if((l.visible&1)&&l.opacity){
+        if(!l.clip){
+          run.finish();
+          hidden=!(l.visible&1)||!l.opacity;
+        }
+        if(!hidden&&(l.visible&1)&&l.opacity){
           if(l.child){
             require(!l.mode&&!l.clip&&!l.mask&&!l.x&&!l.y&&l.opacity>0&&l.opacity<=256);
             require(Size(dst.image.width)*dst.image.height*(depth+2)<=(48u<<20));
             work.use(w,h);
             Canvas group(w,h,edge);
             self(self,group,l.child,depth+1);
-            for(Size i=0;i<dst.image.pixels.size();i+=4)
-              dst.merge(dst.image.pixels.data()+i,group,i,unsigned(l.opacity*255+128)/256,Blend::normal);
+            auto opacity=unsigned(l.opacity*255+128)/256;
+            if(l.next&&lookup(layers,l.next).clip){
+              run.strength=opacity;
+              run.mode=Blend::normal;
+              run.base.emplace(std::move(group));
+            }else{
+              for(Size i=0;i<dst.image.pixels.size();i+=4)
+                dst.merge(dst.image.pixels.data()+i,group,i,opacity,Blend::normal);
+            }
           }else{
-            require(l.kind==1||l.kind==1584);
-            paint(dst,file,id,work);
+            // Empty folders and rasterized type-zero objects also have a
+            // render mipmap. Require a real plane before accepting either.
+            require(l.kind==1||l.kind==1584||l.kind==0);
+            paint(dst,file,id,work,&run);
             any=true;
           }
         }
         id=l.next;
       }
+      run.finish();
     };
     sequence(sequence,canvas,lookup(layers,root).child,0);
     require(any);

@@ -10,6 +10,7 @@
 #include "heif_alpha.hpp"
 #include "webp_alpha.hpp"
 #include "png.hpp"
+#include "svg.hpp"
 #include <charconv>
 #include <map>
 #include <string>
@@ -138,6 +139,13 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         for (Size j = 0; j < src.size(); j += 4)
             target().merge(&dst[j],layer,j,opacity,mode);
     };
+    // Resolve a clone to its paint device, even when the source is hidden
+    // or above the clone. Never use the already composited destination.
+    std::map<Str,Str> devices;
+    for(auto tag:layers)if(attr(tag,"nodetype")=="paintlayer"||attr(tag,"nodetype")=="shapelayer"){
+        auto id=attr(tag,"uuid");
+        if(!id.empty())require(devices.emplace(id,tag).second);
+    }
     for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
         auto tag = *it;
         if (tag == "/layer") {
@@ -162,7 +170,17 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         require(tag.ends_with("/"));
         if (attr(tag, "visible") == "0") continue;
         bool adjustment = type == "adjustmentlayer" && attr(tag,"filtername") == "invert" && mode == Blend::normal;
-        require(type == "paintlayer" || adjustment);
+        if(type=="clonelayer"){
+            auto device=devices.find(attr(tag,"clonefromuuid"));
+            require(device!=devices.end()&&attr(tag,"clonetype","0")=="0"&&attr(tag,"hasmask","0")=="0");
+            tag=device->second;
+            require(tag.ends_with("/")&&attr(tag,"hasmask","0")=="0");
+            x+=number<int>(attr(tag,"x","0"));y+=number<int>(attr(tag,"y","0"));
+            type=attr(tag,"nodetype");
+        }
+        const bool solid=type=="generatorlayer"&&attr(tag,"generatorname")=="color";
+        const bool shape=type=="shapelayer";
+        require(type=="paintlayer"||adjustment||solid||shape);
         const auto model = attr(tag, "colorspacename", "RGBA");
         const bool gray = model.starts_with("GRAYA");
         require(gray || model.starts_with("RGBA"));
@@ -171,13 +189,55 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         require(fp || precision.empty() || precision == "16" || precision == "8");
         const unsigned bytesPerChannel = precision == "F32" ? 4 :
                                          precision == "16" || fp ? 2 : 1;
-        const unsigned step = bytesPerChannel * (gray ? 2 : 4);
+        const unsigned step = solid ? 1 : bytesPerChannel * (gray ? 2 : 4);
         std::string suffix = "/layers/" + std::string(attr(tag, "filename"));
         if (adjustment) suffix += ".selection";
+        if (shape) suffix += ".shapelayer/content.svg";
+        if (solid) suffix += ".pixelselection";
         auto file = std::find_if(a.entries.begin(), a.entries.end(),
                                  [&](const auto &p) { return p.first.ends_with(suffix); });
         require(file != a.entries.end());
         bool masked = attr(tag, "hasmask", "0") == "1";
+        if(shape){
+            require(!masked&&!x&&!y);
+            auto svg=a.get(file->first,4u<<20);
+            auto root=text(svg);
+            auto first=root.find("<svg ");
+            require(first!=Str::npos);
+            root.remove_prefix(first);
+            auto end=root.find('>');
+            require(end!=Str::npos&&end<65536);
+            // Krita writes physical point dimensions. Use its viewBox with
+            // the actual document raster to avoid applying a second DPI scale.
+            auto view=attr(root.substr(0,end),"viewBox");
+            require(!view.empty()&&view.size()<128&&
+                    view.find_first_not_of("0123456789., +-eE")==Str::npos);
+            auto markup="<svg width='"+std::to_string(d.w)+"' height='"+std::to_string(d.h)+
+                "' viewBox='"+std::string(view)+"' preserveAspectRatio='none'"+std::string(root.substr(end));
+            budget.use(d.w,d.h);
+            auto& output=target();
+            Image vector;
+            read_svg(B{reinterpret_cast<const Byte*>(markup.data()),markup.size()},&vector,std::max(output.image.width,output.image.height));
+            require(vector.width==output.image.width&&vector.height==output.image.height);
+            for(Size j=0;j<vector.pixels.size();j+=4)
+                output.paint(&output.image.pixels[j],&vector.pixels[j],opacity,mode);
+            continue;
+        }
+        std::array<Byte,3> rgb{};
+        if(solid){
+            require(!masked);
+            auto params=a.get(file->first.substr(0,file->first.size()-Str(".pixelselection").size())+".filterconfig",65536);
+            auto config=text(params);
+            auto key=config.find("name=\"color\"");
+            require(key!=Str::npos);
+            auto pos=config.find(">#",key);
+            require(pos!=Str::npos&&config.substr(pos+2,7).ends_with("<"));
+            for(unsigned k=0;k<3;++k){
+                auto p=config.data()+pos+2+2*k;
+                auto r=std::from_chars(p,p+2,rgb[2-k],16);
+                require(r.ec==std::errc{}&&r.ptr==p+2);
+            }
+        }
         // Legacy Krita uses one byte for selections, two for gray/alpha masks.
         auto applyMask = [&](const std::string &name, Canvas &layer, bool invert) {
             auto bytes = a.get(name, 64 << 20);
@@ -239,6 +299,10 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         int n = number<int>(first);
         require(n >= 0 && n <= 16384);
         auto put = [&](Byte *dst, B src) {
+            if(solid){
+                std::copy_n(rgb.data(),3,dst);dst[3]=src[0];
+                return;
+            }
             // Integer paint devices use BGRA, floating point devices linear
             // RGBA. Coverage is always linear, including on gray devices.
             if (step == 4 && !gray) {

@@ -77,6 +77,43 @@ inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned wi
 inline void vertical_alpha(const std::uint8_t* src,std::size_t stride,unsigned width,
                            unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
     unsigned x=0;
+#ifdef __APPLE__
+    // One contiguous cache line per scanline. Keep the interleaved layout
+    // throughout the inner loop, including the fourth (alpha-only) sum.
+    const uint8x16_t alphaIndex={3,3,3,16,7,7,7,16,11,11,11,16,15,15,15,16};
+    const auto one=vreinterpretq_u8_u32(vdupq_n_u32(0x01000000u));
+    auto product=[&](uint8x16_t p){
+        const auto factors=vorrq_u8(vqtbl1q_u8(p,alphaIndex),one);
+        return uint16x8x2_t{{vmull_u8(vget_low_u8(p),vget_low_u8(factors)),vmull_high_u8(p,factors)}};
+    };
+    for(;x+16<=width;x+=16){
+        const auto* row=src+4*x;
+        uint32x4_t sums[16]{};
+        for(unsigned j=1;j<end;++j){
+            const auto block=vld1q_u8_x4(row+j*stride);
+            for(unsigned i=0;i<4;++i){
+                auto p=product(block.val[i]);
+                for(unsigned t=0;t<2;++t){
+                    const auto k=i*4+2*t;
+                    sums[k]=vaddw_u16(sums[k],vget_low_u16(p.val[t]));
+                    sums[k+1]=vaddw_high_u16(sums[k+1],p.val[t]);
+                }
+            }
+        }
+        for(unsigned i=0;i<4;++i){
+            auto a=product(vld1q_u8(row+16*i)),b=product(vld1q_u8(row+end*stride+16*i));
+            for(unsigned t=0;t<2;++t){
+                const auto k=i*4+2*t;
+                auto l=vmlal_n_u16(vmull_n_u16(vget_low_u16(a.val[t]),std::uint16_t(top)),
+                                   vget_low_u16(b.val[t]),std::uint16_t(bottom));
+                auto h=vmlal_n_u16(vmull_n_u16(vget_high_u16(a.val[t]),std::uint16_t(top)),
+                                   vget_high_u16(b.val[t]),std::uint16_t(bottom));
+                vst1q_u32(out+4*(x+k),vmlaq_n_u32(l,sums[k],scale));
+                vst1q_u32(out+4*(x+k+1),vmlaq_n_u32(h,sums[k+1],scale));
+            }
+        }
+    }
+#endif
     for(;x+8<=width;x+=8){
         uint32x4x4_t lo{},hi{};
         // Interior rows share the same area weight. Widen byte products

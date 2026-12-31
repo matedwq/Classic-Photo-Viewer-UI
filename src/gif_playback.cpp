@@ -196,7 +196,23 @@ void GifPlayback::present(std::size_t i){
                             if(first<x)gif_detail::expand(in+first,expanded_->pixels.data()+4*first,x-first,f.palette);
                             first=stop;
                         };
-                        for(auto x=begin;x<stop;){
+                        auto x=begin;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                        // Test four groups at once. Skip common prefixes
+                        // and suffixes of each dirty region in units of
+                        // sixteen indices, keeping adjacent spans together.
+                        for(;x+64<=stop;x+=64){
+                            auto a=vld1q_u8_x4(old+x),b=vld1q_u8_x4(in+x);
+                            auto diff=veorq_u8(a.val[0],b.val[0]);
+                            for(unsigned k=1;k<4;++k)diff=vorrq_u8(diff,veorq_u8(a.val[k],b.val[k]));
+                            if(!vmaxvq_u8(diff)){flush(x);continue;}
+                            for(unsigned k=0;k<4;++k){
+                                if(vminvq_u8(vceqq_u8(a.val[k],b.val[k]))==255)flush(x+16*k);
+                                else if(first==stop)first=x+16*k;
+                            }
+                        }
+#endif
+                        for(;x<stop;){
                             const auto count=std::min<std::size_t>(128,stop-x);
                             if(std::memcmp(old+x,in+x,count)){
                                 if(first==stop)first=x;

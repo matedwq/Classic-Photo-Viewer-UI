@@ -89,6 +89,22 @@ const Image& ApngCanvas::show(const ApngFrame& f){
             // blocks retain the exact straight-alpha source-over rules.
             unsigned x=0;
 #if defined(CPV_ARM64)
+            // Test opaque and empty runs in interleaved form before
+            // paying for a channel transpose. Include all four alpha lanes.
+#if defined(__APPLE__)
+            for(;x+16<=w;x+=16){
+                auto p=src+4*x;
+                auto a=vld1q_u8(p),b=vld1q_u8(p+16),c=vld1q_u8(p+32),d=vld1q_u8(p+48);
+                auto all=vandq_u8(vandq_u8(a,b),vandq_u8(c,d));
+                if(vminvq_u32(vreinterpretq_u32_u8(all))>=0xff000000u){
+                    auto out=dst+4*x;
+                    vst1q_u8(out,a);vst1q_u8(out+16,b);vst1q_u8(out+32,c);vst1q_u8(out+48,d);
+                    continue;
+                }
+                auto any=vorrq_u8(vorrq_u8(a,b),vorrq_u8(c,d));
+                if(vmaxvq_u32(vreinterpretq_u32_u8(any))>=0x01000000u)break;
+            }
+#endif
             for(;x+16<=w;x+=16){
                 auto chunk=vld4q_u8(src+4*x);
                 if(vminvq_u8(chunk.val[3])==255)vst4q_u8(dst+4*x,chunk);

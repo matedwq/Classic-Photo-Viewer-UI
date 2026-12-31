@@ -37,7 +37,7 @@ struct AffinityShapes {
             require(v>=0&&v<=1);
             return v;
         };
-        // One spread, solid rectangle and ellipse layers. A missing
+        // One spread, rectangle and ellipse layers. A missing
         // reference, extra child type or active effect requires a preview.
         auto bounds=find(tree,"&BrpS");
         require(tree.find("&BrpS",bounds)==Str::npos);
@@ -78,6 +78,77 @@ struct AffinityShapes {
         svg="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+
             "'><rect width='"+std::to_string(w)+"' height='"+std::to_string(h)+"' fill='white'/>";
         std::map<unsigned,std::string> fills;
+        std::map<unsigned,std::array<double,4>> colours;
+        auto colourValue=[&](Str colour){
+            auto rgba=find(colour,"Dloc_");
+            auto desc=colour.substr(0,rgba);
+            std::array<double,4> channels{};
+            for(unsigned k=0;k<4;++k)channels[k]=unitValue(colour,rgba+4*k);
+            if(desc.find("ALSH")!=Str::npos){
+                const double hue=channels[0],sat=channels[1],light=channels[2];
+                for(unsigned k=0;k<3;++k){
+                    double t=std::fmod(hue*12+double((12-4*k)%12),12.);
+                    channels[k]=light-sat*std::min(light,1-light)*std::clamp(std::min(t-3,9-t),-1.,1.);
+                }
+            }else require(desc.find("ABGR")!=Str::npos);
+            return channels;
+        };
+        auto hex=[](const auto& channels){
+            std::string value="#";
+            for(double channel:channels){
+                auto c=unit(channel);
+                value+="0123456789abcdef"[c>>4];
+                value+="0123456789abcdef"[c&15];
+            }
+            return value;
+        };
+        // Local gradient stops are embedded colours or references to a
+        // colour earlier in the same document. Resolve no external swatches.
+        auto gradient=[&](Str s,unsigned id){
+            auto kind=le(bytes(s),find(s,"*epyT"));
+            require(kind==1||kind==2);
+            auto pos=find(s,"nsoP"),at=find(s,"sloC"),tr=find(s,"(XeDF");
+            auto count=le(bytes(s),pos);
+            require(count>=2&&count<=64&&count==le(bytes(s),at)&&pos+4+16*count<at&&at<tr);
+            at+=4;
+            std::string tag=kind==1?"linearGradient":"radialGradient",name="g"+std::to_string(id);
+            std::string def="<defs><"+tag+" id='"+name+"' gradientUnits='userSpaceOnUse' "+
+                (kind==1?"x1='0' y1='0' x2='1' y2='0'":"cx='0' cy='0' r='1'")+" gradientTransform='matrix(";
+            for(unsigned offset:{0,24,8,32,16,40})def+=std::to_string(real(s,tr+offset))+" ";
+            def+=")'>";
+            auto emit=[&](double fraction,const std::array<double,4>& rgba){
+                def+="<stop offset='"+std::to_string(fraction)+"' stop-color='"+hex(rgba)+"'/>";
+            };
+            double previous=0,mid=.5;
+            std::array<double,4> last{};
+            for(unsigned i=0;i<count;++i){
+                double value=real(s,pos+4+16*i);
+                require(value>=previous&&value<=1&&at+5<=tr-5);
+                auto ref=le(bytes(s),at+1);
+                auto type=part(bytes(s),at,1)[0];
+                at+=5;
+                if(type==1){
+                    auto local=s.substr(at,tr-5-at);
+                    auto end=find(local,"Dloc_")+16;
+                    require(end<=local.size()&&colours.emplace(ref,colourValue(local.substr(0,end))).second);
+                    at+=end;
+                    if(at<tr-5&&s[at]==0)++at;
+                }else require(type==2&&colours.contains(ref));
+                auto c=colours.at(ref);
+                if(i&&mid!=.5&&value>previous){
+                    auto halfway=c;
+                    for(unsigned k=0;k<4;++k)halfway[k]=(c[k]+last[k])*.5;
+                    emit(previous+mid*(value-previous),halfway);
+                }
+                emit(value,c);
+                mid=real(s,pos+12+16*i);
+                require(mid>=0&&mid<=1);
+                last=c;previous=value;
+            }
+            require(svg.size()+def.size()<=(4u<<20));
+            svg+=def+"</"+tag+"></defs>";
+            return "url(#"+name+")";
+        };
         unsigned budget=2048;
         auto layer=[&](auto&& self,unsigned depth)->std::string{
             require(depth<16&&budget--);
@@ -121,25 +192,10 @@ struct AffinityShapes {
             auto kind=part(bytes(node),p,1)[0];
             if(kind==1){
                 auto colour=node.substr(p+5);
-                auto rgba=find(colour,"Dloc_");
-                auto desc=colour.substr(0,rgba);
-                require(desc.find("GliF")==Str::npos);
-                std::array<double,4> channels{};
-                for(unsigned k=0;k<4;++k)channels[k]=unitValue(colour,rgba+4*k);
-                if(desc.find("ALSH")!=Str::npos){
-                    const double hue=channels[0],sat=channels[1],light=channels[2];
-                    for(unsigned k=0;k<3;++k){
-                        double t=std::fmod(hue*12+double((12-4*k)%12),12.);
-                        channels[k]=light-sat*std::min(light,1-light)*std::clamp(std::min(t-3,9-t),-1.,1.);
-                    }
-                }else require(desc.find("ABGR")!=Str::npos);
-                std::string hex="#";
-                for(unsigned k=0;k<4;++k){
-                    Byte c=unit(channels[k]);
-                    hex+="0123456789abcdef"[c>>4];
-                    hex+="0123456789abcdef"[c&15];
-                }
-                require(fills.emplace(id,hex).second);
+                auto stop=colour.find("GliF");
+                bool ramp=stop!=Str::npos&&stop<colour.find("Dloc_")&&stop<colour.find("rCIL");
+                auto fill=ramp?gradient(colour.substr(stop),id):hex(colourValue(colour));
+                require(fills.emplace(id,std::move(fill)).second);
             }else require(kind==2 && fills.contains(id));
             auto tag=ellipse?("<ellipse cx='"+std::to_string(x+dx/2)+"' cy='"+std::to_string(y+dy/2)+
                 "' rx='"+std::to_string(dx/2)+"' ry='"+std::to_string(dy/2)):

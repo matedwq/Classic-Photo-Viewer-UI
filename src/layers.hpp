@@ -85,6 +85,48 @@ struct Canvas : Grid {
     }
     void place(const Image &, int left, int top, unsigned opacity = 255, Blend mode = Blend::normal);
 };
+// A clipping stack paints into the base colour with coverage held fixed.
+// Only allocate this intermediate surface if a clipped sibling follows.
+struct ClipRun {
+    Canvas& output;
+    std::optional<Canvas> base;
+    unsigned strength{};
+    Blend mode=Blend::normal;
+    explicit ClipRun(Canvas& target):output(target){}
+    void finish(){
+        if(!base)return;
+        auto& p=output.image.pixels;
+        for(Size i=0;i<p.size();i+=4)if(base->image.pixels[i+3])
+            output.merge(&p[i],*base,i,strength,mode);
+        base.reset();
+    }
+    void begin(bool clipped,bool followed,unsigned opacity,Blend blendMode){
+        if(clipped){require(base.has_value());return;}
+        finish();
+        if(!followed)return;
+        require(output.image.pixels.size()<=(128u<<20));
+        base.emplace(output.image.width,output.image.height,0);
+        strength=opacity;
+        mode=blendMode;
+    }
+    void paint(Byte* dst,const Byte* src,unsigned opacity,Blend blendMode,bool clipped){
+        if(!base){output.paint(dst,src,opacity,blendMode);return;}
+        const Size pos=Size(dst-output.image.pixels.data());
+        auto* local=base->image.pixels.data()+pos;
+        if(!clipped){base->paint(local,src,255,Blend::normal);return;}
+        Byte alpha=local[3];
+        if(!alpha)return;
+        std::int8_t fine=0;
+        if(!base->fraction.empty()){
+            fine=base->fraction[pos+3];
+            base->fraction[pos+3]=0;
+        }
+        local[3]=255;
+        base->paint(local,src,opacity,blendMode);
+        local[3]=alpha;
+        if(fine)base->fraction[pos+3]=fine;
+    }
+};
 struct Budget {
     Size remaining = 256ull << 20;
     void use(unsigned w, unsigned h) {

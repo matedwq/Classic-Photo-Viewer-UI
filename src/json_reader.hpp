@@ -20,12 +20,14 @@ struct Json {
 };
 class Parser {
 public:
-    explicit Parser(std::string_view input,std::size_t limit):input_(input){
+    explicit Parser(std::string_view input,std::size_t limit, std::size_t nodes=8192, unsigned depth=16):input_(input),nodeLimit_(nodes),depthLimit_(depth){
         if(input.empty()||input.size()>limit)invalid("Update response size is invalid.");
     }
     Json parse(){auto result=value(0);space();if(at_!=input_.size())invalid("Trailing update JSON data.");return result;}
 private:
     std::string_view input_;
+    std::size_t nodeLimit_;
+    unsigned depthLimit_;
     std::size_t at_{},nodes_{};
     void space(){while(at_<input_.size()&&(input_[at_]==' '||input_[at_]=='\t'||input_[at_]=='\r'||input_[at_]=='\n'))++at_;}
     char take(){if(at_==input_.size())invalid("Truncated update JSON.");return input_[at_++];}
@@ -88,7 +90,7 @@ private:
         Json result;result.kind=Json::Kind::number;result.text=std::string(input_.substr(start,at_-start));return result;
     }
     Json value(unsigned depth){
-        space();if(depth>16||++nodes_>8192)invalid("Update JSON complexity exceeds limit.");
+        space();if(depth>depthLimit_||++nodes_>nodeLimit_)invalid("Update JSON complexity exceeds limit.");
         if(at_==input_.size())invalid("Truncated update JSON value.");
         Json result;
         const auto c=input_[at_];
