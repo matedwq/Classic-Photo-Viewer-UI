@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.2/ClassicPhotoViewer-1.7.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.3/ClassicPhotoViewer-1.7.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -70,7 +70,7 @@ JPEG support includes predictive lossless JPEG (SOF3). The viewer can show intac
 
 TIFF support includes strips and tiles, legacy ZIP, planar YCbCr, selected SGILog LogLuv and ThunderScan images, straight RGBA JPEG strips and selected old-style JPEG scans. Large, mostly empty single-strip LZW images can open as an overview with native-resolution detail on zoom. A broken fax scan may show gaps where lines could not be recovered.
 
-AVCI and AVCS support covers 8-bit 4:2:0 pictures with one independent IDR slice, CAVLC or PCM, square pixels and default scaling matrices. The viewer checks the crop, colour information and frame timing. Files using CABAC, inter prediction or interlacing are unsupported.
+AVCI still images and AVCS sequences support progressive 8-bit 4:2:0 pictures with square pixels, default scaling matrices and one or more ordered slices. The native decoder reads CAVLC and CABAC, applies the display crop and honours supported colour information. AVCS also supports P pictures predicted from the preceding frame. Interlacing, 8×8 transforms, B pictures, custom weights and multiple active references remain unsupported.
 
 HEIC and AVIF grids can reuse a tile in several positions. Supported HEIC images with associated alpha are converted to straight colour. Layered AVIF with a crop or mismatched colour and alpha previews requires both channels at the final resolution. Eligible progressive JPEG XL images can show an early pass while the viewer renders the full-quality result.
 
@@ -156,6 +156,8 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 
 Use **Page Up** and **Page Down** to turn pages. The arrow keys and navigation buttons open the previous or next supported file. During zoom, a page can stay visible while the viewer redraws the visible region from its drawing commands. The resolution of a scan depends on the original pixels.
 
+For PDF text that requests Helvetica without embedding it, the viewer can draw a built-in proportional vector substitute for supported letters, digits and symbols. Its shapes and weights may differ from the original typeface.
+
 The document renderer supports selected embedded fonts, Windows and Mac Cyrillic, CP866, KOI8-R and KOI8-U, axial and nested radial gradients, PostScript shading and multi-part dash patterns. PDF pages can reuse image objects and apply alpha and luminosity masks. XPS can resolve nested resource dictionaries, named transforms and clips, and solid or gradient path opacity masks. DjVu pages can share decoded symbol dictionaries. Drawing previews include EMF triangle gradients and alpha-blended bitmaps, WMF polygons and bitmap placement, DXF transparency, Unicode escapes and dashed hatches. Complex typography, colour management, transparency groups and some CAD patterns may look different from the source application.
 
 ### Scientific and medical images
@@ -205,4 +207,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage77-1.7.2/docs/STAGE_77.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage78-1.7.3/docs/STAGE_78.md) · [License](LICENSE)

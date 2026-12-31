@@ -21,6 +21,8 @@
 #include "format_registry.hpp"
 #include "thumbnail_admission.hpp"
 #include "thumbnail_decode.hpp"
+#include "animation_rows.hpp"
+#include "thumbnail_rows.hpp"
 #include <filesystem>
 #include <mutex>
 #include <fstream>
@@ -181,9 +183,10 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     std::size_t size,fileSize;
                     unsigned edge;
                     ThumbnailBitmap result;
-                    Image jxl;
+                    Image original;
+                    AnimationRows runs;
                     std::size_t cost()const{
-                        return size+result.pixels.capacity()+jxl.pixels.capacity();
+                        return size+result.pixels.capacity()+original.pixels.capacity()+runs.storage();
                     }
                 };
                 static std::mutex lock;
@@ -197,7 +200,7 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 {
                     std::lock_guard guard(lock);
                     for(const auto& item:recent)
-                        if(item&&(item->edge==edge||!item->jxl.pixels.empty())&&item->size==length&&item->fileSize==fileSize&&
+                        if(item&&(item->edge==edge||item->runs.width()||!item->original.pixels.empty())&&item->size==length&&item->fileSize==fileSize&&
                            !std::memcmp(item->source.get(),header,sizeof header))
                             hits[candidates++]=item;
                 }
@@ -241,14 +244,28 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     // Selection always follows complete byte verification.
                     // Refilter the straight original, never a smaller thumbnail.
                     if(hit.edge==edge)return hit.result;
-                    return make_thumbnail(hit.jxl,edge,1,limits);
+                    if(hit.runs.width()){
+                        const auto& runs=hit.runs;
+                        if(std::max(runs.width(),runs.height())<=edge){
+                            Image full;
+                            runs.expand(full);
+                            return finish_thumbnail(std::move(full),edge,1,limits,{});
+                        }
+                        ThumbnailRows rows(runs.width(),runs.height(),edge,limits,{});
+                        rows.poster(runs);
+                        return rows.finish();
+                    }
+                    const auto full=std::max(hit.original.width,hit.original.height);
+                    if(hit.edge>=full&&edge>=full)return hit.result;
+                    return make_thumbnail(hit.original,edge,1,limits);
                 }
                 hits={};
                 std::span bytes(input.get(),std::size_t(length));
-                Image jxl;
+                Image original;
+                AnimationRows runs;
                 DecodedThumbnail decoded;
                 try{
-                    decoded=decode_thumbnail(bytes,edge,limits,{},&admission,&jxl);
+                    decoded=decode_thumbnail(bytes,edge,limits,{},&admission,&original,&runs);
                 }catch(const std::runtime_error&){
                     if(length==fileSize)throw;
                     // A damaged poster can require the first animation
@@ -266,7 +283,7 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     decoded.info.format=="WebP"||decoded.info.format=="JPEG"||decoded.info.format=="GIF")&&
                    decoded.info.path.find("partial")==std::string_view::npos&&
                    decoded.bitmap.pixels.size()<=(4u<<20)){
-                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),fileSize,edge,decoded.bitmap,std::move(jxl));
+                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),fileSize,edge,decoded.bitmap,std::move(original),std::move(runs));
                     Ring next;
                     next[0]=std::move(item);
                     auto used=next[0]->cost();

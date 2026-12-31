@@ -25,8 +25,8 @@ Bytes inflate_raw_bounded(View input,std::size_t limit);
 Bytes inflate_raw_member(View input,std::size_t limit,std::size_t& consumed);
 Bytes inflate_medical(View input,std::size_t limit,std::size_t& consumed);
 Bytes inflate_zlib_bounded(View input,std::size_t limit);
-// PDF producers may include the stream's final EOL in /Length.
-Bytes inflate_pdf_stream(View input,std::size_t limit);
+// PDF may include one EOL. Only ASCII85 can pad its last group with zeros.
+Bytes inflate_pdf_stream(View input,std::size_t limit,bool ascii85=false);
 // Display recovery only. May stop at the first broken code, without Adler validation.
 Bytes inflate_zlib_prefix(View input,std::size_t limit);
 // RFC 1951 encoder: independently selectable block types or smallest stream.

@@ -361,7 +361,14 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
         // opaque replacements can be presented directly from indices.
         const bool replacement=!g.frames.empty()&&!f.x&&!f.y&&w==g.width&&h==g.height&&
             !f.transparent_index&&count>=131072;
-        const bool indexed=(indexedPoster&&g.frames.empty())||replacement||(retained>=8u*1024u*1024u&&count>=1024);
+        // Keep transparent deltas indexed through disposal and composition.
+        // The compositor can skip transparent runs without first producing
+        // and subsequently rereading four bytes per covered pixel.
+        bool delta=false;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        delta=viewer&&!g.frames.empty()&&f.transparent_index&&count>=16384&&!decode_policy.scalar;
+#endif
+        const bool indexed=delta||(indexedPoster&&g.frames.empty())||replacement||(retained>=8u*1024u*1024u&&count>=1024);
         auto flags=c.byte();if(flags&0x18)bad();
         std::vector<Pixel> local;if(flags&128)local=table(c,flags);
         const auto& palette=local.empty()?global:local;

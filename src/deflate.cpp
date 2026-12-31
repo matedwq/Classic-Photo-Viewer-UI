@@ -421,7 +421,7 @@ Bytes dynamic(const std::vector<Token>& tokens){
 }
 }
 template<class Output> static void inflate_into(View input,std::size_t expected,bool recover,Output& out,bool raw=false,bool member=false,bool bounded=false,bool pdf=false,
-        std::size_t inputLimit=pack::limit+pack::limit/4+65536,std::size_t* rawEnd=nullptr){
+        std::size_t inputLimit=pack::limit+pack::limit/4+65536,std::size_t* rawEnd=nullptr,bool ascii85=false){
     if(input.size()<(raw?1u:6u)||input.size()>inputLimit)bad();
     unsigned cmf=raw?120:input[0],flg=raw?1:input[1];
     if((cmf&15)!=8||(cmf>>4)>7||((cmf*256+flg)%31)||(flg&32))bad();
@@ -454,12 +454,16 @@ template<class Output> static void inflate_into(View input,std::size_t expected,
     }
     if(recover)return;
     if(pdf){
-        // Keep the exact RFC 1950 checksum position. Only a single PDF
-        // line ending is permitted after it, never another member.
+        // Keep the actual RFC 1950 checksum position. Some PDF writers
+        // emit a complete last ASCII85 group with zero-filled low bytes.
+        // Accept only this alignment or a single line ending, never a
+        // second member. Validate Adler-32 over the exact member below.
         auto end=6+(r.p+7)/8;
         if(end>input.size())bad();
         auto tail=input.subspan(end);
-        if(!tail.empty()&&!(tail.size()==1&&(tail[0]==10||tail[0]==13))&&
+        bool padded=ascii85 && input.size()%4==0 && tail.size()<=3 &&
+            std::all_of(tail.begin(),tail.end(),[](auto c){return c==0;});
+        if(!padded&&!tail.empty()&&!(tail.size()==1&&(tail[0]==10||tail[0]==13))&&
            !(tail.size()==2&&tail[0]==13&&tail[1]==10))bad();
     }
     if(raw&&rawEnd){
@@ -895,10 +899,11 @@ Bytes inflate_zlib_bounded(View input,std::size_t limit){
     inflate_into(input,limit,false,out,false,false,true);
     return out;
 }
-Bytes inflate_pdf_stream(View input,std::size_t limit){
+Bytes inflate_pdf_stream(View input,std::size_t limit,bool ascii85){
     if(limit>pack::limit)bad();
     Bytes out;
-    inflate_into(input,limit,false,out,false,true,true,true);
+    inflate_into(input,limit,false,out,false,true,true,true,
+                 pack::limit+pack::limit/4+65536,nullptr,ascii85);
     return out;
 }
 Bytes inflate_zlib_prefix(View input,std::size_t limit){return inflate(input,limit,true);}

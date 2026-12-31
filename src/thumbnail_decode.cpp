@@ -671,8 +671,9 @@ Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned worke
 }
 } // namespace
 DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,
-    ThumbnailCancellation cancellation,ThumbnailAdmission* host,Image* reusableJxl){
-    if(reusableJxl)*reusableJxl={};
+    ThumbnailCancellation cancellation,ThumbnailAdmission* host,Image* reusableSource,AnimationRows* reusableRows){
+    if(reusableRows)*reusableRows={};
+    if(reusableSource)*reusableSource={};
     cancellation.check();
     if(!requested_edge)invalid("Thumbnail requested edge is zero");
     if(!limits.output_edge||limits.output_edge>1024||!limits.source_axis||limits.source_axis>65536||
@@ -704,11 +705,15 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         return !decode_policy.scalar&&info.orientation==1&&count>=131072&&count<=(8u<<20)&&
                std::max(info.source_width,info.source_height)>edge;
     };
-    auto reduce_poster=[&](const AnimationRows& packed)->DecodedThumbnail{
+    auto reduce_poster=[&](AnimationRows& packed)->DecodedThumbnail{
         ThumbnailRows rows(packed.width(),packed.height(),edge,limits,cancellation);
         rows.poster(packed);
         info.decoded_width=packed.width();info.decoded_height=packed.height();
-        return {rows.finish(),info};
+        auto bitmap=rows.finish();
+        if(reusableRows&&packed.storage()<=(4u<<20)&&
+           bytes.size()+packed.storage()+bitmap.pixels.capacity()<=(16u<<20))
+            *reusableRows=std::move(packed);
+        return {std::move(bitmap),info};
     };
     if(starts(bytes,{'P','K',3,4})){
         layers::Archive zip{TiffInput(bytes)};
@@ -776,13 +781,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         cancellation.check();
         // A later edge may need a different embedded preview. Only retain
         // a complete still with no alternate representation, at most 12 MiB.
-        if(reusableJxl&&!preview&&!j.animated&&!j.previewW&&!j.previewH&&
+        if(reusableSource&&!preview&&!j.animated&&!j.previewW&&!j.previewH&&
            !bandRows&&!image.pixels.empty()&&image.pixels.capacity()<=(12u<<20)&&
            std::max(image.width,image.height)>edge){
             info.decoded_width=image.width;info.decoded_height=image.height;
             auto bitmap=make_thumbnail(image,edge,1,limits,cancellation);
             if(bytes.size()+image.pixels.capacity()+bitmap.pixels.capacity()<=(16u<<20))
-                *reusableJxl=std::move(image);
+                *reusableSource=std::move(image);
             return {std::move(bitmap),info};
         }
         if(!gray.empty()){
@@ -1245,6 +1250,18 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     cancellation.check();
     if(bandRows)return {bandRows->finish(),info};
     info.decoded_width=image.width;info.decoded_height=image.height;
+    // Only these paths return the whole original display surface for
+    // every edge. A preview, scaled decode or recovered frame may differ
+    // between requests. Keep straight colour even at native size.
+    if(reusableSource&&info.orientation==1&&image.width==info.source_width&&
+       image.height==info.source_height&&image.pixels.capacity()<=(4u<<20)&&
+       (info.path=="webp-first-frame"||info.path=="apng-default-bounded"||
+        info.path=="png-default-image"||info.path=="gif-first-frame")){
+        auto bitmap=make_thumbnail(image,edge,1,limits,cancellation);
+        if(bytes.size()+image.pixels.capacity()+bitmap.pixels.capacity()<=(16u<<20))
+            *reusableSource=std::move(image);
+        return {std::move(bitmap),info};
+    }
     return {finish_thumbnail(std::move(image),edge,info.orientation,limits,cancellation),info};
 }
 // Seekable camera streams need only the index and the selected picture.

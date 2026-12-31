@@ -299,18 +299,15 @@ void GifPlayback::present(std::size_t i){
                         std::size_t dirtyEnd=stop;
                         while(dirtyEnd-x>=512&&!std::memcmp(in+dirtyEnd-512,old+dirtyEnd-512,512))
                             dirtyEnd-=512;
-                        // Test four groups at once. Skip common prefixes
-                        // and suffixes of each dirty region in units of
-                        // sixteen indices, keeping adjacent spans together.
+                        // One reduction per 64 indices. Repainting unchanged
+                        // neighbours within a dirty block is exact because
+                        // both palettes match and the frame is opaque.
                         for(;x+64<=dirtyEnd;x+=64){
                             auto a=vld1q_u8_x4(old+x),b=vld1q_u8_x4(in+x);
                             auto diff=veorq_u8(a.val[0],b.val[0]);
                             for(unsigned k=1;k<4;++k)diff=vorrq_u8(diff,veorq_u8(a.val[k],b.val[k]));
-                            if(!vmaxvq_u8(diff)){flush(x);continue;}
-                            for(unsigned k=0;k<4;++k){
-                                if(vminvq_u8(vceqq_u8(a.val[k],b.val[k]))==255)flush(x+16*k);
-                                else if(first==stop)first=x+16*k;
-                            }
+                            if(!vmaxvq_u8(diff))flush(x);
+                            else if(first==stop)first=x;
                         }
                         // The suffix is unchanged, but dirty spans must
                         // still end at the last compared index.

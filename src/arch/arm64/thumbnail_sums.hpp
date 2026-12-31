@@ -4,12 +4,31 @@
 #include "../../decode_policy.hpp"
 
 namespace cpv::pixel_ops {
+#ifdef __APPLE__
+// Coalesce an exactly constant vertical footprint. Compare all bytes,
+// including hidden colour and alpha. Preserve the total integer weight,
+// even across fractional box boundaries. Neither edge needs rounding.
+template<unsigned Channels>
+inline void merge_vertical_run(const std::uint8_t* src,std::size_t stride,unsigned width,
+        unsigned& end,unsigned& top,unsigned scale) noexcept {
+    if(end<3||stride!=std::size_t(width)*Channels||end>256)return;
+    const auto merged=top+(end-1)*scale;
+    if(merged<=65535&&!std::memcmp(src,src+stride,end*stride)){
+        top=merged;
+        end=1;
+    }
+}
+#endif
 // Keep BGRA interleaved throughout. Each 16-byte load supplies four
 // columns. AND detects any non-opaque alpha while those bytes are hot.
 // No intermediate rounding, including at shared fractional boundaries.
 template<bool CheckAlpha>
 inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned width,
                           unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
+#ifdef __APPLE__
+    merge_vertical_run<4>(src,stride,width,end,top,scale);
+#endif
+
     auto all=vdupq_n_u8(255);
     unsigned x=0;
     auto store=[&](unsigned* dst,uint8x8_t a,uint8x8_t b,uint16x8_t sum){
@@ -76,6 +95,10 @@ inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned wi
 // before weighting. Alpha alone uses the same weights as opaque colour.
 inline void vertical_alpha(const std::uint8_t* src,std::size_t stride,unsigned width,
                            unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
+#ifdef __APPLE__
+    merge_vertical_run<4>(src,stride,width,end,top,scale);
+#endif
+
     unsigned x=0;
 #ifdef __APPLE__
     // One contiguous cache line per scanline. Keep the interleaved layout
@@ -159,6 +182,10 @@ inline void vertical_sums(const std::uint8_t* src,std::size_t stride,unsigned wi
         vertical_bgra<false>(src,stride,width,end,top,bottom,scale,out);
         return;
     }
+
+#ifdef __APPLE__
+    if constexpr(Step==3)merge_vertical_run<3>(src,stride,width,end,top,scale);
+#endif
     auto load=[](const std::uint8_t* p){
         if constexpr(Step==3)return vld3_u8(p);
         else return vld4_u8(p);
