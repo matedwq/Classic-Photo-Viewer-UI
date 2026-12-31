@@ -81,3 +81,66 @@ std::vector<std::uint8_t> decode_pdf_lzw(std::span<const std::uint8_t> input,std
     return expand_lzw(input,limit,false,true,early);
 }
 }
+
+namespace cpv {
+std::vector<TiffLzwByte> sparse_tiff_lzw(std::span<const std::uint8_t> input,std::uint64_t expected){
+    auto bad=[](){throw std::runtime_error("Invalid or dense large TIFF strip");};
+    if(!expected||expected>(1ull<<31)||input.size()<3||input.size()>(8u<<20))bad();
+    // A phrase names an earlier byte interval. Its nonzero subset is a
+    // contiguous slice of the sparse output. Zero runs only advance the
+    // logical cursor, including when the next symbol grows a zero phrase.
+    struct Phrase {unsigned start,len,first,count;};
+    std::array<Phrase,4096> table;
+    std::vector<TiffLzwByte> out;
+    constexpr unsigned maxBytes=1u<<19;
+    auto append=[&](unsigned at,std::uint8_t value){
+        if(out.size()>=maxBytes)bad();
+        out.push_back({at,value});
+    };
+    unsigned pos=0,next=258,bits=9,used=0;
+    auto code=[&]{
+        if(pos+bits>input.size()*8)bad();
+        const auto i=pos/8;
+        const unsigned word=(unsigned(input[i])<<16)|(unsigned(input[i+1])<<8)|
+            (i+2<input.size()?input[i+2]:0);
+        const auto v=(word>>(24-bits-pos%8))&((1u<<bits)-1);
+        pos+=bits;
+        return v;
+    };
+    if(code()!=256)bad();
+    Phrase prev{};
+    for(;;){
+        auto c=code();
+        if(c==257){
+            if(used!=expected||(pos+7)/8!=input.size())bad();
+            return out;
+        }
+        if(c==256){next=258;bits=9;prev={};continue;}
+        if(c>next||(!prev.len&&c>=258)||used==expected)bad();
+        const auto start=used,first=unsigned(out.size());
+        if(c<256){
+            if(c)append(used,std::uint8_t(c));
+            ++used;
+        }else{
+            const auto part=c==next?prev:table[c];
+            if(part.len+unsigned(c==next)>expected-used)bad();
+            for(unsigned k=0;k<part.count;++k){
+                const auto byte=out[part.first+k];
+                append(used+(byte.offset-part.start),byte.value);
+            }
+            used+=part.len;
+            if(c==next){
+                if(out.size()>first&&out[first].offset==start)append(used,out[first].value);
+                ++used;
+            }
+        }
+        if(prev.len&&next<4096){
+            prev.len++;
+            prev.count+=first<out.size()&&out[first].offset==start;
+            table[next++]=prev;
+            if(bits<12&&next==(1u<<bits)-1)++bits;
+        }
+        prev={start,used-start,first,unsigned(out.size())-first};
+    }
+}
+}

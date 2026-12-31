@@ -1,6 +1,12 @@
 #include "pixel_ops.hpp"
 #if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
 #include <arm_acle.h>
+#elif defined(_M_ARM64) && defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 #include <cstring>
 #include "decode_policy.hpp"
@@ -26,10 +32,15 @@ std::uint32_t be32(View b,std::size_t p){
 }
 }
 std::uint32_t image_crc32(View b) noexcept{
-#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
-    // Apple silicon has the IEEE CRC instructions (not Castagnoli).
-    // memcpy permits arbitrary chunk alignment without aliasing violations.
-    if(!decode_policy.scalar){
+#if (defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)) || \
+    (defined(_M_ARM64) && defined(_MSC_VER) && !defined(__clang__))
+    // PNG uses the IEEE polynomial. CRC32 is optional on Windows ARM64.
+#ifdef _WIN32
+    static const bool available=IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE)!=FALSE;
+#else
+    constexpr bool available=true;
+#endif
+    if(available&&!decode_policy.scalar){
         std::uint32_t state=~0u;
         while(b.size()>=8){
             std::uint64_t word;
@@ -88,7 +99,15 @@ bool has_png_signature(View b) noexcept{
     constexpr std::array<std::uint8_t,8> sig{137,80,78,71,13,10,26,10};
     return b.size()>=8&&std::equal(sig.begin(),sig.end(),b.begin());
 }
+unsigned png_header_shift(View b){
+    if(b.size()<16||be32(b,12)!=0x43674249u)return 0;
+    const auto n=be32(b,8);
+    if((n!=0&&n!=4)||b.size()<45+n||be32(b,20+n)!=13||be32(b,24+n)!=0x49484452u||
+       image_crc32(b.subspan(12,4+n))!=be32(b,16+n))bad();
+    return n+12;
+}
 unsigned png_display_height(View b){
+    if(auto shift=png_header_shift(b))return be32(b,shift+20);
     const unsigned h=be32(b,20);
     if(h<=65536||b.size()<33||be32(b,8)!=13||be32(b,12)!=0x49484452u)return h;
     std::array<std::uint8_t,17> header;
@@ -204,7 +223,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     View cicp,iccp;
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
-    std::size_t p=8,w=0,h=0,channels=0,filterBpp=0;
+    const auto apple=png_header_shift(b);
+    if(apple&&(recover||defaultOnly||!frame.empty()))bad();
+    std::size_t p=8+apple,w=0,h=0,channels=0,filterBpp=0;
     unsigned depth=0,color=0,maximum=0,interlace=0;
     bool header=false,idat=false,closed=false,end=false,palette=false,transparent=false;
     std::array<unsigned,3> transparent_rgb{};
@@ -266,6 +287,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             w=be32(payload,0);h=recover?png_display_height(b):be32(payload,4);depth=payload[8];color=payload[9];
             interlace=payload[12];
             if(!w||!h||payload[10]||payload[11]||interlace>1)bad();
+            if(apple&&(depth!=8||interlace||(color!=2&&color!=6)))bad();
             switch(color){
             case 0:channels=1;if(depth!=1&&depth!=2&&depth!=4&&depth!=8&&depth!=16)bad();break;
             case 2:channels=3;if(depth!=8&&depth!=16)bad();break;
@@ -360,10 +382,10 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     // rows in order and finishes before any pixels escape.
     bool pipeline=false;
 #if defined(__APPLE__) && defined(CPV_ARM64) && defined(CPV_PIXEL_OPS)
-    pipeline=!sink&&!edge&&!interlace&&!recover&&depth==8&&
+    pipeline=!apple&&!sink&&!edge&&!interlace&&!recover&&depth==8&&
         (color==2||color==6)&&expected>=(8u<<20)&&passes[0].row<65536;
 #endif
-    const bool streaming=sink||large||expected>pack::limit||pipeline||
+    const bool streaming=apple||sink||large||expected>pack::limit||pipeline||
         ((display||!frame.empty())&&!recover&&!interlace&&expected>=256*1024&&passes[0].row<1024*1024);
     Bytes filtered;
     if(!streaming){
@@ -406,7 +428,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       const auto& pass=passes[i];
       if(!pass.w||!pass.h)continue;
       const auto row=pass.row;
-      const bool native=direct&&depth==8&&!wide&&!transparent&&(color==2||color==6);
+      const bool native=direct&&!apple&&depth==8&&!wide&&!transparent&&(color==2||color==6);
       Bytes prev(row),current(row),line(edge||(sink&&!native)?w*4:0);
       // For the shell, average complete source cells with alpha weighting.
       // Only one row of output sums is live, even for a very tall diagram.
@@ -446,17 +468,15 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             ++y;return;
         }
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
-#if defined(__APPLE__)
         // A filter-free RGBA row already has the final samples. Retain
         // the BGRA result as predictor history, just like Sub below.
-        if(f==0&&!edge&&!native&&!wide&&!interlace&&depth==8&&color==6&&
+        if(f==0&&!apple&&!edge&&!native&&!wide&&!interlace&&depth==8&&color==6&&
            !decode_policy.scalar&&pixel_ops::features().neon){
             pixel_ops::convert(bytes.data()+1,sink?line.data():image.pixels.data()+row*y,w,pixel_ops::Op::swap_rb);
             if(sink)(*sink)(line);
             previousInImage=true;
             ++y;return;
         }
-#endif
         // Consecutive Sub rows only need the left pixel. Recover RGBA from
         // the stored BGRA row just once when a vertical filter follows.
         if(previousInImage&&f>=2)
@@ -469,7 +489,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         }else if(f==1){
 #ifdef CPV_PIXEL_OPS
 #ifdef CPV_ARM64
-            if(!edge&&!native&&!interlace&&!wide&&!transparent&&depth==8&&
+            if(!apple&&!edge&&!native&&!interlace&&!wide&&!transparent&&depth==8&&
                (color==2||color==6)&&pixel_ops::features().neon){
                 auto dst=sink?line.data():image.pixels.data()+4*w*y;
                 // The sink borrows an owned line. It is still available
@@ -508,7 +528,24 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             return (unsigned(current[bit/8])>>(8-depth-bit%8))&maximum;
         };
 
-        if(interlace&&!recover&&!wide&&!transparent&&depth==8&&(color==6||color==2)){
+        if(apple){
+            // Filter history stays in associated BGR(A). Only convert the
+            // output to straight BGRA, before colour management and resize.
+            auto* dst=edge||sink?line.data():image.pixels.data()+4*y*w;
+            for(std::size_t x=0;x<w;++x,dst+=4){
+                const auto* src=current.data()+channels*x;
+                const unsigned a=color==6?src[3]:255;
+                for(unsigned c=0;c<3;++c){
+                    if(src[c]>a)bad();
+                    dst[c]=std::uint8_t(a?(src[c]*255u+a/2)/a:0);
+                }
+                dst[3]=std::uint8_t(color==2&&transparent&&src[2]==transparent_rgb[0]&&
+                                    src[1]==transparent_rgb[1]&&src[0]==transparent_rgb[2]?0:a);
+#ifdef CPV_PIXEL_OPS
+                if(wide)converter->store(dst,dst[2],dst[1],dst[0],dst[3]);
+#endif
+            }
+        }else if(interlace&&!recover&&!wide&&!transparent&&depth==8&&(color==6||color==2)){
             // Adam7 pass rows need only a scatter and component permutation.
             auto base=image.pixels.data()+4*((pass.y+y*pass.dy)*w+pass.x);
             for(std::size_t x=0;x<pass.w;++x){
@@ -604,7 +641,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         ++y;
         prev.swap(current);
       };
-      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline,reuseRow?&repeated:nullptr,workspace);
+      if(streaming)deflate::inflate_zlib_rows(stream,row+1,pass.h,consume,native||pipeline,reuseRow?&repeated:nullptr,workspace,apple!=0);
       else while(y<pass.h){
           consume(View(filtered).subspan(offset,row+1));
           if(!interlace&&recover&&image.height!=h)return image;

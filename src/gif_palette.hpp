@@ -48,7 +48,6 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
                 auto flat=vreinterpretq_u8_u32(vdupq_n_u32(colour));
                 // Long flat regions are common in indexed animations. Reuse
                 // the lookup for another 16 indices only after checking all.
-#ifdef __APPLE__
                 // Test 64 consecutive indices with one horizontal reduction.
                 // Keep short runs serial to avoid scheduling a worker per row.
                 const auto target=vdupq_n_u8(src[0]);
@@ -61,7 +60,6 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
                     for(unsigned k=0;k<256;k+=16)vst1q_u8(dst+k,flat);
                     n-=64;src+=64;dst+=256;
                 }
-#endif
                 while(n>=24){
                     const auto same=vceqq_u8(vld1q_u8(src+8),vdupq_n_u8(src[0]));
                     if(vminvq_u8(same)!=255)break;
@@ -87,7 +85,7 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
     for(std::size_t i=0;i<n;++i)std::memcpy(dst+i*4,&p[src[i]],4);
 }
 
-#if defined(__APPLE__) && defined(CPV_ARM64)
+#ifdef CPV_ARM64
 // Append a verified, display-order surface in a single pass. An unshared
 // new destination needs no full clear before every byte is overwritten.
 inline bool append_rows(std::span<const std::uint8_t> indices,std::vector<std::uint8_t>& pixels,

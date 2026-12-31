@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.1/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.1/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.1/ClassicPhotoViewer-1.7.1-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.2/ClassicPhotoViewer-1.7.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -66,7 +66,9 @@ The [format registry](src/format_registry.hpp) lists **259 extensions** for open
 | BPG and FLIF | `.bpg` `.flif` |
 | AV1 key frames in supported streams | `.av1` `.obu` `.ivf` |
 
-The viewer reads supported predictive lossless JPEG (SOF3) images and additional TIFF layouts, including legacy ZIP, planar YCbCr, straight RGBA JPEG strips and selected old-style JPEG scans. A damaged JPEG can display its intact rows. Unsupported layouts or missing image data can still prevent a full view.
+JPEG support includes predictive lossless JPEG (SOF3). The viewer can show intact rows from damaged files. Apple CgBI PNG support covers non-interlaced 8-bit BGR and premultiplied BGRA images.
+
+TIFF support includes strips and tiles, legacy ZIP, planar YCbCr, selected SGILog LogLuv and ThunderScan images, straight RGBA JPEG strips and selected old-style JPEG scans. Large, mostly empty single-strip LZW images can open as an overview with native-resolution detail on zoom. A broken fax scan may show gaps where lines could not be recovered.
 
 AVCI and AVCS support covers 8-bit 4:2:0 pictures with one independent IDR slice, CAVLC or PCM, square pixels and default scaling matrices. The viewer checks the crop, colour information and frame timing. Files using CABAC, inter prediction or interlacing are unsupported.
 
@@ -203,4 +205,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.1_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage76-1.7.1/docs/STAGE_76.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage77-1.7.2/docs/STAGE_77.md) · [License](LICENSE)

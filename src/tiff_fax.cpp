@@ -241,9 +241,10 @@ struct Bits{
         while(!bit())if(++n>65536)bad();
         if(n<11)bad();
     }
-    void eol(bool aligned){
+    void eol(bool aligned,bool byteFill=false){
         unsigned n=0;
-        while(!bit()){if(++n>18)bad();}
+        // A few T.4 writers append a whole additional fill byte.
+        while(!bit()){if(++n>(byteFill?26u:18u))bad();}
         if(n<11||(!aligned&&n!=11)||(aligned&&pos%8))bad();
     }
 };
@@ -310,7 +311,7 @@ Command command(Bits& b){
     // Extension/uncompressed mode and EOL inside a row are unsupported.
     bad();
 }
-void two(Bits& b,std::span<std::uint8_t> row,unsigned width,const std::vector<unsigned>& ref){
+void two(Bits& b,std::span<std::uint8_t> row,unsigned width,const std::vector<unsigned>& ref,bool allowEmptyPair=false){
     unsigned x=0;bool color=false,initial=true;
     for(unsigned steps=0;x<width;++steps){
         if(steps>2*width+8)bad();
@@ -325,7 +326,8 @@ void two(Bits& b,std::span<std::uint8_t> row,unsigned width,const std::vector<un
             paint(row,x,b2,color);x=b2;
         }else if(c.mode==Mode::horizontal){
             auto a=run(b,color,width-x),n=run(b,!color,width-x-a);
-            if(!a&&!n)bad();
+            // The step cap still applies to redundant horizontal pairs.
+            if(!a&&!n&&!allowEmptyPair)bad();
             paint(row,x,x+a,color);paint(row,x+a,x+a+n,!color);x+=a+n;
         }else{
             auto a=static_cast<int>(b1)+c.delta;
@@ -376,7 +378,7 @@ void decode_sff_line(std::span<const std::uint8_t> data,unsigned width,std::span
     if(bits.remaining()>=8)bad();
 }
 static std::vector<std::uint8_t> faxRows(std::span<const std::uint8_t> data,
-    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf,bool nitf){
+    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf,bool nitf,bool missingFirst=false,unsigned* complete=nullptr,bool packed=false){
     if(data.empty()||data.size()>256u*1024u*1024u||!width||width>262144||!rows||
        std::uint64_t(width)*rows>128u*1024u*1024u||(fill!=1&&fill!=2)||
        (compression!=2&&compression!=3&&compression!=4)||
@@ -385,26 +387,41 @@ static std::vector<std::uint8_t> faxRows(std::span<const std::uint8_t> data,
     std::vector<std::uint8_t> result(stride*rows);
     Bits b{data,fill==2};std::vector<unsigned> ref;
     for(unsigned y=0;y<rows;++y){
-        auto row=std::span(result).subspan(std::size_t(y)*stride,stride);
-        bool isOne=compression==2;
-        if(compression==3){
-            if(nitf)b.nitfSync();else b.eol((options&4)!=0);
-            isOne=!(options&1)||b.bit()!=0;
-            if(y==0&&!isOne)bad();
-        }
-        if(isOne)one(b,row,width);else two(b,row,width,ref);
-        if(compression==2)b.align();
-        if(compression==4||(compression==3&&(options&1))){
-            ref.clear();bool prev=false;
-            for(unsigned x=0;x<width;++x){
-                bool v=(row[x/8]&(128u>>(x%8)))!=0;
-                if(v!=prev){ref.push_back(x);prev=v;}
+        try{
+            auto row=std::span(result).subspan(std::size_t(y)*stride,stride);
+            bool isOne=compression==2;
+            if(compression==3){
+                if(nitf)b.nitfSync();
+                else if(y||!missingFirst)b.eol((options&4)!=0,!pdf&&(options&4));
+                isOne=!(options&1)||b.bit()!=0;
+                if(y==0&&!isOne)bad();
             }
+            if(isOne)one(b,row,width);else two(b,row,width,ref,!pdf&&!nitf&&compression==4);
+            if(compression==2&&!packed)b.align();
+            if(compression==4||(compression==3&&(options&1))){
+                ref.clear();bool prev=false;
+                for(unsigned x=0;x<width;++x){
+                    bool v=(row[x/8]&(128u>>(x%8)))!=0;
+                    if(v!=prev){ref.push_back(x);prev=v;}
+                }
+            }
+        }catch(const std::runtime_error&){
+            // Only the display recovery entry point may publish a prefix.
+            // Do not use the damaged reference row for another 2D line.
+            if(!complete||!y)throw;
+            *complete=y;
+            result.resize(y*stride);
+            return result;
         }
     }
-    if(compression==2){if(b.remaining())bad();}
+    if(compression==2){if(packed?!b.padding():bool(b.remaining()))bad();}
     else if(!b.padding()){
         if(compression==4){b.eol(false);b.eol(false);}
+        else if(!pdf&&!nitf&&options==4&&b.remaining()>=72&&b.remaining()<=87){
+            // RTC is often six unpadded EOLs after an aligned raster.
+            b.nitfSync();
+            for(unsigned j=1;j<6;++j)b.eol(false);
+        }
         else for(unsigned i=0;i<6;++i){
             if(nitf)b.nitfSync();else b.eol((options&4)!=0);
             if((options&1)&&!b.bit())bad();
@@ -425,6 +442,14 @@ static std::vector<std::uint8_t> faxRows(std::span<const std::uint8_t> data,
 }
 std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
     unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf){
+    if(!pdf&&compression==3&&options==4&&fill==1&&rows>1&&data.size()>1&&data[0]){
+        // Distinguish a missing initial EOL from a mislabeled modified
+        // Huffman strip. Neither path may return an incomplete row.
+        try{return faxRows(data,width,rows,3,options,fill,false,false,true);}
+        catch(const std::runtime_error&){}
+        try{return faxRows(data,width,rows,2,0,fill,false,false);}
+        catch(const std::runtime_error&){return faxRows(data,width,rows,2,0,fill,false,false,false,nullptr,true);}
+    }
     return faxRows(data,width,rows,compression,options,fill,pdf,false);
 }
 std::vector<std::uint8_t> decode_nitf_t4(std::span<const std::uint8_t> data,
@@ -523,5 +548,43 @@ std::vector<std::uint8_t> decode_pdf_t4(std::span<const std::uint8_t> data,unsig
         if(!bits.padding())bad();
     }
     return output;
+}
+}
+
+namespace cpv {
+std::vector<std::uint8_t> recover_tiff_fax(std::span<const std::uint8_t> src,unsigned width,unsigned& rows,
+                                               unsigned compression,unsigned options,unsigned fill,
+                                               std::vector<unsigned>& missing){
+    if(src.empty()||(compression!=3&&compression!=4))bad();
+    const bool trailing=compression==3&&options==4&&fill==1&&src[0];
+    // An aligned one-dimensional T.4 page may have one trailing EOL per
+    // row. Require all boundaries, including the final one. Never use this
+    // resynchronisation for rows which depend on a reference line.
+    if(trailing&&width&&width<=262144&&rows&&std::uint64_t(width)*rows<=(128u<<20)&&
+       src.size()<=(64u<<20)&&src.size()>=2ull*rows){
+        const auto stride=(width+7u)/8;
+        std::vector<std::uint8_t> decoded(std::size_t(rows)*stride);
+        std::size_t start=0;
+        unsigned y=0;
+        for(std::size_t i=1;i<src.size()&&y<rows;++i){
+            if(src[i-1]||src[i]!=1)continue;
+            Bits line{src.subspan(start,i+1-start),false};
+            auto row=std::span(decoded).subspan(y*stride,stride);
+            try{
+                one(line,row,width,true);
+                line.eol(true,true);
+                if(line.remaining())bad();
+            }catch(const std::runtime_error&){missing.push_back(y);}
+            ++y;
+            start=i+1;
+        }
+        if(y==rows&&start==src.size()&&missing.size()<rows)return decoded;
+        missing.clear();
+    }
+    unsigned complete=0;
+    auto result=faxRows(src,width,rows,compression,options,fill,false,false,trailing,&complete);
+    if(!complete)bad();
+    rows=complete;
+    return result;
 }
 }

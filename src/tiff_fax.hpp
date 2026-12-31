@@ -20,3 +20,9 @@ std::vector<std::uint8_t> read_g3(std::span<const std::uint8_t>,unsigned&,unsign
 namespace cpv {
 std::vector<std::uint8_t> decode_pdf_t4(std::span<const std::uint8_t>,unsigned,unsigned,bool,bool,bool);
 }
+
+namespace cpv {
+std::vector<std::uint8_t> recover_tiff_fax(std::span<const std::uint8_t> src,unsigned width,unsigned& rows,
+                                               unsigned compression,unsigned options,unsigned fill,
+                                               std::vector<unsigned>& missing);
+}

@@ -330,7 +330,7 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq,con
                     a[j]=val*mul*weight[j];
                 }
             }
-            if(!subsampled&&active[1]){
+            if(!subsampled&&active[1]&&(!direct||block.type||block.cx||block.cb)){
                 if(direct&&!block.type&&!decode_policy.scalar){
                     if(!active[0])coeff[0].assign(64,0);
                     if(!active[2])coeff[2].assign(64,0);
@@ -386,11 +386,13 @@ Image vardct(const Frame& f,const JxlInfo& info,Bits& global,const Pixel& dq,con
     if(bands){
         // Readers join before the next row reuses the same allocation.
         // Entropy state and all AC passes still belong to the full group.
-        for(unsigned gy=0;gy<f.gy;++gy){
+        const auto step=std::min(2u,8192u/f.w);
+        require(step!=0,"JPEG XL band width");
+        for(unsigned gy=0;gy<f.gy;gy+=step){
             bandTop=gy*256;
-            raster.height=std::min(256u,f.h-bandTop);
+            raster.height=std::min(256u*step,f.h-bandTop);
             raster.pixels.resize(size_t(f.w)*raster.height*4);
-            heif_parallel_for(gy*f.gx,(gy+1)*f.gx,4,drawGroup);
+            heif_parallel_for(gy*f.gx,std::min(gy+step,f.gy)*f.gx,4,drawGroup);
             (*bands)(raster,f.h);
         }
         return {};

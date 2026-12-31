@@ -8,6 +8,8 @@ std::uint32_t image_crc32(std::span<const std::uint8_t> data) noexcept;
 // All legal static PNG color types/depths, including Adam7, straight BGRA8 output.
 // 16-bit samples are rounded to 8-bit; transparency compared at source depth.
 bool has_png_signature(std::span<const std::uint8_t> bytes) noexcept;
+// Offset added to IHDR fields for an Apple CgBI header, zero otherwise.
+unsigned png_header_shift(std::span<const std::uint8_t> bytes);
 // For an invalid height only accept a correction authenticated by the IHDR CRC.
 unsigned png_display_height(std::span<const std::uint8_t> bytes);
 // Recovered images contain complete rows, or complete Adam7 scanlines.

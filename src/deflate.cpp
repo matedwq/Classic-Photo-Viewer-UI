@@ -607,7 +607,7 @@ struct RowFlight {
 };
 #endif
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
-                       [[maybe_unused]] bool allowWorker,bool* identicalToPrevious,Bytes* workspace){
+                       [[maybe_unused]] bool allowWorker,bool* identicalToPrevious,Bytes* workspace,bool raw){
     if(identicalToPrevious)*identicalToPrevious=false;
     if(!stride||stride>1024*1024||!rows||rows>513u*1024*1024/stride||!row)bad();
     struct Sink{
@@ -865,11 +865,16 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
 #endif
             return ((b%65521)<<16)|(a%65521);
         }
-    } sink{row,stride,stride*rows,allowWorker,identicalToPrevious,workspace};
-    inflate_into(input,stride*rows,false,sink);
+    } sink{row,stride,stride*rows,allowWorker&&!raw,identicalToPrevious,workspace};
+    // CgBI has a raw RFC 1951 stream. It has no Adler trailer to drain
+    // the async worker, so emit synchronously with the same size checks.
+    inflate_into(input,stride*rows,false,sink,raw);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
 Bytes inflate_medical(View input,std::size_t limit,std::size_t& consumed){
+    return inflate_raw_member(input,limit,consumed);
+}
+Bytes inflate_raw_member(View input,std::size_t limit,std::size_t& consumed){
     if(limit>pack::limit)bad();
     Bytes out;
     // Most scans expand by less than 2x. Avoid repeatedly reallocating
