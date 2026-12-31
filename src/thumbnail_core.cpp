@@ -83,6 +83,17 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
     if(bytes>4ULL*1024*1024||bytes>std::numeric_limits<std::size_t>::max())
         fail(ThumbnailFailure::budget,"Thumbnail output byte limit");
     if(orientation==1&&size.width==w&&size.height==h){
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        // Quick Look keeps the straight original for later sizes. Write
+        // the associated copy directly, even for transparent APNG posters.
+        if(!owned&&!decode_policy.scalar&&!cancellation.requested&&count>=4096){
+            ThumbnailBitmap out{w,h,{},false};
+            out.pixels.resize(count*4);
+            pixel_ops::convert(source.pixels.data(),out.pixels.data(),count,pixel_ops::Op::premultiply);
+            out.has_alpha=has_transparency(source);
+            return out;
+        }
+#endif
         const bool alpha=has_transparency(source);
         ThumbnailBitmap out{w,h,{},alpha};
         if(owned)out.pixels=std::move(owned->pixels);
@@ -105,10 +116,11 @@ static ThumbnailBitmap resize_thumbnail(const Image& source,std::uint32_t edge,u
         auto append=[&]<bool alpha>(){
             rows.batch<4,alpha>(source.pixels,bytesPerRow,source.height);
         };
+        if(!rows.try_half(source.pixels)
 #ifdef CPV_ARM64
-        if(!rows.try_bgra(source.pixels))
+           &&!rows.try_bgra(source.pixels)
 #endif
-        {
+        ){
             if(has_transparency(source))append.template operator()<true>();
             else append.template operator()<false>();
         }

@@ -57,6 +57,9 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
     struct Phrase {std::uint32_t offset,length;};
     std::array<Phrase,4096> phrases;
     Phrase previous{};
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    const bool pairs=!decode_policy.scalar&&minimum<=8&&expected>=256;
+#endif
     out.resize(expected);
     std::size_t written=0;
     // Nine to twelve bits always fit, even at bit seven. Read the
@@ -87,6 +90,35 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
             if(readCode(width-1)==eoi)return out;
             bad();
         }
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        // Two complete phrases from a stable dictionary. Read both
+        // addresses before touching the output. Clear, EOI, the pending
+        // entry and a code-width change always use the general decoder.
+        if(pairs&&previous.length&&next+1<(1u<<width)&&expected-written>=32&&remaining()>=32){
+            std::uint32_t word;
+            std::memcpy(&word,bytes.data()+(cursor>>3),4);
+            word>>=cursor&7;
+            const auto mask=(1u<<width)-1;
+            auto i=word&mask,j=(word>>width)&mask;
+            if(std::max(i,j)<next&&(i^clear)>1&&(j^clear)>1){
+                const auto a=i<clear?Phrase{0,1}:phrases[i];
+                const auto b=j<clear?Phrase{0,1}:phrases[j];
+                if(std::max(a.length,b.length)<=16){
+                    const auto first=i<clear?vdupq_n_u8(std::uint8_t(i)):vld1q_u8(out.data()+a.offset);
+                    const auto second=j<clear?vdupq_n_u8(std::uint8_t(j)):vld1q_u8(out.data()+b.offset);
+                    vst1q_u8(out.data()+written,first);
+                    vst1q_u8(out.data()+written+a.length,second);
+                    phrases[next++]={previous.offset,previous.length+1};
+                    phrases[next++]={unsigned(written),a.length+1};
+                    previous={unsigned(written)+a.length,b.length};
+                    written+=a.length+b.length;
+                    cursor+=2*width;
+                    if(next==(1u<<width)&&width<12)++width;
+                    continue;
+                }
+            }
+        }
+#endif
         const unsigned in=code();
         if(in==clear){next=eoi+1;width=minimum+1;previous={};continue;}
         if(in==eoi){if(written!=expected)bad();return out;}
@@ -249,7 +281,7 @@ GifFrame expand_gif_rectangle(const GifFrame& frame){
     f.stream.reset();
     return f;
 }
-static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool indexedPoster=false){
+static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool indexedPoster=false,bool posterPrefix=false){
     // Parse in file order. Independent LZW streams can expand concurrently,
     // but palette changes, disposal and presentation remain ordered.
     struct Job { std::size_t index; Bytes data; unsigned minimum,flags; bool indexed; };
@@ -262,7 +294,7 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
         // without allocating another BGRA image on each transition.
         bool expandAll=false;
 #if defined(__APPLE__) && defined(CPV_ARM64)
-        expandAll=viewer&&final&&jobs.size()>=3&&jobs.size()==g.frames.size()&&
+        expandAll=viewer&&final&&jobs.size()>=3&&jobs.size()<=12&&jobs.size()==g.frames.size()&&
             pendingPixels<=6u*1024*1024&&!decode_policy.scalar&&
             std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
                 return !f.x&&!f.y&&!f.transparent_index&&
@@ -391,9 +423,23 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
         jobs.push_back({g.frames.size(),std::move(compressed),min,flags,indexed});
         retained+=cost;g.frames.push_back(std::move(f));
         pendingPixels+=count;
+        if(posterPrefix){
+            if(!c.done())bad();
+            g.width=width;g.height=height;
+            flush(true);
+            return;
+        }
         if(!batch){
             try{flush();}catch(...){g.frames.pop_back();throw;}
-        }else if(jobs.size()==12||pendingBytes>=8u<<20||pendingPixels>=8u<<20){
+        }else if(
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                  // Small deltas share one dispatch. Keep the byte and
+                  // pixel ceilings separate from this scheduling limit.
+                  jobs.size()>=(viewer&&!decode_policy.scalar?36u:12u)||
+#else
+                  jobs.size()==12||
+#endif
+                  pendingBytes>=8u<<20||pendingPixels>=8u<<20){
             flush(c.b.size()-c.p==1&&c.b[c.p]==0x3b);
         }
         g.width=width;g.height=height;
@@ -401,8 +447,8 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
     bad();
 }
 
-Gif decode_indexed_poster(View bytes){
-    Gif g;parse_gif(bytes,g,true,false,true);return g;
+Gif decode_gif_poster_prefix(View bytes,bool indexed){
+    Gif g;parse_gif(bytes,g,true,false,indexed,true);return g;
 }
 Gif decode_gif(View bytes){
     Gif g;parse_gif(bytes,g);return g;
