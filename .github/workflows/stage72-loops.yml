@@ -1,3 +1,4 @@
+# Bound memory for repeated clipped EMF and WMF text on large pages.
 # Verify the 1.6.7 codecs against retained public inputs.
 name: Stage 72 complete GIF, animated WebP and APNG loops
 on:

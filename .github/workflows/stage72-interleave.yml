@@ -1,3 +1,4 @@
+# Bound memory for repeated clipped EMF and WMF text on large pages.
 name: Stage 72 alternate native timing workers per input
 on:
   push:

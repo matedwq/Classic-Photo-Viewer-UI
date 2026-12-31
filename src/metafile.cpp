@@ -254,7 +254,13 @@ struct Reader {
             if(flags&2)add(area+" fill='"+dc.background+"'/>");
             if(flags&4){
                 auto id="textClip"+std::to_string(count);
-                add("<defs><clipPath id='"+id+"'>"+area+"/></clipPath></defs><g clip-path='url(#"+id+")'>");
+                // Emit four corners, with no repeated arc endpoints. A
+                // rectangular clip can then stay in sample coordinates
+                // instead of charging a full-page mask for each label.
+                auto rectPath="M"+pair(coord(0),coord(1))+"H"+num(coord(2))+
+                              "V"+num(coord(3))+"H"+num(coord(0))+"Z";
+                add("<defs><clipPath id='"+id+"'><path d='"+rectPath+"' transform='"+
+                    dc.matrix().svg()+"'/></clipPath></defs><g clip-path='url(#"+id+")'>");
             }
         }
         label(b,n,wide,u,v);

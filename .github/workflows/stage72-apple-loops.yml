@@ -1,3 +1,4 @@
+# Bound memory for repeated clipped EMF and WMF text on large pages.
 # Qualify vector, MNG, JNG, raster and animation changes and matching shipping kits.
 name: Stage 72 real animation loops on Apple silicon
 on:

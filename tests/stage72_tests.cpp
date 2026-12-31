@@ -121,6 +121,18 @@ void cad(){
     auto im=parse_scene(e).prepare(0,0,&page);
     check(page&&page->markup.find("\xd0\x81\xd0\x90")!=std::string::npos&&page->markup.find("<path")!=std::string::npos,"SmallTextOut and PolyDraw");
     check(at(im,9,10,2)==255&&at(im,9,10,3)>=63&&at(im,9,10,3)<=65,"EMF associated alpha");
+    // Large prints may contain hundreds of independent ETO_CLIPPED runs.
+    // A per-run bitmap mask would exhaust the work budget on this page.
+    Bytes print(e.begin(),e.begin()+88);le(print,16,1199);le(print,20,1199);
+    Bytes clipped(80);le(clipped,0,84);le(clipped,4,80);le(clipped,36,30);le(clipped,40,46);
+    le(clipped,44,1);le(clipped,48,76);le(clipped,52,4);le(clipped,64,600);le(clipped,68,800);
+    le(clipped,76,65);
+    for(unsigned i=0;i<48;++i){le(clipped,36,30+i*14);add(print,clipped);}
+    for(unsigned p:{14,20,0,0,20})word(print,p);
+    le(print,48,unsigned(print.size()));
+    auto large=decode_image(print);
+    check(large.width==1200&&large.height==1200,"Repeated EMF text clips");
+    for(unsigned y=0;y<70;++y)for(unsigned x=600;x<730;++x)check(!at(large,x,y,3),"EMF clip right edge");
     Bytes w(18);le(w,0,0x90001);le(w,4,0x300,2);
     auto wm=[&](unsigned op,Bytes p){word(w,3+unsigned(p.size()/2));word(w,op,2);add(w,p);};
     wm(0x20c,{64,0,64,0});
