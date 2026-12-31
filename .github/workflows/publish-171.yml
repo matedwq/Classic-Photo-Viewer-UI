@@ -1,0 +1,219 @@
+name: Publish verified 1.7.1 Stable
+on:
+  push:
+    branches: ['stage76-1.7.1']
+    paths: ['.github/workflows/publish-171.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-stable-171
+jobs:
+  publish:
+    if: github.repository == 'matedwq/Classic-Photo-Viewer-UI' && github.event.before == '533c7ff78abe351a856b756d15152a3617d7fa3d6666e9bf58582566cca42baf'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CPV_HEAD: bb65e9702de5a886456d6d9c871f29b7b3297df027523e14b2b8d56a36102045
+      CPV_DEV: 533c7ff78abe351a856b756d15152a3617d7fa3d6666e9bf58582566cca42baf
+      CPV_OLD: 1ae66a7eee5831ea47e6d13dd9dd32602d8ec5b6ac1f54e08481d739ea4ed9c4
+    steps:
+      - name: Reproduce and verify all three source packages against the tag
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$CPV_DEV"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$CPV_DEV"
+          git init --object-format=sha256 main
+          git -C main fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$CPV_HEAD"
+          git -C main checkout --detach FETCH_HEAD
+          test "$(git -C main rev-parse HEAD)" = "$CPV_HEAD"
+          python3 tools/port_sources.py dist
+          python3 tools/port_sources.py dist --target unified
+          cat > source-hashes.json <<'CPV_EOF'
+          {
+            "ClassicPhotoViewer-1.7.1-Windows-ARM64-source.zip": "011bcdf4176eefa4538d8f624f81896072fe5c02bae944fc2d2b8ff38cd95a42",
+            "ClassicPhotoViewer-1.7.1-Windows-x64-AMD64-source.zip": "9ee6112dd7d4f27d83bcd8f2c5bca2e191c25125f3fc9d8881a517fd5bfcea5d",
+            "ClassicPhotoViewer-1.7.1-macOS-Apple-silicon-arm64-source.zip": "7f0ec79a2d3c94ebf632d88e264a85d2b47d72a2ffb3203fcadc7f0503c0e2c0",
+            "main": "e122e256bbd790d6fe666478d053a7c72e7ae6e0690249990f7bb66e48518563"
+          }
+          CPV_EOF
+          cat > gate.py <<'CPV_EOF'
+          from pathlib import Path
+          import hashlib,json,zipfile
+          out=Path('qualified') if __name__!='__main__' else Path('dist')
+          def file_hash(items):
+              h=hashlib.sha256()
+              for name,data in sorted(items):
+                  h.update(name.encode('utf8')+b'\0'+hashlib.sha256(data).digest())
+              return h.hexdigest()
+          def tree_hash(path):
+              return file_hash([(p.relative_to(path).as_posix(),p.read_bytes()) for p in path.rglob('*') if p.is_file() and p.relative_to(path).parts[0] in ('src','ports','tools','CMakeLists.txt')])
+          def source_hash(path):
+              with zipfile.ZipFile(path) as z:
+                  return file_hash([(name,z.read(name)) for name in z.namelist()])
+          def manifest():
+              result={p.name:source_hash(p) for p in out.glob('*-source.zip')}
+              assert len(result)==3
+              result['main']=tree_hash(next(out.glob('*unified')))
+              return result
+          if __name__=='__main__':
+              assert json.loads(Path('source-hashes.json').read_text())==manifest()
+              assert {p.name for p in Path('main').iterdir()} <= {'.git','.gitignore','src','ports','tools','CMakeLists.txt','README.md','LICENSE'}
+              assert tree_hash(Path('main'))==manifest()['main']
+              print('All exported source payloads and the main production sources match')
+          CPV_EOF
+          python3 gate.py
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52982396515
+          name: stage76-windows-latest
+          github-token: ${{ github.token }}
+          path: amd64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52982396515
+          name: stage76-windows-11-arm
+          github-token: ${{ github.token }}
+          path: arm64
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52982396570
+          name: stage76-apple-installer
+          github-token: ${{ github.token }}
+          path: installer
+      - name: Verify every binary, create the draft, verify uploaded digests, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > expected.json <<'CPV_EOF'
+          {
+            "ClassicPhotoViewerSetup.exe": "sha256:a981a2d63bf4fc626a3bbe31126fe27af944540066e9e838c447ea21384878b4",
+            "ClassicPhotoViewerSetup-arm64.exe": "sha256:45241027095a826a3fff686cc7ddbe26afb2347929a65bbcd987dcf92c437eab",
+            "ClassicPhotoViewer-1.7.1-macOS-Apple-silicon-arm64.pkg": "sha256:dd68f85eda6d412068f50456834e13ba915a66fe55c6ee715f919a65e9aa64d0"
+          }
+          CPV_EOF
+          cat > NOTES.md <<'CPV_EOF'
+          Classic Photo Viewer UI 1.7.1 improves native thumbnail generation and animation processing on Windows x64 (AMD64), Windows ARM64 and macOS 15 or later on Apple silicon (arm64).
+
+          ## Changes
+
+          * Eligible opaque HEIC and full-chroma JPEG XL stills can feed thumbnail reduction in strips, with at most 8 MiB of BGRA staging. Crops, alpha and unsupported layouts keep their original decoding paths.
+          * Quick Look can read the default image in a large APNG without copying the later frames. The provider validates all input bytes used by the cached poster and falls back to the existing recovery path if needed.
+          * APNG workers reuse bounded decompression storage. PNG can reuse a verified unchanged row. The lossless WebP decoder checks repeated encoded rows in groups.
+
+          The product uses the project's native C++23 implementation. The same 259 extensions remain registered. CPV-2 is the default and CPV-3 remains available. Both benchmark workloads and scoring rules are unchanged.
+
+          ## Performance compared with 1.7.0
+
+          Times in ms, lower is better. The Apple provider and playback measurements used public files on hosted Apple silicon. The first column covers 40 originals. The final column measures complete playback loops on 12 WebPs and 12 APNGs without playback sleeps. Each result uses a geometric mean of per-file medians.
+
+          | Host | Quick Look, 40 originals | Quick Look, 12 APNGs | 24 original loops |
+          | --- | ---: | ---: | ---: |
+          | macOS 15 | 7.349 → 6.681 (-9.10%) | 0.917 → 0.644 (-29.78%) | 39.175 → 39.213 (+0.10%) |
+          | macOS 26 | 8.768 → 7.540 (-14.01%) | 1.219 → 0.767 (-37.02%) | 40.470 → 40.395 (-0.19%) |
+
+          Two fixed 12 MP inputs were measured in fresh provider processes. Peak memory includes the decoder, file snapshot and thumbnails. Times are for the first 256 px request.
+
+          | Host | HEIC peak, MiB | JPEG XL peak, MiB | HEIC, ms | JPEG XL, ms |
+          | --- | ---: | ---: | ---: | ---: |
+          | macOS 15 | 127.6 → 115.8 (-9.30%) | 72.2 → 49.5 (-31.42%) | 66.365 → 63.219 (-4.74%) | 24.176 → 19.803 (-18.09%) |
+          | macOS 26 | 94.8 → 57.1 (-39.73%) | 67.5 → 25.9 (-61.69%) | 75.399 → 63.022 (-16.42%) | 30.274 → 33.400 (+10.33%) |
+
+          The separate CPV-2 experiment used six launches per version on each host. Higher scores are better. Each percentage compares the same two versions. Different runners and test orders produced different results.
+
+          | Host | Thumbnails | Animation | Overall |
+          | --- | ---: | ---: | ---: |
+          | Windows x64 (AMD64) | +6.08% | +3.72% | +0.55% |
+          | Windows ARM64 | +2.00% | -5.66% | -0.84% |
+          | macOS 15 arm64 | +5.31% | +10.57% | +1.18% |
+          | macOS 26 arm64 | +10.70% | +13.19% | +11.04% |
+
+          The largest measured gain on original files was the APNG thumbnail path. Full-loop time on the 24 public animations changed by less than 0.2% on either Mac. Some measurements went backwards. Windows ARM64 scored about 6% lower for animation in both CPV-2 comparisons. The fixed JPEG XL request on macOS 26 took 10.3% longer, with a lower memory peak. The separate three-photo timing run on macOS 15 also took 8.8% longer. The linked report includes the slower cases, first-run measurements and p95 latencies.
+
+          ## Validation and downloads
+
+          All 1,348 native checks passed across the six test environments. Verification covered 1,864 animations with 112,439 frames on Linux and macOS, 1,443 vector and related cases and 111 SVGA files. In the mixed compatibility corpus, 2,650 of 2,736 outcomes matched their references, including expected limitations. The 86 unavailable RAW originals were excluded. Installation, upgrade from 1.7.0 and removal were tested on both Windows architectures and on macOS 15 and 26.
+
+          [Full results, per-format changes and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage76-1.7.1/docs/STAGE_76.md) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage76-1.7.1/docs/ROADMAP_AFTER_1.7.0.md)
+
+          Choose the installer or the matching C++ source kit for your system. Windows installers are unsigned. The Mac app has an ad hoc signature and has not been notarized by Apple.
+          CPV_EOF
+          cat > publish.py <<'CPV_EOF'
+          """Publish the approved, hash-pinned artifacts only after the source tag exists."""
+          import hashlib,json,os,subprocess,struct,sys
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          assert repo=='matedwq/Classic-Photo-Viewer-UI'
+          out=Path('release')
+          out.mkdir()
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          def api(route,payload=None,method="GET"):
+              cmd=['gh','api','repos/'+repo+'/'+route,'--method',method]
+              if payload is not None:
+                  return json.loads(subprocess.check_output(cmd+['--input','-'],input=json.dumps(payload).encode()))
+              return json.loads(subprocess.check_output(cmd))
+          def assets():
+              labels={}
+              for variant,arch,platform,pe,alias in [
+                  ('amd64','Windows-x64-AMD64','Windows x64 (AMD64)',0x8664,'ClassicPhotoViewerSetup.exe'),
+                  ('arm64','Windows-ARM64','Windows ARM64',0xaa64,'ClassicPhotoViewerSetup-arm64.exe')]:
+                  data=(Path(variant)/'build/Release'/alias).read_bytes()
+                  pos=struct.unpack_from('<I',data,60)[0]
+                  assert data[:2]==b'MZ' and data[pos:pos+4]==b'PE\0\0' and struct.unpack_from('<H',data,pos+4)[0]==pe
+                  expected=struct.pack('<6I',0xfeef04bd,65536,65543,65536,65543,65536)
+                  assert data.count(expected)==4
+                  for child in ('ClassicPhotoViewer.exe','ClassicPhotoViewerUninstall.exe','ClassicPhotoThumbnail.dll'):
+                      payload=(Path(variant)/'build/Release'/child).read_bytes()
+                      assert data.count(payload)==1 and payload.count(expected)==1
+                  (out/alias).write_bytes(data)
+                  labels[alias]=platform+' · Setup · 1.7.1'
+              package='ClassicPhotoViewer-1.7.1-macOS-Apple-silicon-arm64.pkg'
+              data=(Path('installer')/package).read_bytes()
+              assert data[:4]==b'xar!'
+              (out/package).write_bytes(data)
+              labels[package]='macOS Apple silicon (arm64) · Installer · 1.7.1'
+              for arch,platform in [('Windows-x64-AMD64','Windows x64 (AMD64)'),('Windows-ARM64','Windows ARM64'),('macOS-Apple-silicon-arm64','macOS Apple silicon (arm64)')]:
+                  name='ClassicPhotoViewer-1.7.1-'+arch+'-source.zip'
+                  (out/name).write_bytes((Path('dist')/name).read_bytes())
+                  labels[name]=platform+' · C++ source · 1.7.1'
+              return labels
+          labels=assets()
+          digest={name:'sha256:'+sha((out/name).read_bytes()) for name in labels}
+          assert len(labels)==6
+          assert {k:v for k,v in digest.items() if not k.endswith('-source.zip')}==json.loads(Path('expected.json').read_text())
+          head=os.environ['CPV_HEAD']
+          def verify_refs():
+              assert api('git/ref/heads/main')['object']['sha']==head
+              assert api('git/ref/tags/1.7.1')['object']['sha']==head
+              assert api('git/ref/tags/1.7.0')['object']['sha']==os.environ['CPV_OLD']
+              assert api('releases/tags/1.7.0')['id']==505390044
+          verify_refs()
+          title='Classic Photo Viewer UI 1.7.1 Stable · Windows x64 (AMD64), Windows ARM64, macOS Apple silicon (arm64)'
+          notes=Path('NOTES.md').read_text()
+          r=next((item for item in api('releases?per_page=50') if item['tag_name']=='1.7.1'),None)
+          if not r:
+              r=api('releases',dict(tag_name='1.7.1',target_commitish=head,name=title,body=notes,draft=True,prerelease=False),'POST')
+          route='releases/'+str(r['id'])
+          def check(draft=True):
+              state=api(route)
+              assert state['draft']==draft and not state['prerelease'] and state['name']==title
+              assert state['body'].strip()==notes.strip() and state['tag_name']=='1.7.1'
+              found=set()
+              for a in state['assets']:
+                  n=a['name']
+                  assert n in labels and n not in found and a['state']=='uploaded' and a['digest']==digest[n] and a['label']==labels[n],n
+                  found.add(n)
+              return set(labels)-found
+          for name in sorted(check()):
+              print('Publishing verified',name,flush=True)
+              subprocess.run(['gh','release','upload','1.7.1',str(out/name)+'#'+labels[name],'-R',repo],check=True)
+          assert not check()
+          verify_refs()
+          api(route,dict(draft=False,prerelease=False,make_latest='true'),'PATCH')
+          assert not check(False)
+          assert api('releases/latest')['tag_name']=='1.7.1'
+          print('Published',r['html_url'])
+          CPV_EOF
+          python3 publish.py
