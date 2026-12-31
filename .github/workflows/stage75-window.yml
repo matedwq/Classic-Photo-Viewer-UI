@@ -1,0 +1,67 @@
+name: Stage 75 Apple rolling animation queue over the full cycle
+on:
+  push:
+    branches: ['stage75-1.7.0']
+    paths: ['.github/workflows/stage75-window.yml']
+permissions:
+  contents: read
+jobs:
+  cycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 140
+    steps:
+      - name: Build all three releases with the same native toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          export CL=-MP3
+          for tree in candidate cycle previous; do
+            rev="$GITHUB_SHA"
+            if test "$tree" = cycle; then rev=40ae37e0de34c88332db888fc9053242b8a4a126fa1ec8b9f6cda5f99e125dc3; fi
+            if test "$tree" = previous; then rev=c442fc43f7b610f7af4cb358adf6e4e179cd00c6a54bb5d089f2c37512bff537; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --target cpv_benchmark --config Release --parallel 4
+            flag=-DCPV_RECYCLE
+            if test "$tree" = cycle; then flag=-DCPV_FIRST; fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              "$flag" -I"$tree/src" -I"$tree/out/generated" -I"$tree/ports/macos-arm64" tools/stage68_window.cpp \
+              "$tree"/out/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -framework CoreGraphics -framework CoreFoundation -framework Foundation -o "$tree-window"
+          done
+      - name: Alternate full permutations and verify every display buffer after eviction
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir measurements
+          sw_vers -productVersion > measurements/os.txt
+          sysctl -n machdep.cpu.brand_string > measurements/cpu.txt
+          for i in 1 2; do
+            for label in cycle previous candidate candidate previous cycle previous candidate cycle cycle candidate previous candidate cycle previous previous cycle candidate; do
+              "./$label-window" >> "measurements/$label.txt"
+            done
+          done
+          cd measurements
+          for label in cycle previous candidate; do
+            test "$(wc -l < "$label.txt")" -eq 216
+            diff <(cut -d' ' -f1-3 previous.txt) <(cut -d' ' -f1-3 "$label.txt")
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window75-${{ matrix.os }}
+          path: measurements/
+          if-no-files-found: error

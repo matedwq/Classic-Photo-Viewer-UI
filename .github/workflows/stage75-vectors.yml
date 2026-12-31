@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stage 75 vector and motion replay
+name: Stage 75 SVG, Lottie, Rive and SVGA regression
 on:
   push:
     branches: ['stage75-1.7.0']
