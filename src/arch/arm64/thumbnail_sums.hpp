@@ -4,6 +4,40 @@
 #include "../../decode_policy.hpp"
 
 namespace cpv::pixel_ops {
+// Eight adjacent output pixels. Each pair sum fits 17 bits. The two
+// rounded shifts implement floor((sum + 510) / 1020) exactly:
+// t = floor((sum + 2) / 4) + 127 <= 65152, then floor(t / 255).
+inline unsigned half_bgra(const std::uint8_t* top,const std::uint8_t* bottom,
+                          std::uint8_t* dst,unsigned width,bool& transparent) noexcept {
+    unsigned i=0;
+    auto minimum=vdup_n_u8(255);
+    for(;i+8<=width;i+=8){
+        const auto a=vld4q_u8(top+8*i);
+        const auto b=vld4q_u8(bottom+8*i);
+        const auto aa=a.val[3],ba=b.val[3];
+        uint8x8x4_t out;
+        out.val[3]=vrshrn_n_u16(vpadalq_u8(vpaddlq_u8(aa),ba),2);
+        minimum=vmin_u8(minimum,out.val[3]);
+        if(vminvq_u8(vandq_u8(aa,ba))==255){
+            for(unsigned k=0;k<3;++k)
+                out.val[k]=vrshrn_n_u16(vpadalq_u8(vpaddlq_u8(a.val[k]),b.val[k]),2);
+        }else{
+            for(unsigned k=0;k<3;++k){
+                auto lo=vpaddlq_u16(vmull_u8(vget_low_u8(a.val[k]),vget_low_u8(aa)));
+                auto hi=vpaddlq_u16(vmull_high_u8(a.val[k],aa));
+                lo=vpadalq_u16(lo,vmull_u8(vget_low_u8(b.val[k]),vget_low_u8(ba)));
+                hi=vpadalq_u16(hi,vmull_high_u8(b.val[k],ba));
+                const auto sum=vcombine_u16(vrshrn_n_u32(lo,2),vrshrn_n_u32(hi,2));
+                const auto t=vaddq_u16(sum,vdupq_n_u16(128));
+                out.val[k]=vshrn_n_u16(vsraq_n_u16(t,t,8),8);
+            }
+        }
+        vst4_u8(dst+4*i,out);
+    }
+    transparent|=vminv_u8(minimum)!=255;
+    return i;
+}
+
 #ifdef __APPLE__
 // Coalesce an exactly constant vertical footprint. Compare all bytes,
 // including hidden colour and alpha. Preserve the total integer weight,

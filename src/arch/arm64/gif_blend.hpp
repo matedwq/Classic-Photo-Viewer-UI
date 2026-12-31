@@ -54,7 +54,22 @@ inline unsigned indexed_overlay(const std::uint8_t* src,std::uint8_t* dst,unsign
             continue;
         }
         if(!vmaxvq_u8(clear)){
+#ifdef __APPLE__
+            // Let an opaque stretch use the full palette kernel. A
+            // transparent index anywhere in the group stops the run.
+            unsigned end=x+16;
+            while(end+64<=width){
+                const auto block=vld1q_u8_x4(src+end);
+                auto mask=vceqq_u8(block.val[0],skip);
+                for(unsigned j=1;j<4;++j)mask=vorrq_u8(mask,vceqq_u8(block.val[j],skip));
+                if(vmaxvq_u8(mask))break;
+                end+=64;
+            }
+            expand(src+x,dst+4*x,end-x,palette);
+            x=end-16;
+#else
             expand(src+x,dst+4*x,16,palette);
+#endif
         }else{
             std::uint8_t pixels[64];
             expand(src+x,pixels,16,palette);

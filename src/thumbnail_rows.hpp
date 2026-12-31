@@ -126,6 +126,39 @@ public:
             count-=n;
         }
     }
+private:
+    // A 2:1 box has four equal weights. Keep the colour products
+    // unrounded until all four pixels contribute, including hidden RGB.
+    void pair_rows(const std::uint8_t* top,const std::uint8_t* bottom){
+        auto* dst=out.pixels.data()+4*std::size_t(dy)*out.width;
+        unsigned i=0;
+#ifdef CPV_ARM64
+        i=pixel_ops::half_bgra(top,bottom,dst,out.width,out.has_alpha);
+#endif
+        for(;i<out.width;++i){
+            const auto *a=top+8*i,*b=bottom+8*i;
+            const unsigned alpha=a[3]+a[7]+b[3]+b[7];
+            dst[4*i+3]=std::uint8_t((alpha+2)/4);
+            out.has_alpha|=dst[4*i+3]!=255;
+            for(unsigned k=0;k<3;++k){
+                const unsigned total=a[k]*a[3]+a[k+4]*a[7]+b[k]*b[3]+b[k+4]*b[7];
+                dst[4*i+k]=std::uint8_t((total+510)/1020);
+            }
+        }
+        ++dy;
+        y+=2;
+    }
+public:
+    bool try_half(std::span<const std::uint8_t> bytes){
+        if(y||dy||flip||decode_policy.scalar||width!=2*out.width||height!=2*out.height||
+           bytes.size()!=Wide(width)*height*4)return false;
+        for(;y<height;){
+            cancel.check();
+            auto row=bytes.data()+std::size_t(y)*width*4;
+            pair_rows(row,row+width*4);
+        }
+        return true;
+    }
     // Each distinct row of a compact poster needs just one horizontal
     // reduction. Intersect its run with complete output footprints in
     // disjoint bands. No byte-sized intermediate or rounded alpha.
@@ -136,6 +169,29 @@ public:
             throw ThumbnailError(ThumbnailFailure::invalid,"Invalid poster runs");
         if(decode_policy.scalar||width<128||height<32){
             packed.each_run([&](auto row,unsigned n){append_equal(row,n);});
+            return;
+        }
+        if(!flip&&width==2*out.width&&height==2*out.height){
+            const std::uint8_t* carry=nullptr;
+            packed.each_run([&](auto line,unsigned n){
+                cancel.check();
+                if(carry){
+                    pair_rows(carry,line.data());
+                    carry=nullptr;
+                    --n;
+                }
+                if(n>=2){
+                    pair_rows(line.data(),line.data());
+                    const auto stride=std::size_t(out.width)*4;
+                    const auto* prev=out.pixels.data()+(dy-1)*stride;
+                    for(unsigned j=1;j<n/2;++j){
+                        std::memcpy(out.pixels.data()+dy*stride,prev,stride);
+                        ++dy;
+                        y+=2;
+                    }
+                }
+                if(n&1)carry=line.data();
+            });
             return;
         }
         const auto bands=std::min({out.height,4u,1+unsigned(Wide(width)*packed.ends().size()/131072)});
