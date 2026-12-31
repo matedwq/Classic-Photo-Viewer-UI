@@ -533,8 +533,42 @@ public:
                      std::span<const std::array<std::uint8_t,4>> palette){
         if(y||dy||flip||decode_policy.scalar||width<128||height<16||
            width<2*out.width||height<2*out.height||Wide(width)*height>(8u<<20)||
-           pixels.size()!=Wide(width)*height||palette.empty()||palette.size()>256||
-           std::any_of(palette.begin(),palette.end(),[](auto p){return p[3]!=255;}))
+           pixels.size()!=Wide(width)*height||palette.empty()||palette.size()>256)
+            return false;
+        // Exactly half size has four equal weights. Binary GIF alpha
+        // allows a single premultiplied sum with no intermediate rounding.
+        // Four 16-bit lanes hold at most 4 * 255 + 2 apiece.
+        if(width==2*out.width&&height==2*out.height){
+            cancel.check();
+            std::array<Wide,256> lut;
+            for(std::size_t i=0;i<palette.size();++i){
+                const auto& p=palette[i];
+                if(p[3]&&p[3]!=255)return false;
+                lut[i]=p[3]?Wide(p[0])|(Wide(p[1])<<16)|(Wide(p[2])<<32)|(Wide(255)<<48):0;
+            }
+            if(palette.size()<256&&*std::max_element(pixels.begin(),pixels.end())>=palette.size())
+                return false;
+            unsigned alpha=255;
+            for(unsigned row=0;row<out.height;++row){
+                cancel.check();
+                const auto* a=pixels.data()+2*std::size_t(row)*width;
+                const auto* b=a+width;
+                auto* line=out.pixels.data()+4*std::size_t(row)*out.width;
+                for(unsigned x=0;x<out.width;++x){
+                    auto sum=lut[a[2*x]]+lut[a[2*x+1]]+lut[b[2*x]]+lut[b[2*x+1]];
+                    auto avg=((sum+0x0002000200020002ULL)>>2)&0x00ff00ff00ff00ffULL;
+                    alpha&=unsigned(avg>>48);
+                    auto pairs=(avg|(avg>>8))&0x0000ffff0000ffffULL;
+                    auto pixel=std::uint32_t(pairs|(pairs>>16));
+                    std::memcpy(line+4*x,&pixel,4);
+                }
+            }
+            out.has_alpha=alpha!=255;
+            y=height;
+            dy=out.height;
+            return true;
+        }
+        if(std::any_of(palette.begin(),palette.end(),[](auto p){return p[3]!=255;}))
             return false;
         using RGB=std::array<std::uint32_t,3>;
         struct Step {unsigned x; RGB left,right;};

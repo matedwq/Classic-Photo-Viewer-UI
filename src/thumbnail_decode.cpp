@@ -862,11 +862,16 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                     info.decoded_width=gif.width;info.decoded_height=gif.height;
                     if(rows.try_indexed(first.indices,first.palette))return {rows.finish(),info};
 #ifdef CPV_ARM64
-                    // Dense and transparent frames still use NEON area
-                    // integration, including the original alpha weights.
-                    first.image.pixels.resize(first.indices.size()*4);
-                    gif_detail::expand_rows(first.indices.data(),first.image.pixels.data(),
-                                            first.indices.size(),gif.width,first.palette);
+                    // Retain NEON integration for other transparent and
+                    // dense inputs. Verified complete rows need no clear.
+#ifdef __APPLE__
+                    if(!gif_detail::append_rows(first.indices,first.image.pixels,gif.width,first.palette))
+#endif
+                    {
+                        first.image.pixels.resize(first.indices.size()*4);
+                        gif_detail::expand_rows(first.indices.data(),first.image.pixels.data(),
+                                                first.indices.size(),gif.width,first.palette);
+                    }
 #else
                     std::vector<std::uint8_t> line(4*gif.width);
                     for(unsigned y=0;y<gif.height;){

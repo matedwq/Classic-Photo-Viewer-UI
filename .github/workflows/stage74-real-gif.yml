@@ -1,4 +1,4 @@
-# Verify the final GIF background disposal and presentation changes.
+# Verify exact indexed reductions, GIF disposal and the shipping builds.
 # Compare the bounded indexed queue with the release reference.
 name: Stage 74 public GIF pairs
 on:

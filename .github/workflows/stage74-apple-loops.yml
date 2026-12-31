@@ -1,4 +1,4 @@
-# Verify the final GIF background disposal and presentation changes.
+# Verify exact indexed reductions, GIF disposal and the shipping builds.
 name: Stage 74 real animation loops on Apple silicon
 on:
   push:

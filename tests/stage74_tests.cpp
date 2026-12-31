@@ -40,6 +40,36 @@ void poster(unsigned w,unsigned h,unsigned edge,bool dense=false){
     }
     equal_bitmap(rows.finish(),scalar.finish());
 }
+void binary_half(){
+    constexpr unsigned w=514,h=302;
+    std::array<Colour,256> colors;
+    for(unsigned i=0;i<colors.size();++i)
+        colors[i]={std::uint8_t(255-i),std::uint8_t(i*7),std::uint8_t(i),std::uint8_t(i%3?255:0)};
+    Image image{w,h,Bytes(4*w*h)};
+    Bytes indices(w*h);
+    for(unsigned i=0;i<w*h;++i){
+        indices[i]=std::uint8_t(i*(i/31+1));
+        std::memcpy(image.pixels.data()+4*i,colors[indices[i]].data(),4);
+    }
+    ThumbnailRows rows(w,h,257,{},{});
+    check(rows.try_indexed(indices,colors),"Binary alpha reduction");
+    auto direct=rows.finish();
+    {
+        ScopedDecodePolicy scalar({true,true});
+        equal_bitmap(direct,make_thumbnail(image,257));
+    }
+    ThumbnailRows shortTable(w,h,257,{},{});
+    std::span<const Colour> p(colors.data(),3);
+    check(!shortTable.try_indexed(indices,p),"Short palette bounds");
+    std::fill(indices.begin(),indices.end(),0);
+    colors[0][3]=128;
+    check(!shortTable.try_indexed(indices,p),"Nonbinary alpha");
+    colors[0][3]=0;
+    check(shortTable.try_indexed(indices,p),"Transparent palette reduction");
+    auto clear=shortTable.finish();
+    check(clear.has_alpha&&std::all_of(clear.pixels.begin(),clear.pixels.end(),
+          [](auto byte){return byte==0;}),"Hidden transparent colours");
+}
 void rejected(){
     Bytes data(512*257,0);
     std::array<Colour,2> p{{{1,3,9,255},{9,7,1,0}}};
@@ -158,7 +188,7 @@ int main(int argc,char** argv)try{
     for(unsigned edge:{1,96,128,256})poster(809,603,edge);
     poster(1921,1081,512);poster(2063,2051,1024);poster(899,1203,256);
     poster(783,515,128,true);
-    rejected();gif();disposal();
+    binary_half();rejected();gif();disposal();
     std::cout<<"Exact indexed area, GIF surfaces and diagnostic controls passed\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
