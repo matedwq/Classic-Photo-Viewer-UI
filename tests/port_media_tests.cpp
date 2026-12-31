@@ -122,6 +122,27 @@ int main()try{
             std::ofstream f(file,std::ios::binary);
             f.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());f.close();
             if(!f)return 2;
+            if(i==15){
+                cpv::mac::Stream input(file);
+                const auto end=cpv::mac::poster_extent(input,bytes.size());
+                if(end>=bytes.size()/2||end<8||std::memcmp(bytes.data()+end-4,"fcTL",4))return 31;
+                // Equality includes every IDAT byte and the next chunk header.
+                auto ref=cpv::decode_thumbnail(bytes,256).bitmap;
+                if(cpv::mac::thumbnail(file,256).pixels!=ref.pixels)return 32;
+                if(cpv::mac::thumbnail(file,256).pixels!=ref.pixels)return 33;
+                std::fstream change(file,std::ios::binary|std::ios::in|std::ios::out);
+                auto patch=[&](unsigned mask){
+                    change.seekp(std::streamoff(end-9));
+                    change.put(char(bytes[end-9]^mask));change.flush();
+                    if(!change)throw std::runtime_error("Cannot update test file");
+                };
+                patch(1); // End of the IDAT CRC. An old cache entry is invalid.
+                bool accepted=false;
+                try{accepted=cpv::mac::thumbnail(file,256).pixels==ref.pixels;}
+                catch(const std::runtime_error&){}
+                patch(0);
+                if(accepted||cpv::mac::thumbnail(file,256).pixels!=ref.pixels)return 34;
+            }
             for(auto edge:{96u,256u,512u,1024u}){
                 double start=detail::now();
                 auto pixels=cpv::mac::thumbnail(file,edge);

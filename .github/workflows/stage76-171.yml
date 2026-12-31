@@ -1,4 +1,4 @@
-# Verify GIF playback, native dispatch and the shipping builds.
+# Requalify all targets with the final file-provider regression.
 name: Stage 76 native release qualification
 on:
   push:
@@ -168,3 +168,4 @@ jobs:
         with:
           name: regression-${{ matrix.os }}
           path: build/regression.xml
+# Includes the new APNG poster validation in the POSIX media test.

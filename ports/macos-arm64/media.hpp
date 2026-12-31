@@ -13,6 +13,7 @@
 #include "photo_detail.hpp"
 #include "jxr.hpp"
 #include "png.hpp"
+#include "apng.hpp"
 #include "professional.hpp"
 #include "scientific_pair.hpp"
 #include "flat_raster.hpp"
@@ -112,14 +113,44 @@ inline Bytes read_image(const fs::path& path,std::stop_token stop){
     return data;
 }
 inline Bytes read_file(const fs::path& path){return read_image(path,{});}
+// Locate a complete APNG default image without reading animation payloads.
+// This is only a read hint. The decoder validates the exact borrowed prefix,
+// including IDAT checksums, filters and zlib termination. Keep ordinary PNG,
+// long directories and small savings on the single contiguous read path.
+inline std::size_t poster_extent(const Stream& file,std::size_t length){
+    if(length<(256u<<10))return length;
+    std::array<std::uint8_t,1024> head;
+    file.read_at(0,head);
+    if(!has_apng_control(head))return length;
+    std::size_t pos=8;
+    bool control=false,idat=false;
+    for(unsigned n=0;n<64&&length-pos>=12;++n){
+        std::array<std::uint8_t,8> chunk;
+        const auto* p=chunk.data();
+        if(pos+8<=head.size())p=head.data()+pos;
+        else file.read_at(pos,chunk);
+        const std::size_t size=(std::size_t(p[0])<<24)|(p[1]<<16)|(p[2]<<8)|p[3];
+        if(size>length-pos-12)break;
+        if(!std::memcmp(p+4,"IDAT",4)){
+            if(!control)break;
+            idat=true;
+        }else if(idat){
+            if(size==26&&!std::memcmp(p+4,"fcTL",4)&&pos+8<=length/2)return pos+8;
+            break;
+        }else if(!std::memcmp(p+4,"acTL",4)&&size==8)control=true;
+        else if(!std::memcmp(p+4,"IEND",4))break;
+        pos+=size+12;
+    }
+    return length;
+}
 inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
     static ThumbnailAdmission admission;
     Stream stream(file);
     ThumbnailLimits limits;
     limits.large_flat_stream=true;
     // Quick Look can interleave requests for adjacent files during a folder
-    // refresh. Match the entire snapshot, including metadata, before reuse.
-    // Never trust the filename, size or modification time as a cache key.
+    // refresh. Match the input length and all bytes used by the decoder,
+    // including metadata. File identity alone never authorises reuse.
     std::uint64_t length=0;
     if(edge&&edge<=1024&&stream.length(length)&&length>=64&&length<=(12u<<20)){
         std::uint8_t header[12];
@@ -142,12 +173,12 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 stream.rewind();
                 return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
             }
-            // A complete APNG snapshot can use the bounded default-image
-            // decoder directly, avoiding a second read of the IDAT prefix.
             {
+                const auto fileSize=length;
+                if(png)length=poster_extent(stream,fileSize);
                 struct Entry{
                     std::unique_ptr<std::uint8_t[]> source;
-                    std::size_t size;
+                    std::size_t size,fileSize;
                     unsigned edge;
                     ThumbnailBitmap result;
                 };
@@ -162,7 +193,7 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 {
                     std::lock_guard guard(lock);
                     for(const auto& item:recent)
-                        if(item&&item->edge==edge&&item->size==length&&
+                        if(item&&item->edge==edge&&item->size==length&&item->fileSize==fileSize&&
                            !std::memcmp(item->source.get(),header,sizeof header))
                             hits[candidates++]=item;
                 }
@@ -198,19 +229,33 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 }
                 if(pos<length)stream.read_at(pos,{input.get()+pos,std::size_t(length)-pos});
                 std::uint8_t extra;
-                if(!stream.seek(length)||stream.read({&extra,1}).bytes)
+                if(length<fileSize)stream.read_at(fileSize-1,{&extra,1});
+                if(!stream.seek(fileSize)||stream.read({&extra,1}).bytes)
                     throw std::runtime_error("Thumbnail input changed");
                 if(candidates)return hits[0]->result;
                 hits={};
                 std::span bytes(input.get(),std::size_t(length));
-                auto decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
+                DecodedThumbnail decoded;
+                try{
+                    decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
+                }catch(const std::runtime_error&){
+                    if(length==fileSize)throw;
+                    // A damaged poster can require the first animation
+                    // rectangle. Retry the existing seek and recovery path.
+                    stream.rewind();
+                    return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
+                }
+                if(length<fileSize&&decoded.info.path!="apng-default-bounded"){
+                    stream.rewind();
+                    return decode_thumbnail_stream(stream,edge,limits,{},&admission).bitmap;
+                }
                 if((decoded.info.path=="png-default-image"||decoded.info.path=="apng-default-bounded"||
                     (dc25&&decoded.info.format=="K25")||decoded.info.format=="JPEG XL"||
                     decoded.info.format=="HEIF"||decoded.info.format=="AVIF"||
                     decoded.info.format=="WebP"||decoded.info.format=="JPEG"||decoded.info.format=="GIF")&&
                    decoded.info.path.find("partial")==std::string_view::npos&&
                    decoded.bitmap.pixels.size()<=(4u<<20)){
-                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),edge,decoded.bitmap);
+                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),fileSize,edge,decoded.bitmap);
                     Ring next;
                     next[0]=std::move(item);
                     auto used=bytes.size()+decoded.bitmap.pixels.size();
