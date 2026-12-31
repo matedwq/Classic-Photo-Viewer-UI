@@ -172,13 +172,19 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     S voi;
     double window = 0, center = nanValue;
     U width = 0, high = UINT32_MAX, length = 0;
+    bool dataset=false;
     while (true) {
+        // A bounded prefix, a torn element, or the end of a nested icon
+        // sequence is not the end of the file.
+        if(dataset && m.at==input.length)throw NoDicomPixels{};
         auto e = m.read();
+        if((e.tag>>16)==4 || (e.tag>>16)==8 || (e.tag>>16)==0x28)dataset=true;
         if (e.tag == 0x7fe00010 || e.tag == 0x7fe00008 || e.tag == 0x7fe00009) {
             if (e.tag != 0x7fe00010) {
                 p.kind = Kind::floating;
                 width = e.tag == 0x7fe00008 ? 32 : 64;
             }
+            if(!e.n && dataset)throw NoDicomPixels{};
             length = e.n;
             break;
         }
@@ -401,9 +407,15 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
     std::vector<std::vector<Fragment>> frames;
     V tmp;
     for (U i = 0; i < 65536; ++i) {
+        // Some lossless JPEG writers omit the final SQ delimiter. Only
+        // accept exact EOF after all items, with an actual end-of-image.
+        if(predictive && pos==input.length && frames.size()==p.count && !frames.empty())break;
         auto chunk = fetch(input, pos, 8, tmp);
-        if (scene::le(chunk, 0) == 0xe0ddfffe)
+        if (scene::le(chunk, 0) == 0xe0ddfffe){
+            check(!scene::le(chunk,4));
+            if(frames.empty() && offsets.empty())throw NoDicomPixels{};
             break;
+        }
         check(scene::le(chunk, 0) == 0xe000fffe);
         auto n = scene::le(chunk, 4);
         check(n && n <= input.length - pos - 8);
@@ -476,14 +488,16 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
                 for(U k=0;k<3;++k)im.pixels[j+k]^=255;
             return im;
         };
-        if(predictive&&p.channels==1&&p.bytes<=2&&p.precision&&!p.shift){
+        if(predictive&&(p.channels==1||p.channels==3)&&p.bytes<=2&&p.precision&&!p.shift){
             // Transfer syntax .57/.70 has SOF3 predictive samples rather
             // than DCT coefficients. Keep them intact through VOI mapping.
             if(!(b.size()&1)&&b.size()>=4&&(b.back()==0||b.back()==32)&&
                b[b.size()-3]==255&&b[b.size()-2]==217)b=b.first(b.size()-1);
-            auto samples=cpv::raw::lossless_jpeg(b,p.w,p.h,p.precision,false,1);
-            check(samples.size()==Size(p.w)*p.h);
-            auto q=p;q.big=false;
+            // SOF3 returns interleaved component samples, irrespective of
+            // the native (uncompressed) planar configuration in the IOD.
+            auto samples=cpv::raw::lossless_jpeg(b,p.w*p.channels,p.h,p.precision,false,p.channels);
+            check(samples.size()==Size(p.w)*p.h*p.channels);
+            auto q=p;q.big=false;q.planar=false;
             if(q.bytes==2)return render(q,{reinterpret_cast<const uint8_t*>(samples.data()),samples.size()*2},edge);
             V codes(samples.size());
             for(size_t j=0;j<codes.size();++j)codes[j]=uint8_t(samples[j]);

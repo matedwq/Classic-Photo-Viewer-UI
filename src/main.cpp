@@ -80,7 +80,7 @@ HACCEL createViewerAccelerators(){
 }
 cpv::Image image;
 bool imageHasAlpha=false;
-bool openError=false;
+bool openError=false, noDicomPixels=false;
 bool gifDetailsOnly=false;
 bool paintingStartup=false;
 std::wstring failedPath;
@@ -988,8 +988,9 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
 #endif
         if(!quiet&&!full&&IsWindowVisible(hwnd)&&!IsZoomed(hwnd))ShowWindow(hwnd,SW_MAXIMIZE);
         InvalidateRect(hwnd,nullptr,FALSE);return true;
-    } catch (const std::exception &) {
+    } catch (const std::exception &error) {
         if(!quiet){
+            noDicomPixels=dynamic_cast<const cpv::science::NoDicomPixels*>(&error)!=nullptr;
             stopSlide(hwnd);clearAnimation(hwnd);cancelDrag(hwnd);resetAlphaDisplay();resetView();
             hdrView={};refreshHDR(hwnd);
             current.clear();currentSnapshot.reset();resetDetail();document={};image={};imageHasAlpha=false;
@@ -1207,6 +1208,7 @@ void drawPlaceholder(HDC dc,RECT view){
     const wchar_t* text=gifDetailsOnly?
         L"No readable image rows in this damaged GIF.\nRight-click for Properties and Checksums.":
         document.book?L"Cannot display this page.\nUse PgUp or PgDn to continue reading.":
+        openError&&noDicomPixels?L"This DICOM object contains no image pixels.":
         openError?openErrorText:L"Open or drop an image";
     const UINT flags=DT_CENTER|DT_WORDBREAK|DT_NOPREFIX;
     int n=std::max(9,MulDiv(px(14),cpv::ui::textScale(),100));

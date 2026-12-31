@@ -207,10 +207,17 @@ Image render(const Plane &p, B data, U edge) {
     if (!p.palette && p.channels==1 && !p.complex && p.bytes <= 2 && p.kind != Kind::half && std::isnan(p.blank) &&
         pixels >= size_t(1) << (p.bytes * 8)) {
         lut.resize(size_t(1) << (p.bytes * 8));
-        for (U j = 0; j < lut.size(); ++j) {
+        // For right-aligned sensor codes the unused high bits do not
+        // change the display transfer. Evaluate only distinct codes, then
+        // tile the table so the pixel loop can still use the raw word.
+        auto period=lut.size();
+        if(!decode_policy.scalar && !p.big && p.precision && p.precision+p.shift<p.bytes*8)
+            period=size_t(1)<<(p.precision+p.shift);
+        for (U j = 0; j < period; ++j) {
             uint8_t raw[] = {uint8_t(j), uint8_t(j >> 8)};
             lut[j] = level(p.value(raw));
         }
+        for(;period<lut.size();period*=2)std::memcpy(lut.data()+period,lut.data(),period);
     }
     const bool rgb8 = !decode_policy.scalar && color && p.channels==3 && !p.ybr && !p.complex &&
         !p.palette && p.bytes==1 && p.kind==Kind::uint && (!p.precision||p.precision==8) &&
@@ -523,7 +530,8 @@ Scene parse(TiffInput input,bool* flat16) {
     if (input.read && limit>65536) {
         try {
             return dicom(input,fetch(input,0,65536,tmp));
-        } catch (const std::runtime_error&) {
+        } catch (const NoDicomPixels&) { throw; }
+        catch (const std::runtime_error&) {
             // Large sequences may precede Pixel Data. Retry the bounded
             // metadata region, never the entire file for a single frame.
         }

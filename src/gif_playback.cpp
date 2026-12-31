@@ -198,10 +198,17 @@ void GifPlayback::present(std::size_t i){
                         };
                         auto x=begin;
 #if defined(__APPLE__) && defined(CPV_ARM64)
+                        // Skip larger intact regions first. Checking four
+                        // strips at once avoids eight horizontal reductions
+                        // on the static background of a moving sprite.
+                        while(stop-x>=512&&!std::memcmp(in+x,old+x,512))x+=512;
+                        std::size_t dirtyEnd=stop;
+                        while(dirtyEnd-x>=512&&!std::memcmp(in+dirtyEnd-512,old+dirtyEnd-512,512))
+                            dirtyEnd-=512;
                         // Test four groups at once. Skip common prefixes
                         // and suffixes of each dirty region in units of
                         // sixteen indices, keeping adjacent spans together.
-                        for(;x+64<=stop;x+=64){
+                        for(;x+64<=dirtyEnd;x+=64){
                             auto a=vld1q_u8_x4(old+x),b=vld1q_u8_x4(in+x);
                             auto diff=veorq_u8(a.val[0],b.val[0]);
                             for(unsigned k=1;k<4;++k)diff=vorrq_u8(diff,veorq_u8(a.val[k],b.val[k]));
@@ -211,15 +218,20 @@ void GifPlayback::present(std::size_t i){
                                 else if(first==stop)first=x+16*k;
                             }
                         }
+                        // The suffix is unchanged, but dirty spans must
+                        // still end at the last compared index.
+                        const auto limit=dirtyEnd;
+#else
+                        const auto limit=stop;
 #endif
-                        for(;x<stop;){
-                            const auto count=std::min<std::size_t>(128,stop-x);
+                        for(;x<limit;){
+                            const auto count=std::min<std::size_t>(128,limit-x);
                             if(std::memcmp(old+x,in+x,count)){
                                 if(first==stop)first=x;
                             }else flush(x);
                             x+=count;
                         }
-                        flush(stop);
+                        flush(limit);
                     }
                     begin=stop;
                 }

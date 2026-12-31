@@ -799,6 +799,20 @@ void ktx(B b, Output &o, bool second) {
         }
         check(format!=0);
     }
+    auto inflateLevel=[&](U size){
+        auto expand=[&]{
+            auto v=compression==2?zstd(data,size):deflate::inflate_zlib(data,size);
+            check(v.size()==size);
+            return std::make_shared<const std::vector<byte>>(std::move(v));
+        };
+        if(!o.level||size>(8u<<20))return expand();
+        std::lock_guard guard(o.level->lock);
+        if(o.level->entry!=entry){
+            o.level->data=expand();
+            o.level->entry=entry;
+        }
+        return o.level->data;
+    };
     // VK_EXT_texture_compression_astc_3d. Only the slab containing
     // the requested Z slice needs to be read for a raw level.
     if(format>=1000288000&&format<1000288030){
@@ -808,12 +822,12 @@ void ktx(B b, Output &o, bool second) {
         auto z=dim(le(b,28),mip);
         const size_t plane=size_t((w+dx-1)/dx)*((h+dy-1)/dy)*16;
         const auto total=plane*((z+dz-1)/dz),pos=plane*(o.face/dz);
-        std::vector<byte> unpack;
+        std::shared_ptr<const std::vector<byte>> unpack;
         if(compression){
             check((compression==2||compression==3)&&wide(entry+16)==total&&
                   total<=(size_t(o.edge?64:128)<<20));
-            unpack=compression==2?zstd(data,U(total)):deflate::inflate_zlib(data,total);
-            data=slice(unpack,pos,plane);
+            unpack=inflateLevel(U(total));
+            data=slice(*unpack,pos,plane);
         }else{
             check(wide(entry+8)==total);
             data=o.payload(b,size_t(wide(entry))+pos,plane);
@@ -855,13 +869,13 @@ void ktx(B b, Output &o, bool second) {
             check(dfd[12]==166 || dfd[12]==167 || dfd[12]==168);
             codec=dfd[12]==166?Codec{UASTC}:astcSize(dfd[12]==167?0:4);
         }
-        std::vector<byte> unpack;
+        std::shared_ptr<const std::vector<byte>> unpack;
         if (compression) {
             U size = wide(entry + 16);
             check(size <= (size_t(o.edge ? 64 : 128) << 20) && size >= codec.size(w, h));
             check(compression == 2 || compression == 3);
-            unpack = compression == 2 ? zstd(data, size) : deflate::inflate_zlib(data, size);
-            data = unpack;
+            unpack=inflateLevel(size);
+            data=*unpack;
         }
         auto span=codec.size(w,h);
         if (!compression) {

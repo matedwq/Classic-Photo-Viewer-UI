@@ -25,6 +25,8 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -97,6 +99,14 @@ struct Reader {
             ++pos;
     }
 };
+// A compressed KTX2 mip encloses every face and depth slice. Retain
+// at most one small inflated level in its owning scene. Never cache a
+// borrowed pointer, a shell stream, or pixels shared across files.
+struct TextureLevel {
+    std::mutex lock;
+    U entry=UINT32_MAX;
+    std::shared_ptr<const std::vector<byte>> data;
+};
 struct Output {
     ExtraImageInfo info;
     Image im;
@@ -105,6 +115,7 @@ struct Output {
     const TextureStream *source{};
     std::vector<byte> selected{};
     U mip=UINT32_MAX,face=0;
+    TextureLevel* level{};
     U choose(U w,U h,U count)const;
     size_t length(B b) const { return source ? size_t(source->length) : b.size(); }
     B payload(B b, size_t pos, size_t n) {

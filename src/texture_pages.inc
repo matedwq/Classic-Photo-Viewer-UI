@@ -95,8 +95,12 @@ Scene pages(B b){
         s.pages=U(slices.size());
         if(s.pages!=faces*levels)s.textureLevels=1;
     }
-    s.draw=[decode,levels,faces,depth,total=s.pages,slices=std::move(slices)](U page,U edge){
+    std::shared_ptr<TextureLevel> level;
+    if(is(b,"\xabKTX 20\xbb\r\n\x1a\n")&&(le(b,44)==2||le(b,44)==3))
+        level=std::make_shared<TextureLevel>();
+    s.draw=[decode,levels,faces,depth,total=s.pages,slices=std::move(slices),level](U page,U edge){
         Output out{{},{},true,edge};
+        out.level=level.get();
         check(page<total);
         if(page&&!slices.empty()){
             out.face=slices[page].first;out.mip=slices[page].second;

@@ -18,6 +18,11 @@ ApngPlayback::ApngPlayback(Apng animation):animation_(std::move(animation)){
                f.image.width==w && f.image.height==h && (f.image.pixels.size()==std::size_t(w)*h*4||f.stream||f.rows.matches(f.image)) &&
                unsigned(f.dispose)<=2;
        })){
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        // The Apple surface renderer can use complete row runs from
+        // frame zero. image() still materialises exact BGRA on demand.
+        direct_=compact_rows()!=nullptr;
+#endif
         show(0);
         return;
     }

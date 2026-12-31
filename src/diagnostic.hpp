@@ -13,7 +13,7 @@ struct Progress {
 
 struct Report {
     std::string text;
-    unsigned files{}, opened{}, recovered{}, failed{}, thumbnail_failures{}, skipped{};
+    unsigned files{}, opened{}, recovered{}, failed{}, thumbnail_failures{}, skipped{}, no_pixels{};
     bool stopped{};
 };
 

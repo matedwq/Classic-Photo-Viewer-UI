@@ -5,16 +5,42 @@
 #include <array>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace cpv {
 // Lossless vertical runs for independently displayed animation frames.
 // Only the viewer opts in. Raw rectangle decoders keep their original API.
-// The first replacement stays resident, and one expansion buffer serves
-// every compact frame. Never pack a delta canvas or a disposal snapshot.
+// The display can consume runs directly or reuse one expansion buffer.
+// Never pack a delta canvas or a disposal snapshot.
 class AnimationRows {
     std::vector<std::uint32_t> ends_;
     std::vector<std::uint8_t> data_;
     std::uint32_t width_{},height_{};
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    // Once repetition is demonstrated the existing expansion threshold
+    // gives an upper bound on the number of distinct rows. Avoid growing
+    // and copying a multi-megabyte buffer several times per frame. Wait
+    // for the first 32 lines to avoid speculative reserves on photos.
+    void reserve_repeated(std::size_t stride,unsigned height,unsigned decoded){
+        if(decoded>=32 && ends_.size()*2<=decoded && data_.capacity()<(height/3+1)*stride){
+            auto rows=height/3+1;
+            if(rows*stride<=(4u<<20)){
+                data_.reserve(rows*stride);
+                ends_.reserve(rows);
+            }
+        }
+    }
+#endif
+    // Probe both edges in large blocks before narrowing to cache lines.
+    // The remaining interior is always copied, including hidden RGB.
+    static auto changed(const std::uint8_t* a,const std::uint8_t* b,std::size_t stride){
+        std::size_t l=0,r=stride;
+        for(std::size_t step:{1024u,128u,32u}){
+            while(r-l>=step&&!std::memcmp(a+l,b+l,step))l+=step;
+            while(r-l>=step&&!std::memcmp(a+r-step,b+r-step,step))r-=step;
+        }
+        return std::pair{l,r};
+    }
 public:
     bool matches(const Image& im)const noexcept{
         return width_ && width_==im.width && height_==im.height && im.pixels.empty();
@@ -35,6 +61,9 @@ public:
             if(y>1&&((sameRow&&*sameRow)||!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride)))
                 ends_.back()=y;
             else{
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                if(data_.capacity()-data_.size()<stride)reserve_repeated(stride,h,y-1);
+#endif
                 ends_.push_back(y);
                 data_.insert(data_.end(),row.begin(),row.end());
             }
@@ -62,6 +91,9 @@ public:
         if(!ends_.empty()&&!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride))
             ends_.back()=height_;
         else{
+#if defined(__APPLE__) && defined(CPV_ARM64)
+            if(data_.capacity()-data_.size()<stride)reserve_repeated(stride,im.height,height_-count);
+#endif
             ends_.push_back(height_);
             data_.insert(data_.end(),row.begin(),row.end());
         }
@@ -139,9 +171,7 @@ public:
                     // destination row in this intersection contains old.
                     // Compare whole pixels, including RGB under zero alpha.
                     if(stop-y>=2&&stride>=512){
-                        std::size_t left=0,right=stride;
-                        while(right-left>=128&&!std::memcmp(row+left,old+left,128))left+=128;
-                        while(right-left>=128&&!std::memcmp(row+right-128,old+right-128,128))right-=128;
+                        auto [left,right]=changed(row,old,stride);
                         if(left||right<stride){
                             for(;y<stop;++y)std::memcpy(dst.pixels.data()+stride*y+left,row+left,right-left);
                             continue;
@@ -186,9 +216,7 @@ public:
                 const auto stop=std::min({end,*it,*prev});
                 auto* before=dst+stride*y;
                 if(std::memcmp(before,line.data(),stride)){
-                    std::size_t l=0,r=stride;
-                    while(r-l>=128&&!std::memcmp(before+l,line.data()+l,128))l+=128;
-                    while(r-l>=128&&!std::memcmp(before+r-128,line.data()+r-128,128))r-=128;
+                    auto [l,r]=changed(before,line.data(),stride);
                     for(auto j=y;j<stop;++j)
                         std::memcpy(dst+stride*j+l,line.data()+l,r-l);
                 }

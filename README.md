@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.7/ClassicPhotoViewer-1.6.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.8/ClassicPhotoViewer-1.6.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -170,6 +170,8 @@ The document renderer supports selected embedded fonts, Windows and Mac Cyrillic
 | FITS, XISF and GeoTIFF | `.fits` `.fit` `.fts` `.xisf` `.geotiff` `.geotif` |
 | Netpbm, portable float maps and PGX | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` `.pgx` |
 
+The viewer identifies DICOM objects without image pixels separately from decoding failures. It supports selected lossless JPEG RGB frames, tiled FITS cubes with additional unit-tile axes and legacy XISF UInt16 attachments with matching FITS dimensions. NITF support includes selected T.4, tiled JPEG and masked JPEG imagery. The viewer is intended for visual inspection, not medical diagnosis.
+
 Use **Page Up** and **Page Down** to browse slices in supported volumes, including spectral FITS cubes and XISF arrays. The viewer reads large Nikon ND2 stacks one plane at a time from disk. Nikon ND2 supports legacy JPEG 2000 stacks, XML and binary attributes, and selected uncompressed or lossless zlib planes. Colour camera images and separate grayscale acquisition channels are shown as pages. Instrument overlays and acquisition settings remain outside the image.
 
 FITS support includes selected tiled Rice spectra, PLIO masks and quantized floating-point data. XISF supports monolithic grayscale and RGB images, complex sample magnitudes, and inline, embedded or attached pixels. Selected DICOM transfer syntaxes include JPEG-LS with windowing, JPEG XL, per-frame Deflate and RLE. Medical images are for visual reference only.
@@ -201,4 +203,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage72-1.6.7/docs/STAGE_72.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage73-1.6.8/docs/STAGE_73.md) · [License](LICENSE)

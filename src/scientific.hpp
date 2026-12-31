@@ -1,7 +1,13 @@
 #pragma once
 #include "scene.hpp"
 #include "tiff.hpp"
+#include <stdexcept>
 namespace cpv::science {
+// Only a complete top-level dataset can signal this. Never include tag
+// values in the exception, since it also reaches the diagnostic UI.
+struct NoDicomPixels final : std::runtime_error {
+    NoDicomPixels():std::runtime_error("This DICOM object contains no image pixels."){}
+};
 // Above the ordinary input cap require an XISF header or the matching
 // header and trailing directory signature of a Nikon microscope stack.
 inline constexpr std::size_t xisf_limit=400u<<20;

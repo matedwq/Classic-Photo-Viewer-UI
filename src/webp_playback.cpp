@@ -17,6 +17,11 @@ WebpPlayback::WebpPlayback(WebpAnimation a):animation_(std::move(a)){
                    (f.image.pixels.size()==std::size_t(w)*h*4||f.rows.matches(f.image))&&(f.no_blend||!f.alpha_hint);
         });
     if(!direct)canvas_.emplace(w,h);
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    // The Apple surface renderer can use complete row runs from
+    // frame zero. image() still materialises exact BGRA on demand.
+    direct_=compact_rows()!=nullptr;
+#endif
     show(0);
     // One displayed frame is static, even when the loop field is zero.
     finished_=animation_.frames.size()==1;

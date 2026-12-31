@@ -11,11 +11,64 @@ struct Cursor {
     }
     U decimal(U n){return number<U>(take(n));}
 };
+// Walk the structural markers of a C3 block. Never split at a marker
+// inside a length-delimited APP segment or at a stuffed entropy byte.
+Image jpegBlock(B& data,U divisor,U w,U h){
+    check(data.size()>4 && data[0]==255 && data[1]==216);
+    bool tables=false,nitf=false,baseline=false,scan=false;
+    size_t pos=2,insert=0;
+    for(U step=0;step<2048;++step){
+        if(scan){
+            while(pos<data.size()){
+                auto p=std::find(data.begin()+pos,data.end(),255);
+                pos=size_t(p-data.begin());
+                check(pos+1<data.size());
+                if(data[pos+1]!=0 && (data[pos+1]<208||data[pos+1]>215))break;
+                pos+=2;
+            }
+            scan=false;
+        }
+        check(pos<data.size()&&data[pos]==255);
+        while(pos<data.size()&&data[pos]==255)++pos;
+        check(pos<data.size());
+        U marker=data[pos++];
+        if(marker==217){
+            auto src=data.first(pos);
+            data=data.subspan(pos);
+            V rebuilt;
+            if(!tables&&baseline&&nitf&&insert){
+                auto t=jpeg_standard_tables();
+                rebuilt.reserve(src.size()+4+t.size());
+                rebuilt.insert(rebuilt.end(),src.begin(),src.begin()+insert);
+                rebuilt.insert(rebuilt.end(),{255,196,uint8_t((t.size()+2)>>8),uint8_t(t.size()+2)});
+                rebuilt.insert(rebuilt.end(),t.begin(),t.end());
+                rebuilt.insert(rebuilt.end(),src.begin()+insert,src.end());
+                src=rebuilt;
+            }
+            return decode_jpeg_reduced(src,divisor);
+        }
+        auto n=bits(data,pos,2,true);
+        check(n>=2&&n<=data.size()-pos);
+        if(marker==230&&n>=6&&text(data.subspan(pos+2,4))=="NITF")nitf=true;
+        if(marker==196)tables=true;
+        if(marker>=192&&marker<=195){
+            check(n>=8&&bits(data,pos+3,2,true)==h&&bits(data,pos+5,2,true)==w);
+            baseline=marker==192;
+        }
+        if(marker==218){
+            if(!insert)insert=pos-2;
+            scan=true;
+        }
+        pos+=n;
+    }
+    throw std::runtime_error("Invalid NITF JPEG block");
+}
 struct Segment {
     Plane p;
     Size length{};
     U columns{},rows{},w{},h{},depth{},bands{},band{};
     char mode{};
+    bool t4{},mixed{},maskedJpeg{};
     enum Coding{raw,masked,wavelet,jpeg,fax} coding{};
     void parse(B header,bool legacy){
         auto s=text(header);
@@ -36,10 +89,14 @@ struct Segment {
         if(code=="NC")coding=raw;
         else if(code=="NM")coding=masked;
         else{
-            c.take(4);
+            auto rate=trim(c.take(4));
             if(code=="C8")coding=wavelet;
-            else if(code=="C3")coding=jpeg;
-            else{check(code=="C1");coding=fax;}
+            else if(code=="C3"||code=="M3"){coding=jpeg;maskedJpeg=code=="M3";}
+            else{
+                check(code=="C1");coding=fax;
+                mixed=rate=="2DS"||rate=="2DH";
+                t4=mixed||rate=="1D";
+            }
         }
         bands=c.decimal(1);if(!bands&&!legacy)bands=c.decimal(5);
         check(bands&&bands<=256);
@@ -84,8 +141,11 @@ struct Segment {
             p.lo=0;p.hi=double((Size(1)<<p.precision)-1);
         }
         p.validate();
-        if(coding==wavelet||coding==jpeg){
-            check(columns==1&&rows==1&&bands==p.channels);
+        if(coding==wavelet)check(columns==1&&rows==1&&bands==p.channels);
+        if(coding==jpeg){
+            check(bands==p.channels);
+            if(maskedJpeg||columns*rows>1)
+                check((bands==1||mode!='S')&&Size(columns)*rows*w*h<=(64u<<20));
         }
     }
     Image draw(TiffInput input,U edge)const{
@@ -108,13 +168,47 @@ struct Segment {
         if(coding==jpeg){
             U d=1;
             while(edge&&d<8&&std::max(p.w,p.h)>=Size(edge)*2*d)d*=2;
-            auto im=decode_jpeg_reduced(src,d);
-            check(im.width==(p.w+d-1)/d&&im.height==(p.h+d-1)/d);
-            return im;
+            if(!maskedJpeg&&columns*rows==1){
+                Image im;
+                try{im=decode_jpeg_reduced(src,d);}
+                catch(const std::runtime_error&){im=jpegBlock(src,d,p.w,p.h);}
+                check(im.width==(p.w+d-1)/d&&im.height==(p.h+d-1)/d);
+                return im;
+            }
+            B offsets;
+            if(maskedJpeg){
+                Header mask{src,true};
+                U first=mask.u32(0),start=10+(mask.u16(8)+7)/8;
+                check(mask.u16(4)==4 && first<=src.size() && start+4*rows*columns<=first);
+                offsets=src.subspan(start,4*rows*columns);
+                src=src.subspan(first);
+            }
+            // Tile boundaries must stay on the same reduced IDCT grid.
+            while(d>1&&(w%d||h%d))d/=2;
+            U cw=(p.w+d-1)/d,ch=(p.h+d-1)/d;
+            Image canvas{cw,ch,V(4*Size(cw)*ch)};
+            size_t consumed=0;
+            for(U i=0;i<columns*rows;++i){
+                if(maskedJpeg){
+                    auto at=bits(offsets,4*i,4,true);
+                    if(at==UINT32_MAX)continue;
+                    check(at>=consumed&&at<src.size());
+                    consumed=at;
+                }
+                auto block=src.subspan(consumed);
+                auto im=jpegBlock(block,d,w,h);
+                consumed=src.size()-block.size();
+                check(im.width==w/d&&im.height==h/d);
+                U x=i%columns*im.width,y=i/columns*im.height;
+                for(U j=0;j<std::min(ch-y,im.height);++j)
+                    std::memcpy(canvas.pixels.data()+4*(Size(y+j)*cw+x),
+                                im.pixels.data()+4*Size(j)*im.width,4*std::min(cw-x,im.width));
+            }
+            return canvas;
         }
         if(coding==fax){
             check(depth==1&&bands==1&&columns==1&&rows==1&&w==p.w&&h==p.h);
-            auto packed=decode_tiff_fax(src,w,h,4,0,1);
+            auto packed=t4?decode_nitf_t4(src,w,h,mixed):decode_tiff_fax(src,w,h,4,0,1);
             const auto stride=(w+7)/8;
             check(packed.size()==stride*Size(h));
             V pixels(Size(w)*h);

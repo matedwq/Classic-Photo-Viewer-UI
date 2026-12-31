@@ -620,6 +620,10 @@ struct FitsTable {
     int depth{};
     U axes{},w{},h=1,z{},tw{},th=1,tz=1,block=32,word=4;
     Size heap=0;
+    // FITS stores axis 3 fastest among the page dimensions. A unit
+    // tile on each higher axis leaves the row addressing unchanged.
+    std::array<U,10> extra{};
+    bool unitTiles=true;
     S codec;
     void card(S key,S value) {
         if (key=="ZIMAGE") compressed=value=="T";
@@ -645,6 +649,10 @@ struct FitsTable {
         else if (key=="ZNAXIS1") w=number<U>(value);
         else if (key=="ZNAXIS2") h=number<U>(value);
         else if (key=="ZNAXIS3") z=number<U>(value);
+        else if(key.size()==7 && key.starts_with("ZNAXIS") && key[6]>='4' && key[6]<='9')
+            extra[key[6]-'0']=number<U>(value);
+        else if(key.size()==6 && key.starts_with("ZTILE") && key[5]>='4' && key[5]<='9')
+            unitTiles&=number<U>(value)==1;
         else if (key=="ZTILE3") tz=number<U>(value);
         else if (key=="ZTILE1") tw=number<U>(value);
         else if (key=="ZTILE2") th=number<U>(value);
@@ -657,7 +665,12 @@ struct FitsTable {
         bool quantized=codec=="RICE_1"&&depth<0;
         if(quantized)check(!wide&&scaleColumn&&zeroColumn&&scaleDouble&&zeroDouble&&subtractive&&stride==24&&word==4&&dither&&dither<=10000);
         if(wide)check(stride>=16);
-        p.count=axes==3?z:1;
+        p.count=axes>=3?z:1;
+        check(unitTiles&&p.count);
+        for(U i=4;i<=axes;++i){
+            check(extra[i]&&extra[i]<=65536/p.count);
+            p.count*=extra[i];
+        }
         p.w=w;p.h=h;p.bytes=U(std::abs(depth))/8;
         p.kind=depth<0?Kind::floating:depth==8?Kind::uint:Kind::sint;
         p.validate();
@@ -816,7 +829,7 @@ Scene fits(TiffInput input) {
             check(count <= 65536);
             p.count = U(count);
             images.push_back(volume("FITS",input,{p}));
-        } else if (!image && table.compressed && table.column && (table.axes>=1&&table.axes<=3) &&
+        } else if (!image && table.compressed && table.column && (table.axes>=1&&table.axes<=9) &&
                    depth==8 && axes==2 && groups==1 &&
                    (table.depth==8 || table.depth==16 || table.depth==32 || table.depth==-32 || table.depth==-64) &&
                    ((table.shorts&&table.codec=="PLIO_1"&&table.depth>0)||

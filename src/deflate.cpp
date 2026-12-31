@@ -621,7 +621,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         unsigned priorA=1,priorB=0;
         bool* identical{};
 #ifdef CPV_PNG_PIPELINE
-        std::size_t first=0;
+        std::size_t first=0,matchedThrough=0;
         std::optional<RowFlight> flight;
 #endif
         Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker,bool* same)
@@ -661,6 +661,9 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // in the starting A. Compare every byte, including the filter.
             // Compaction always preserves 32768 bytes of history.
             const auto startA=a,startB=b;
+#ifdef CPV_PNG_PIPELINE
+            exactRow|=matchedThrough>=count;
+#endif
             const bool same=(exactRow||stride>=512)&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
                             (exactRow||!std::memcmp(line.data(),line.data()-stride,stride));
             if(identical)*identical=same;
@@ -690,6 +693,13 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             advance(1);
         }
         void repeat(unsigned distance,unsigned n){
+#ifdef CPV_PNG_PIPELINE
+            // Adjacent stride-distance matches can cover a whole scanline
+            // even when no individual token is that long. Compare positions
+            // in the logical stream so buffer compaction cannot alias them.
+            if(distance==stride && (pos+stride==end||matchedThrough==count))
+                matchedThrough=count+n;
+#endif
             // Avoid a second bounds calculation and split loop for the
             // common in-row match. Preserve the original scanline history.
 #ifdef CPV_ARM64

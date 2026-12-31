@@ -236,6 +236,11 @@ struct Bits{
         auto copy=*this;while(copy.remaining())if(copy.bit())return false;
         return true;
     }
+    void nitfSync(){
+        unsigned n=0;
+        while(!bit())if(++n>65536)bad();
+        if(n<11)bad();
+    }
     void eol(bool aligned){
         unsigned n=0;
         while(!bit()){if(++n>18)bad();}
@@ -370,8 +375,8 @@ void decode_sff_line(std::span<const std::uint8_t> data,unsigned width,std::span
     one(bits,row,width,true);
     if(bits.remaining()>=8)bad();
 }
-std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
-    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf){
+static std::vector<std::uint8_t> faxRows(std::span<const std::uint8_t> data,
+    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf,bool nitf){
     if(data.empty()||data.size()>256u*1024u*1024u||!width||width>262144||!rows||
        std::uint64_t(width)*rows>128u*1024u*1024u||(fill!=1&&fill!=2)||
        (compression!=2&&compression!=3&&compression!=4)||
@@ -383,7 +388,7 @@ std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
         auto row=std::span(result).subspan(std::size_t(y)*stride,stride);
         bool isOne=compression==2;
         if(compression==3){
-            b.eol((options&4)!=0);
+            if(nitf)b.nitfSync();else b.eol((options&4)!=0);
             isOne=!(options&1)||b.bit()!=0;
             if(y==0&&!isOne)bad();
         }
@@ -401,8 +406,12 @@ std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
     else if(!b.padding()){
         if(compression==4){b.eol(false);b.eol(false);}
         else for(unsigned i=0;i<6;++i){
-            b.eol((options&4)!=0);
+            if(nitf)b.nitfSync();else b.eol((options&4)!=0);
             if((options&1)&&!b.bit())bad();
+        }
+        if(nitf&&(options&1)&&!b.padding()){
+            b.eol(false);
+            if(!b.bit())bad();
         }
         // Some PDF producers word-align Group 4 data after EOFB.
         const unsigned pad=pdf&&compression==4?(data.size()%4==0?31u:data.size()%2==0?15u:7u):7u;
@@ -413,6 +422,14 @@ std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
         }
     }
     return result;
+}
+std::vector<std::uint8_t> decode_tiff_fax(std::span<const std::uint8_t> data,
+    unsigned width,unsigned rows,unsigned compression,unsigned options,unsigned fill,bool pdf){
+    return faxRows(data,width,rows,compression,options,fill,pdf,false);
+}
+std::vector<std::uint8_t> decode_nitf_t4(std::span<const std::uint8_t> data,
+    unsigned width,unsigned rows,bool mixed){
+    return faxRows(data,width,rows,3,mixed?1:0,1,false,true);
 }
 }
 
