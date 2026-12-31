@@ -175,7 +175,29 @@ V inlineBytes(S s,S encoding){
     check(!out.empty()&&bitsLeft==2*pad&&!(acc&((1u<<bitsLeft)-1)));
     return out;
 }
-Frame image(S attrs,S body,Size first,Size total,S dataTag={}){
+// Some early monolithic files left sampleFormat empty. Require an
+// uncompressed attachment, matching FITS dimensions and an unambiguous
+// width. The ordinary block checks below still require an exact byte count.
+S legacyFormat(S children,const Plane& p){
+    check(p.channels==1 && p.count==1);
+    U flags=0;
+    for(U i=0;i<64;++i){
+        children=trim(children);
+        if(!children.starts_with("<FITSKeyword "))break;
+        auto end=children.find("/>");
+        check(end!=S::npos);
+        auto tag=children.substr(13,end-13);
+        auto key=attr(tag,"name"),v=attr(tag,"value");
+        if(key=="BITPIX"){check(v=="16");flags|=1;}
+        if(key=="NAXIS"){check(v=="2");flags|=2;}
+        if(key=="NAXIS1"){check(number<U>(v)==p.w);flags|=4;}
+        if(key=="NAXIS2"){check(number<U>(v)==p.h);flags|=8;}
+        children.remove_prefix(end+2);
+    }
+    check(flags==15);
+    return "UInt16";
+}
+Frame image(S attrs,S body,Size first,Size total,S dataTag={},S children={}){
     Frame f;
     auto& p=f.plane;
     auto geometry=attr(attrs,"geometry");
@@ -196,6 +218,8 @@ Frame image(S attrs,S body,Size first,Size total,S dataTag={}){
     check(order.empty()||order=="little"||order=="big");
     p.big=order=="big";
     auto type=attr(attrs,"sampleFormat");
+    if(type.empty()&&attr(attrs,"location").starts_with("attachment:")&&attr(attrs,"compression").empty())
+        type=legacyFormat(children,p);
     if(type.starts_with("UInt")){
         const U depth=number<U>(type.substr(4));
         check(depth==8||depth==16||depth==32||depth==64);
@@ -318,7 +342,8 @@ Scene xisf(TiffInput input,bool* flat16){
             if(astro::attr(tag,"location")=="embedded"){
                 check(!single);
                 pending=tag;
-            }else frames.push_back(astro::image(tag,single?S{}:xml.substr(0,xml.find('<')),16+n,input.length));
+            }else frames.push_back(astro::image(tag,single?S{}:xml.substr(0,xml.find('<')),16+n,input.length,
+                                                 {},single?S{}:xml.substr(0,16384)));
         }else if(stack.size()==2&&stack.back()=="Image"&&name=="Data"&&!pending.empty()){
             check(!single);
             frames.push_back(astro::image(pending,xml.substr(0,xml.find('<')),16+n,input.length,tag));

@@ -3,6 +3,9 @@
 #include <span>
 #include <vector>
 namespace cpv {
+// NITF C1 uses T.4 with long scan-line fill and an optional extra RTC tag.
+std::vector<std::uint8_t> decode_nitf_t4(std::span<const std::uint8_t> data,
+    unsigned width,unsigned rows,bool mixed);
 void decode_sff_line(std::span<const std::uint8_t>,unsigned,std::span<std::uint8_t>);
 // TIFF CCITT 2/3/4, packed output in MSB-first order irrespective of
 // the compressed bit order. Zero/one samples are photometric-independent.

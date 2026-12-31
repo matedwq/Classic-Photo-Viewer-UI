@@ -126,6 +126,64 @@ public:
             count-=n;
         }
     }
+    // Each distinct row of a compact poster needs just one horizontal
+    // reduction. Intersect its run with complete output footprints in
+    // disjoint bands. No byte-sized intermediate or rounded alpha.
+    template<class Packed>
+    void poster(const Packed& packed){
+        if(y||packed.width()!=width||packed.height()!=height||packed.ends().empty()||
+           packed.ends().back()!=height)
+            throw ThumbnailError(ThumbnailFailure::invalid,"Invalid poster runs");
+        if(decode_policy.scalar||width<128||height<32){
+            packed.each_run([&](auto row,unsigned n){append_equal(row,n);});
+            return;
+        }
+        const auto bands=std::min({out.height,4u,1+unsigned(Wide(width)*packed.ends().size()/131072)});
+        std::array<bool,4> alpha{};
+        heif_parallel_for(0,bands,bands,[&](std::size_t band){
+            auto first=unsigned(out.height*band/bands),last=unsigned(out.height*(band+1)/bands);
+            std::vector<Cell> cells(out.width);
+            unsigned end=0;
+            packed.each_run([&](auto row,unsigned count){
+                const auto top=end;
+                end+=count*out.height;
+                if(top>=last*height||end<=first*height)return;
+                cancel.check();
+                const auto a=std::max(first,top/height),b=std::min(last,(end-1)/height+1);
+                for(unsigned i=0;i<out.width;++i){
+                    auto c=columns[i];
+                    unsigned line[4]{};
+#ifdef CPV_ARM64
+                    vst1q_u32(line,pixel_ops::weighted_span<true>(row.data(),c.first,c.last,c.left,c.right,out.width));
+#else
+                    auto add=[&](unsigned x,unsigned weight){
+                        auto p=row.data()+4*x;
+                        weight*=p[3];line[3]+=weight;
+                        for(unsigned k=0;k<3;++k)line[k]+=p[k]*weight;
+                    };
+                    add(c.first,c.left);
+                    for(unsigned x=c.first+1;x<c.last;++x)add(x,out.width);
+                    if(c.first!=c.last)add(c.last,c.right);
+#endif
+                    auto& acc=cells[i];
+                    for(auto j=a;j<b;++j){
+                        const auto boundary=(j+1)*height;
+                        auto weight=std::min(end,boundary)-std::max(top,j*height);
+                        for(unsigned k=0;k<4;++k)acc[k]+=Wide(line[k])*weight;
+                        if(end>=boundary){
+                            auto dst=out.pixels.data()+4*(std::size_t(flip?out.height-1-j:j)*out.width+i);
+                            for(unsigned k=0;k<3;++k)dst[k]=weighted(acc[k]);
+                            dst[3]=opaque(acc[3]);
+                            alpha[band]|=dst[3]!=255;
+                            acc={};
+                        }
+                    }
+                }
+            });
+        });
+        for(bool flag:alpha)out.has_alpha|=flag;
+        y=height;dy=out.height;
+    }
     // Native PNG rows arrive in order. Keep the fractional boundary
     // scanline between strips, with a bounded pair of buffers on Apple.
     template<unsigned Step,bool Alpha>

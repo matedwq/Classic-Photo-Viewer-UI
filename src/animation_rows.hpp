@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace cpv {
 // Lossless vertical runs for independently displayed animation frames.
@@ -15,6 +16,16 @@ class AnimationRows {
     std::vector<std::uint32_t> ends_;
     std::vector<std::uint8_t> data_;
     std::uint32_t width_{},height_{};
+    // Probe both edges in large blocks before narrowing to cache lines.
+    // The remaining interior is always copied, including hidden RGB.
+    static auto changed(const std::uint8_t* a,const std::uint8_t* b,std::size_t stride){
+        std::size_t l=0,r=stride;
+        for(std::size_t step:{1024u,128u,32u}){
+            while(r-l>=step&&!std::memcmp(a+l,b+l,step))l+=step;
+            while(r-l>=step&&!std::memcmp(a+r-step,b+r-step,step))r-=step;
+        }
+        return std::pair{l,r};
+    }
 public:
     bool matches(const Image& im)const noexcept{
         return width_ && width_==im.width && height_==im.height && im.pixels.empty();
@@ -139,9 +150,7 @@ public:
                     // destination row in this intersection contains old.
                     // Compare whole pixels, including RGB under zero alpha.
                     if(stop-y>=2&&stride>=512){
-                        std::size_t left=0,right=stride;
-                        while(right-left>=128&&!std::memcmp(row+left,old+left,128))left+=128;
-                        while(right-left>=128&&!std::memcmp(row+right-128,old+right-128,128))right-=128;
+                        auto [left,right]=changed(row,old,stride);
                         if(left||right<stride){
                             for(;y<stop;++y)std::memcpy(dst.pixels.data()+stride*y+left,row+left,right-left);
                             continue;
@@ -186,9 +195,7 @@ public:
                 const auto stop=std::min({end,*it,*prev});
                 auto* before=dst+stride*y;
                 if(std::memcmp(before,line.data(),stride)){
-                    std::size_t l=0,r=stride;
-                    while(r-l>=128&&!std::memcmp(before+l,line.data()+l,128))l+=128;
-                    while(r-l>=128&&!std::memcmp(before+r-128,line.data()+r-128,128))r-=128;
+                    auto [l,r]=changed(before,line.data(),stride);
                     for(auto j=y;j<stop;++j)
                         std::memcpy(dst+stride*j+l,line.data()+l,r-l);
                 }

@@ -672,7 +672,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
     };
     auto reduce_poster=[&](const AnimationRows& packed)->DecodedThumbnail{
         ThumbnailRows rows(packed.width(),packed.height(),edge,limits,cancellation);
-        packed.each_run([&](View line,unsigned n){rows.append_equal(line,n);});
+        rows.poster(packed);
         info.decoded_width=packed.width();info.decoded_height=packed.height();
         return {rows.finish(),info};
     };

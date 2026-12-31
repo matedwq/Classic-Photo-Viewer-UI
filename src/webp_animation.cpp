@@ -32,6 +32,15 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         }
         return out;
     }
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    // Reuse the same compact representation for independent retained
+    // lossless frames in both playback entry points. Short animations
+    // remain seekable. The raw rectangle API is never compacted.
+    compact|=streaming&&!decode_policy.scalar&&parsed.frames.size()<=12&&
+        std::all_of(parsed.frames.begin(),parsed.frames.end(),[](const auto& f){
+            return f.codec==WebpCodec::vp8l;
+        });
+#endif
     compact=compact&&!parsed.partial&&retained>=(24u<<20)&&parsed.frames.size()>=4&&
         std::all_of(parsed.frames.begin(),parsed.frames.end(),[&](const auto& f){
             return !f.x&&!f.y&&f.width==parsed.width&&f.height==parsed.height&&

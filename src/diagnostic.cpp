@@ -603,7 +603,12 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
                 r.format="PDF";
             else try {r.format=signature(bytes);} catch (...) {} // Failed inspection must never gate decoding.
             auto start=Clock::now();
-            try {first_image(bytes,r);} catch (...) {r.error=failure();}
+            try {first_image(bytes,r);}
+            catch(const science::NoDicomPixels&){
+                r.format="DICOM";r.view="NO_PIXEL_DATA";r.stage="COMPLETE";
+                r.thumb="NOT_APPLICABLE";r.viewer_us=elapsed(start);
+                return;
+            } catch (...) {r.error=failure();}
             r.viewer_us=elapsed(start);
             try {coding(bytes,r);} catch (...) {} // inspection is independent of decoding
             if(scope==Scope::all&&r.view!="FAILED"){
@@ -642,9 +647,10 @@ std::wstring_view registered(const fs::path& path) {
 void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view registered_ext) {
     ++stats.files;
     if (r.view=="OK") ++stats.opened;
+    else if (r.view=="NO_PIXEL_DATA") ++stats.no_pixels;
     else if (r.view=="FAILED") ++stats.failed;
     else ++stats.recovered;
-    if (r.thumb!="OK") ++stats.thumbnail_failures;
+    if (r.thumb!="OK"&&r.thumb!="NOT_APPLICABLE") ++stats.thumbnail_failures;
     out<<"\r\n[Item "<<stats.files<<"]\r\nType hint: ";
     if (registered_ext.empty()) out<<"OTHER";
     else for (auto c : registered_ext) out<<static_cast<char>(c);
@@ -776,7 +782,7 @@ Report scan(const std::vector<fs::path>& inputs, Progress& progress,Scope scope)
     auto& r=s.stats;
     s.out<<"\r\n[Summary]\r\nFiles: "<<r.files<<"\r\nOpened: "<<r.opened
          <<"\r\nPartial or preview: "<<r.recovered<<"\r\nFailed: "<<r.failed
-         <<"\r\nThumbnail failures: "<<r.thumbnail_failures<<"\r\nSkipped or inaccessible: "<<r.skipped
+         <<"\r\nDICOM without pixels: "<<r.no_pixels<<"\r\nThumbnail failures: "<<r.thumbnail_failures<<"\r\nSkipped or inaccessible: "<<r.skipped
          <<"\r\nStopped early: "<<(r.stopped?"YES":"NO")<<"\r\n";
     if(auto peak=peak_kib())s.out<<"Process peak KiB: "<<peak<<"\r\n";
     r.text=std::move(s.out).str();

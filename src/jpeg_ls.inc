@@ -304,7 +304,9 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
                 p[i].reset(w);
             }
             Scan scan(b, pos, int(depth), s[2 * nc + 1], params);
-            check(!hp || (nc == 3 && (depth == 8 || depth == 16) && scan.maxv == (1 << depth) - 1));
+            // The inverse HP lifting steps use the actual SOF precision.
+            // Also accept legacy encoders with a full 10/12-bit modulus.
+            check(!hp || (nc == 3 && scan.maxv == (1 << depth) - 1));
             if(sampled){
                 // Each component contributes Vi lines per MCU row. Keep
                 // separate predictors and run indices, but share contexts.
