@@ -59,7 +59,6 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
     Phrase previous{};
     out.resize(expected);
     std::size_t written=0;
-#if defined(__APPLE__) || defined(CPV_AMD64)
     // Nine to twelve bits always fit, even at bit seven. Read the
     // unaligned window directly and use a bounded tail at end of input.
     std::size_t cursor=0;
@@ -77,30 +76,6 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
         return (word>>shift)&((1u<<n)-1);
     };
     auto code=[&]{return readCode(width);};
-#else
-    std::size_t pos=0;unsigned bits=0;std::uint64_t acc=0;
-    auto remaining=[&]{return (bytes.size()-pos)*8+bits;};
-    auto code=[&]{
-        if(bits<width){
-            // All supported hosts are little-endian. A refill starts with
-            // at most 11 residual bits and never reads past a substream.
-            if(bytes.size()-pos>=8){
-                std::uint64_t word;
-                std::memcpy(&word,bytes.data()+pos,8);
-                // Consume exactly six bytes so all residual bits still fit.
-                acc|=(word&0xffffffffffffULL)<<bits;bits+=48;pos+=6;
-            }else if(bytes.size()-pos>=4){
-                std::uint32_t word;
-                std::memcpy(&word,bytes.data()+pos,4);
-                acc|=std::uint64_t(word)<<bits;bits+=32;pos+=4;
-            }else while(bits<width){
-                if(pos==bytes.size())bad();
-                acc|=std::uint64_t(bytes[pos++])<<bits;bits+=8;
-            }
-        }
-        unsigned v=unsigned(acc)&((1u<<width)-1);acc>>=width;bits-=width;return v;
-    };
-#endif
     try{
     // Some encoders start with a literal. The initial dictionary is
     // already empty and the empty previous phrase rejects dictionary references.
@@ -109,12 +84,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
         // pixel grows the dictionary. Accept only an exact terminal code.
         if(written==expected&&width>minimum+1&&next==(1u<<(width-1))&&
            remaining()==width-1){
-#if defined(__APPLE__) || defined(CPV_AMD64)
             if(readCode(width-1)==eoi)return out;
-#else
-            while(pos<bytes.size()){acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
-            if(acc==eoi)return out;
-#endif
             bad();
         }
         const unsigned in=code();
@@ -133,7 +103,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
             // Short strings dominate many camera and web palettes. Read
             // first, then store, since the extra bytes can overlap. No
             // dictionary entry refers to the uncommitted suffix.
-#if defined(__APPLE__) && defined(CPV_ARM64)
+#ifdef CPV_ARM64
             // One load before one store also covers overlapping short
             // phrases. Both accesses must fit, including near the EOI.
             if(phrase.length<=16&&expected-written>=16){
@@ -163,13 +133,11 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
                 auto* dst=out.data()+written;
                 std::memcpy(dst,src,32);
                 std::memcpy(dst+tail,src+tail,32);
-#if defined(__APPLE__) || defined(CPV_AMD64)
             }else if(phrase.length>64&&phrase.length<=128){
                 const auto* src=out.data()+phrase.offset;
                 auto* dst=out.data()+written;
                 std::memcpy(dst,src,64);
                 std::memcpy(dst+(phrase.length-64),src+(phrase.length-64),64);
-#endif
             }else std::memcpy(out.data()+written,out.data()+phrase.offset,phrase.length);
             written+=phrase.length;
             if(pending)out[written++]=out[phrase.offset];
@@ -224,7 +192,7 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         }
     };
     bool checked=colors.size()==256;
-#if defined(__APPLE__) && defined(CPV_ARM64)
+#ifdef CPV_ARM64
     // A complete index bound also admits short local palettes to the
     // vector lookup. Fall back for reserved out-of-table transparency.
     if(!checked&&count>=256&&!decode_policy.scalar){

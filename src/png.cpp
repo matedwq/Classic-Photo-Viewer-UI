@@ -1,6 +1,12 @@
 #include "pixel_ops.hpp"
 #if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
 #include <arm_acle.h>
+#elif defined(_M_ARM64) && defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 #include <cstring>
 #include "decode_policy.hpp"
@@ -26,10 +32,15 @@ std::uint32_t be32(View b,std::size_t p){
 }
 }
 std::uint32_t image_crc32(View b) noexcept{
-#if defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
-    // Apple silicon has the IEEE CRC instructions (not Castagnoli).
-    // memcpy permits arbitrary chunk alignment without aliasing violations.
-    if(!decode_policy.scalar){
+#if (defined(__APPLE__) && defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)) || \
+    (defined(_M_ARM64) && defined(_MSC_VER) && !defined(__clang__))
+    // PNG uses the IEEE polynomial. CRC32 is optional on Windows ARM64.
+#ifdef _WIN32
+    static const bool available=IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE)!=FALSE;
+#else
+    constexpr bool available=true;
+#endif
+    if(available&&!decode_policy.scalar){
         std::uint32_t state=~0u;
         while(b.size()>=8){
             std::uint64_t word;
@@ -446,7 +457,6 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             ++y;return;
         }
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
-#if defined(__APPLE__)
         // A filter-free RGBA row already has the final samples. Retain
         // the BGRA result as predictor history, just like Sub below.
         if(f==0&&!edge&&!native&&!wide&&!interlace&&depth==8&&color==6&&
@@ -456,7 +466,6 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             previousInImage=true;
             ++y;return;
         }
-#endif
         // Consecutive Sub rows only need the left pixel. Recover RGBA from
         // the stored BGRA row just once when a vertical filter follows.
         if(previousInImage&&f>=2)

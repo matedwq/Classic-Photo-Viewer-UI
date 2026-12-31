@@ -132,9 +132,9 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     };
     struct Job {std::size_t index; Payload data;};
     std::vector<Job> jobs;
-    // Align batches with the available performance cores on Apple silicon.
+    // Bound ARM batches by the detected core and memory capacity.
     // Compressed data, retained bytes and the per-frame cap remain bounded.
-#ifdef __APPLE__
+#ifdef CPV_ARM64
     const unsigned lanes=arm_decode_capacity();
 #elif defined(CPV_AMD64)
     // The retained-frame budget is charged at enqueue time. Each worker

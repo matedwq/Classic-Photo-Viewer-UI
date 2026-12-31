@@ -225,13 +225,13 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
         return;
     }
     // A common modular RGB tree branches on channel, stream, gradient,
-    // west-minus-northwest and the largest error. Keep the predictor state
+    // neighbour differences and the largest error. Keep the predictor state
     // identical but avoid building 16 properties and a reference list per
     // sample. Check the entire tree once, including less frequent leaves.
     if(fast && tree.weighted && dst.data.size()>=4096 &&
        std::all_of(tree.nodes.begin(),tree.nodes.end(),[](const Node& node){
            const auto k=node.property;
-           return k<0 ? node.predictor==5||node.predictor==6 : k==0||k==1||k==9||k==10||k==15;
+           return k<0 ? node.predictor==5||node.predictor==6 : k==0||k==1||(k>=9&&k<=12)||k==15;
        })){
         Adaptive wp(weights,dst.w);
         Adaptive::Table table;
@@ -242,13 +242,18 @@ void samples(Planes& p,unsigned c,unsigned sid,const Tree& tree,Stream& input,un
             for(unsigned x=0;x<dst.w;++x){
                 Around a(dst,x,y);
                 wp.prepare(x,a,&table);
+                // Property values wrap exactly as in the complete MA tree.
+                // Index the small neighbourhood directly, even when nodes
+                // alternate between different predictor properties.
+                int props[16];
+                props[0]=narrow(c);props[1]=narrow(sid);
+                props[9]=narrow(a.w+a.n-a.nw);props[10]=narrow(a.w-a.nw);
+                props[11]=narrow(a.nw-a.n);props[12]=narrow(a.n-a.ne);
+                props[15]=narrow(wp.largest);
                 const Node* leaf=&fixed;
                 for(unsigned step=depth;leaf->property>=0;++step){
                     require(step<128,"JPEG XL MA tree depth");
-                    const auto k=leaf->property;
-                    const i64 v=k==15 ? wp.largest : k==10 ? a.w-a.nw : k==9 ? a.w+a.n-a.nw :
-                                k==0 ? c : sid;
-                    leaf=&tree.nodes[leaf->next+(narrow(v)<=leaf->split)];
+                    leaf=&tree.nodes[leaf->next+(props[leaf->property]<=leaf->split)];
                 }
                 const auto v=i64(residual(leaf->context))*leaf->multiplier+leaf->bias;
                 row[x]=narrow(v+a.predict(leaf->predictor,wp.output));

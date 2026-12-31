@@ -43,7 +43,7 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         const auto& f=parsed.frames[i];
         auto& frame=out.frames[i];
         frame={{},f.x,f.y,f.duration_ms,f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
-#if defined(__APPLE__) && defined(CPV_ARM64)
+#ifdef CPV_ARM64
         bool pack=compact&&i;
         // Include the first full, lossless replacement. Playback can
         // seed the reusable expansion buffer with it and patch the next
@@ -88,7 +88,7 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         // A valid RIFF directory does not guarantee valid entropy. Workers
         // join before the exception escapes. A missing rectangle terminates
         // the sequence even if a later worker has already produced pixels.
-#if defined(__APPLE__) && defined(CPV_ARM64)
+#ifdef CPV_ARM64
         const auto& first=out.frames.front();
         if(!streaming||(first.image.pixels.empty()&&!first.rows.matches(first.image)))throw;
 #else

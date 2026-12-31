@@ -1,0 +1,50 @@
+name: Stage 77 Quick Look and playback pairs
+on:
+  push:
+    branches: ['stage77-1.7.2']
+    paths: ['.github/workflows/stage77-provider.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 44c6b664235f6a824949bb3d5c0e66dc899caf6aaad95685ff9f0128085b68df
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage76_mac.cpp baseline/tools/
+          for src in baseline .; do
+            printf '\nadd_executable(provider tools/stage76_mac.cpp)\ntarget_include_directories(provider PRIVATE ports/macos-arm64)\ntarget_compile_options(provider PRIVATE -fblocks)\ntarget_link_libraries(provider PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Compare five sizes, exact repeats, playback and peak memory
+        run: |
+          set -euo pipefail
+          options=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+          cmake -S baseline -B base "${options[@]}"
+          cmake -S . -B build "${options[@]}"
+          for dir in base build; do
+            cmake --build "$dir" --target provider --config Release --parallel 4
+          done
+          python3 tools/stage76_mac.py base/provider build/provider
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provider-${{ matrix.os }}
+          path: provider.json
+          if-no-files-found: error

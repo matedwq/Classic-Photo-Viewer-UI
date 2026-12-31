@@ -1,4 +1,5 @@
 #include "jxl_transform.hpp"
+#include "decode_policy.hpp"
 #include "jxl_basis.hpp"
 #include <numbers>
 #include <numeric>
@@ -50,6 +51,37 @@ void cosine(Array& a,unsigned w,unsigned h,bool forward=false){
     // zero coefficients and keep the summation order for nonzero terms.
     if(!forward&&w==8&&h==8){
         const auto& mat=basis(8,false);
+        // Work on eight output coordinates together. Accumulate frequency
+        // terms in the reference order, with no fused multiply-add. Keep
+        // the intermediate row-major so the vertical pass has unit stride.
+        if(!decode_policy.scalar){
+            static const auto columns=[]{
+                std::array<float,64> b{};
+                const auto& m=basis(8,false);
+                for(unsigned k=0;k<8;++k)for(unsigned x=0;x<8;++x)b[8*k+x]=m[8*x+k];
+                return b;
+            }();
+            float rows[64];
+            unsigned height=8;
+            while(height>1&&std::all_of(a.begin()+8*(height-1),a.begin()+8*height,
+                                         [](float x){return x==0.f;}))--height;
+            for(unsigned r=0;r<height;++r){
+                const float* src=a.data()+8*r;
+                auto* line=rows+8*r;
+                std::fill_n(line,8,src[0]);
+                unsigned count=8;
+                while(count>1&&src[count-1]==0.f)--count;
+                for(unsigned k=1;k<count;++k)
+                    for(unsigned x=0;x<8;++x)line[x]+=src[k]*columns[8*k+x];
+            }
+            for(unsigned y=0;y<8;++y){
+                auto* dst=a.data()+8*y;
+                std::copy_n(rows,8,dst);
+                for(unsigned k=1;k<height;++k)
+                    for(unsigned x=0;x<8;++x)dst[x]+=rows[8*k+x]*mat[8*y+k];
+            }
+            return;
+        }
         auto pass=[&](const float* src,float* dst){
             for(unsigned r=0;r<8;++r,src+=8){
                 unsigned count=8;
