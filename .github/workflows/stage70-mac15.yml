@@ -1,4 +1,4 @@
-# Qualify vector, MNG, JNG, raster and animation changes and matching shipping kits.
+# Build both JNG symbols for the scalar JPEG comparison and qualify the shipping binaries.
 name: Stage 70 macos-15 Apple qualification and performance tests
 on:
   push:

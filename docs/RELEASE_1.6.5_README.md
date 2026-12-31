@@ -22,9 +22,9 @@ Long GIF, APNG and animated WebP files can play from compressed frames. The view
 
 The viewer plays supported scanline and interlaced FLIF files, including palettes, ColorBuckets, repeated frames and FrameLookback. It keeps source precision through reconstruction and rounds to 8-bit channels for display. The FLIF decoder limits an animation to 1,024 frames and 16,777,216 pixels across all frames.
 
-BPG playback supports single-reference prediction, separate alpha, wavefront decoding and per-frame timing. MNG playback handles bounded loops and signed layer positions. Some formats or object operations allow only a still preview.
+BPG playback supports single-reference prediction, separate alpha, wavefront decoding and per-frame timing. MNG playback handles bounded loops, stored objects, visibility changes, signed positions, clipping and selected 8-bit PNG block deltas. JNG supports both 8-bit and 12-bit JPEG colour streams, including dual renditions. Some formats or object operations allow only a still preview.
 
-SVG and SVGZ run offline with scripts and remote resources disabled. The renderer supports local CSS variables, text spans, selected masks and filters, and SMIL timing with local begin and end references. Complex selectors, text shaping and filters have limits. Lottie, dotLottie and TGS support selected shape repeaters, tint, fill, blur and shadows. SVGA (`.svga`) supports local ZIP and compressed binary movies with raster and vector layers, paths and alpha mattes. Audio and external assets are excluded. dotLottie can select the active animation and follow its loop setting.
+SVG and SVGZ run offline with scripts and remote resources disabled. The renderer supports local CSS variables, grouped keyframes, timing curves, text spans, opacity masks, selected colour blend filters and SMIL timing with paced numeric values. Complex selectors, text shaping and filters have limits. Lottie, dotLottie and TGS support independent easing for vector components, selected shape repeaters, tint, fill, blur and shadows. SVGA (`.svga`) supports local ZIP and compressed binary movies with raster and vector layers, paths and alpha mattes. Audio and external assets are excluded. dotLottie can select the active animation and follow its loop setting.
 
 ## Scientific images and textures
 

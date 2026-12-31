@@ -1,4 +1,4 @@
-# Qualify vector, MNG, JNG, raster and animation changes and matching shipping kits.
+# Build the final kits with their versioned offline instructions.
 name: Check standalone 1.6.5 source packages
 on:
   push:
