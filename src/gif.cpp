@@ -47,7 +47,7 @@ std::vector<Pixel> table(Cursor& c,unsigned packed){
     return p;
 }
 }
-static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
+static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,Bytes out={}){
     if(minimum<2||minimum>11||!expected||expected>pack::limit/4||bytes.size()>pack::limit)bad();
     const unsigned clear=1u<<minimum,eoi=clear+1;
     // Each phrase is the preceding phrase followed by the first
@@ -57,7 +57,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     struct Phrase {std::uint32_t offset,length;};
     std::array<Phrase,4096> phrases;
     Phrase previous{};
-    Bytes out(expected);
+    out.resize(expected);
     std::size_t written=0;
 #if defined(__APPLE__) || defined(CPV_AMD64)
     // Nine to twelve bits always fit, even at bit seven. Read the
@@ -193,10 +193,12 @@ struct GifStream {
     Bytes data;
     unsigned minimum,flags;
 };
-static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,bool indexed,bool later){
+static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,bool indexed,bool later,Bytes* workspace=nullptr){
     const auto w=f.image.width,h=f.image.height;
     const auto count=std::size_t(w)*h;
-    auto indices=decode_gif_lzw(compressed,min,count);
+    // Reuse only temporary index rasters, never storage retained by a frame.
+    // Every dictionary offset starts in the prefix written by this stream.
+    auto indices=lzw(compressed,min,count,false,workspace?std::move(*workspace):Bytes{});
     auto colors=std::move(f.palette);
     if(f.transparent_index){
         // A transparent code needs no palette lookup. Some encoders reserve
@@ -239,6 +241,7 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
     if(!indexed&&!(flags&64)&&checked&&
        gif_detail::append_rows(indices,f.image.pixels,w,colors)){
         if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
+        if(workspace)*workspace=std::move(indices);
         return;
     }
 #endif
@@ -268,6 +271,7 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
     if(i!=count)bad();
     if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
     if(indexed)f.palette=std::move(colors);
+    if(workspace)*workspace=std::move(indices);
 }
 GifFrame expand_gif_rectangle(const GifFrame& frame){
     if(!frame.stream)bad();
@@ -304,10 +308,18 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
 #else
         const auto lanes=pendingPixels>=2u*1024*1024?6u:4u;
 #endif
-        heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?lanes:1,[&](std::size_t slot){
+        // Per-batch ownership avoids thread-local retention after the file closes.
+        // At most one temporary per lane, with at most 1 MiB kept between jobs.
+        std::array<Bytes,6> scratch;
+        heif_parallel_for<true>(0,jobs.size(),pendingPixels>=256*1024?lanes:1,
+                               [&](std::size_t slot,unsigned worker){
             auto& job=jobs[slot];
             auto& f=g.frames[job.index];
-            expand_gif(f,job.data,job.minimum,job.flags,job.indexed&&!expandAll,job.index!=0);
+            const bool indexed=job.indexed&&!expandAll;
+            const bool reuse=!indexed&&jobs.size()>1&&!decode_policy.scalar&&
+                std::size_t(f.image.width)*f.image.height<=(1u<<20);
+            expand_gif(f,job.data,job.minimum,job.flags,indexed,job.index!=0,
+                       reuse?&scratch[worker]:nullptr);
         });
         jobs.clear();pendingBytes=pendingPixels=0;
     };
@@ -536,5 +548,8 @@ static Gif display_gif(View bytes,bool& partial,bool viewer){
     return g;
 }
 Gif decode_gif_for_display(View b,bool& partial){return display_gif(b,partial,false);}
-Gif prepare_gif_viewer(View b,bool& partial){return display_gif(b,partial,true);}
+PreparedGif prepare_gif_viewer(View b,bool& partial){
+    auto movie=display_gif(b,partial,true);
+    return PreparedGif(std::move(movie),!partial&&!decode_policy.scalar);
+}
 }

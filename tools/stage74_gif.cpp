@@ -27,7 +27,7 @@ int main()try{
         digest.observe(bitmap.pixels);
         const auto start=now();
         auto decoded=prepare_gif_viewer(bytes,partial);
-        if(partial||decoded.frames.size()!=frames)return 5;
+        if(partial||decoded.frames().size()!=frames)return 5;
         GifPlayback play(std::move(decoded));
         const auto initial=now()-start;
         double elapsed=initial;

@@ -1,0 +1,61 @@
+name: Stage 75 full cycle, speed, memory and size
+on:
+  push:
+    branches: ['stage75-1.7.0']
+    paths: ['.github/workflows/stage75-cycle.yml']
+permissions:
+  contents: read
+jobs:
+  cycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 140
+    steps:
+      - name: Build all three releases with the same native toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          export CL=-MP3
+          for tree in candidate cycle previous; do
+            rev="$GITHUB_SHA"
+            if test "$tree" = cycle; then rev=40ae37e0de34c88332db888fc9053242b8a4a126fa1ec8b9f6cda5f99e125dc3; fi
+            if test "$tree" = previous; then rev=c442fc43f7b610f7af4cb358adf6e4e179cd00c6a54bb5d089f2c37512bff537; fi
+            git init --object-format=sha256 "$tree"
+            git -C "$tree" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$rev"
+            git -C "$tree" checkout --detach FETCH_HEAD
+            test "$(git -C "$tree" rev-parse HEAD)" = "$rev"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$tree" -B "$tree/out" -A ${{ matrix.arch }} -T v143
+            else
+              cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            fi
+            cmake --build "$tree/out" --target ClassicPhotoViewer ClassicPhotoThumbnail benchmark_tests --config Release --parallel 4
+          done
+      - name: Check launch order, working set, size and throughput and fingerprints
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage75_cycle.py
+          else
+            python3 tools/stage75_cycle.py
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cycle75-${{ matrix.os }}
+          path: measurements/
+          if-no-files-found: error

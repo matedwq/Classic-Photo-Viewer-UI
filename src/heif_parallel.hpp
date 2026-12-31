@@ -7,6 +7,7 @@
 #include <exception>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
 #endif
@@ -50,8 +51,14 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
     if(first>=end)return;
     DecodeLanes lanes(std::min({workers,limit,static_cast<unsigned>(end-first)}));
     workers=lanes.count();
+    // A task may request a private scratch slot. Each slot belongs to one
+    // active worker for this call, including nested or serial execution.
+    auto invoke=[&](std::size_t i,unsigned slot){
+        if constexpr(std::is_invocable_v<Function&,std::size_t&>)task(i);
+        else task(i,slot);
+    };
     if(workers<2){
-        for(auto i=first;i<end;++i)task(i);
+        for(auto i=first;i<end;++i)invoke(i,0);
         return;
     }
     // Reserve consecutive rows in a single operation for long raster jobs.
@@ -66,7 +73,7 @@ void heif_parallel_for(std::size_t first,std::size_t end,unsigned workers,Functi
                 auto i=next.fetch_add(grain,std::memory_order_relaxed);
                 if(i>=end)break;
                 const auto last=i+std::min(grain,end-i);
-                do{task(i);}while(++i<last);
+                do{invoke(i,slot);}while(++i<last);
             }
         }catch(...){
             errors[slot]=std::current_exception();

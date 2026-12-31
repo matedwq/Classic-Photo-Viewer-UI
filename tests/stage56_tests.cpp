@@ -48,7 +48,7 @@ void gif(){
     bool partial=false;
     auto movie=prepare_gif_viewer(bytes,partial);
     bytes={};
-    check(!partial&&movie.frames.size()==288&&movie.frames.back().stream,"GIF stream");
+    check(!partial&&movie.frames().size()==288&&movie.frames().back().stream,"GIF stream");
     compare(ViewerPlayback(std::move(movie)),ViewerPlayback(std::move(plain)),288);
 }
 void webp(){

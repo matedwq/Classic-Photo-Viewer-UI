@@ -65,7 +65,8 @@ void GifCanvas::dispose() noexcept{
     }
     pending_=GifDispose::unspecified;previous_.clear();
 }
-const Image& GifCanvas::show(const GifFrame& f){
+const Image& GifCanvas::show(const GifFrame& f){return draw(f,false);}
+const Image& GifCanvas::draw(const GifFrame& f,bool verified){
     const auto w=f.image.width,h=f.image.height;
     const bool indexed=!f.indices.empty();
     const auto count=std::size_t(w)*h;
@@ -80,7 +81,7 @@ const Image& GifCanvas::show(const GifFrame& f){
 #endif
     if(indexed){
         if(!f.image.pixels.empty()||f.palette.empty()||f.palette.size()>256||
-           (f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size()))
+           (!verified&&f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size()))
             throw std::runtime_error("GIF indexed rectangle");
         for(const auto& color:f.palette){
             if(!color[3]){
@@ -93,6 +94,10 @@ const Image& GifCanvas::show(const GifFrame& f){
             else if(color[3]!=255)throw std::runtime_error("GIF nonbinary palette alpha");
         }
     }
+    // A decoded palette starts entirely opaque. Only its frame control
+    // can introduce a zero alpha. Recovered pixels take the checked path.
+    if(verified&&!indexed)opaque=!f.transparent_index;
+    else
 #ifdef CPV_ARM64
     if(neon&&!indexed)opaque=gif_detail::binary_opaque(f.image.pixels);
     else
@@ -181,12 +186,13 @@ const Image& GifCanvas::show(const GifFrame& f){
 namespace {
 // No previous pixels can affect a full-screen opaque replacement. Validate
 // the complete sequence once before bypassing canvas disposal and resets.
-bool independent(const Gif& g){
+bool independent(const Gif& g,bool verified){
     const auto pixels=std::uint64_t(g.width)*g.height;
     if(!pixels||pixels>pack::limit/4||g.frames.empty())return false;
     auto opaque=[&](const GifFrame& f){
         if(f.stream||f.x||f.y||f.image.width!=g.width||f.image.height!=g.height||
            static_cast<unsigned>(f.dispose)>3)return false;
+        if(verified&&!f.transparent_index)return true;
         if(f.indices.empty())return f.image.pixels.size()==pixels*4&&gif_detail::opaque(f.image.pixels);
         if(!f.image.pixels.empty()||f.indices.size()!=pixels||f.palette.empty()||f.palette.size()>256)
             return false;
@@ -198,7 +204,7 @@ bool independent(const Gif& g){
     // A short opaque animation can have several MiB of resident BGRA.
     // Check independent rectangles in parallel while their decoder
     // workers are still hot. Never trust a caller's transparency hints.
-    if(!decode_policy.scalar&&g.frames.size()>=3&&pixels>=65536&&
+    if(!verified&&!decode_policy.scalar&&g.frames.size()>=3&&pixels>=65536&&
        std::uint64_t(g.frames.size())*pixels>=(2u<<20)&&
        std::all_of(g.frames.begin(),g.frames.end(),[](const GifFrame& f){
            return !f.x&&!f.y&&!f.stream&&f.indices.empty()&&!f.transparent_index;
@@ -216,7 +222,7 @@ bool independent(const Gif& g){
 void GifPlayback::present(std::size_t i){
     const auto& f=gif_.frames[i];
     if(f.stream)canvas_->show(expand_gif_rectangle(f));
-    else if(canvas_)canvas_->show(f);
+    else if(canvas_)canvas_->draw(f,verified_);
     else if(!f.indices.empty()){
 #ifdef __APPLE__
         if(!repeated_.empty() && repeated_[i]){
@@ -346,8 +352,11 @@ void GifPlayback::present(std::size_t i){
     }
     index_=i;
 }
-GifPlayback::GifPlayback(Gif g):gif_(std::move(g)){
-    if(!independent(gif_))canvas_.emplace(gif_);
+GifPlayback::GifPlayback(Gif g):GifPlayback(std::move(g),false){}
+GifPlayback::GifPlayback(PreparedGif&& g)
+    :GifPlayback(std::move(g.movie_),g.verified_&&!decode_policy.scalar){}
+GifPlayback::GifPlayback(Gif&& g,bool verified):gif_(std::move(g)),verified_(verified){
+    if(!independent(gif_,verified_))canvas_.emplace(gif_);
     present(0);
     // Single-frame GIF is static even with an explicit infinite loop.
     if(gif_.frames.size()==1)finished_=true;
