@@ -73,9 +73,9 @@ void linear(){
         reject([&]{raw::unpack_dng(b);});
     }
 }
-void sony(){
-    constexpr unsigned width=9600,height=6376,plane=512u<<10;
-    constexpr unsigned size=width*height*8;
+void sony(std::string_view model,unsigned width,unsigned height,unsigned activeWidth,unsigned activeHeight){
+    constexpr unsigned plane=512u<<10;
+    const unsigned size=width*height*8;
     Tiff t;
     auto& b=t.b;
     word(b,6,2);
@@ -89,15 +89,38 @@ void sony(){
     t.tag(50717,16383);t.tag(50719,592,4,2);t.tag(50720,600,4,2);word(b,0);
     b.resize(256u<<10);
     std::memcpy(b.data()+512,"SONY",5);
-    std::memcpy(b.data()+520,"ILCE-7RM5",10);
+    std::memcpy(b.data()+520,model.data(),model.size());
     for(unsigned k=0;k<4;++k){
         le(b,544+2*k,14,2);le(b,576+2*k,512,2);le(b,584+2*k,1024,2);
     }
     le(b,560,plane+size/2);le(b,564,plane);
     le(b,568,size/2);le(b,572,size/2);
-    le(b,600,9504);le(b,604,6336);
+    le(b,600,activeWidth);le(b,604,activeHeight);
     auto inspect=[&]{return camera_preview_range(b,plane+size,256);};
     check(camera_signature(b)=="ARQ"&&inspect().offset==65536&&inspect().size==8000);
+    le(b,578,506,2);le(b,580,511,2);check(inspect().size==8000);
+    if(model=="ILCE-1"){
+        // Generate a complete four-channel source on demand. The second
+        // physical strip contains the first rows of the logical image.
+        TiffInput source(plane+size,&b,[](void* ctx,std::uint64_t at,std::span<std::uint8_t> dst){
+            if(!at){
+                const auto& prefix=*static_cast<const Bytes*>(ctx);
+                check(dst.size()==prefix.size());
+                std::copy(prefix.begin(),prefix.end(),dst.begin());
+                return;
+            }
+            check(at>=plane&&dst.size()%8==0);
+            std::uint8_t r=at>=plane+8672u*5784u*4?10:20;
+            const std::array<std::uint8_t,8> sample{r,4,0,5,1,6,1,7};
+            for(std::size_t i=0;i<dst.size();i+=8)std::memcpy(dst.data()+i,sample.data(),8);
+        });
+        auto sensor=unpack_sony_arq(source);
+        check(sensor.black==std::vector<double>({512,1017,512}));
+        check(sensor.samples.size()==3ull*width*height);
+        check(sensor.samples[0]==1034&&sensor.samples[1]==2817&&sensor.samples[2]==1793);
+        check(sensor.samples[3ull*width*(height/2)]==1044);
+    }
+    le(b,578,16383,2);reject(inspect);le(b,578,512,2);
     reject([&]{camera_preview_range(b,plane+size-1,256);});
     le(b,560,plane+size/2-8);reject(inspect);
     le(b,560,plane+size/2);le(b,550,12,2);reject(inspect);
@@ -170,6 +193,10 @@ void gradients(){
 }
 }
 int main()try{
-    linear();sony();nikon();gradients();previews();sequential();
+    linear();
+    sony("ILCE-7RM5",9600,6376,9504,6336);
+    sony("ILCE-1",8672,5784,8640,5760);
+    sony("ILCE-1M2",8672,5784,8640,5760);
+    nikon();gradients();previews();sequential();
     std::cout<<"Linear RGB planes, Pixel Shift, Nikon HE slices and JPEG axes passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -1,5 +1,7 @@
 #include "raw_jpeg.hpp"
 #include <array>
+#include <bit>
+#include <cstring>
 #include <stdexcept>
 
 namespace cpv::raw {
@@ -8,10 +10,12 @@ using Bytes=std::span<const std::uint8_t>;
 void check(bool ok){if(!ok)throw std::runtime_error("Invalid or unsupported lossless JPEG");}
 struct Stream {
     Bytes data;
-    unsigned cache=0,left=0;
+    std::uint64_t cache=0;
+    unsigned left=0;
     unsigned byte(){check(!data.empty());auto x=data.front();data=data.subspan(1);return x;}
     unsigned word(){unsigned hi=byte();return (hi<<8)|byte();}
     unsigned marker(){
+        check(left<8);
         left=0;
         check(byte()==255);
         unsigned code=byte();
@@ -30,7 +34,7 @@ struct Stream {
             cache=(cache<<8)|b;left+=8;
         }
         left-=n;
-        return (cache>>left)&((1u<<n)-1);
+        return unsigned(cache>>left)&((1u<<n)-1);
     }
 };
 struct Table {
@@ -59,7 +63,18 @@ struct Table {
         }
     }
     unsigned symbol(Stream& s)const{
-        // Never consume a restart/EOI marker to fill the look-ahead window.
+        // Refill four ordinary entropy bytes together. Never prefetch
+        // over a stuffed byte, a restart marker or the scan terminator.
+        if(s.left<9&&s.data.size()>=4){
+            std::uint32_t v;
+            std::memcpy(&v,s.data.data(),4);
+            if(!((~v-0x01010101u)&v&0x80808080u)){
+                if constexpr(std::endian::native==std::endian::little)v=std::byteswap(v);
+                s.cache=(s.cache<<32)|v;
+                s.left+=32;
+                s.data=s.data.subspan(4);
+            }
+        }
         while(s.left<9&&!s.data.empty()&&s.data.front()!=255){
             s.cache=(s.cache<<8)|s.byte();s.left+=8;
         }
@@ -228,7 +243,21 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                 }
                 auto row=samples.data()+std::size_t(reduceRgb?y%4:y)*stride;
                 auto above=!y?row:reduceRgb&&!(y%4)?samples.data()+3*stride:row-stride;
-                for(unsigned x=0;x<width;++x,++mcus){
+                if(pred==1&&components==3){
+                    // Linear RGB mobile strips. Each colour predictor is
+                    // independent, including the row after a restart.
+                    const auto& red=dc[table[0]];
+                    const auto& green=dc[table[1]];
+                    const auto& blue=dc[table[2]];
+                    int r=y==start?center:above[0],g=y==start?center:above[1],b=y==start?center:above[2];
+                    const int mask=center*2-1;
+                    for(unsigned i=0;i<stride;i+=3){
+                        row[i]=std::uint16_t(r=(r+red.diff(s,legacy))&mask);
+                        row[i+1]=std::uint16_t(g=(g+green.diff(s,legacy))&mask);
+                        row[i+2]=std::uint16_t(b=(b+blue.diff(s,legacy))&mask);
+                    }
+                    mcus+=width;
+                }else for(unsigned x=0;x<width;++x,++mcus){
                     for(unsigned c=0;c<components;++c){
                         auto i=x*components+c;
                         int v=center;
@@ -251,8 +280,10 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             }
             // DCS 520/560 can leave a single pad byte before EOI.
             // Permit it only after the exact 12-bit two-component scan.
-            if(kodakPad&&components==2&&depth==12&&s.data.size()==3&&
-               (s.data[0]&15)==15)s.data=s.data.subspan(1);
+            if(kodakPad&&components==2&&depth==12){
+                if(s.left<8&&s.data.size()==3&&(s.data[0]&15)==15)s.data=s.data.subspan(1);
+                else if(s.left>=8&&s.left<16&&s.data.size()==2&&(s.cache&15)==15)s.left-=8;
+            }
             // A byte-aligned YI tile can have one stuffed all-ones padding
             // byte. Still require exact sample count and the final EOI.
             if(!expected_components&&components==2&&depth==16&&!s.left&&

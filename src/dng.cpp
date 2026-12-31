@@ -921,6 +921,10 @@ struct Layout {
         require(total<=length,"Repeated DNG data");
         std::sort(extents.begin(),extents.end());
         for(unsigned i=1;i<extents.size();++i)require(extents[i-1].second<=extents[i].first);
+        // Single-strip linear RGB phones can have a JPEG with nonstandard
+        // entropy fill. The full-input path already tries it before the
+        // lossless sensor. Avoid transferring that same strip twice.
+        if(index&&singleRgb)return;
         for(auto& d:dirs){
             try{preview(d,index);}catch(const std::runtime_error&){/* Optional JPEG only. */}
         }

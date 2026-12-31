@@ -1025,7 +1025,10 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                 }
             }
         }
-        if(image.pixels.empty()&&!camera.small_preview.empty()&&camera.small_preview.size()<d.preview.size()){
+        // With the complete ZR file in memory, keep the main 3:2 JPEG.
+        // Its MakerNote image has a different rounded aspect ratio.
+        if(image.pixels.empty()&&camera.model!="NIKON ZR"&&!camera.small_preview.empty()&&
+           camera.small_preview.size()<d.preview.size()){
             try{
                 auto h=jpeg_header(camera.small_preview,limits,false);
                 // The MakerNote copy may include letterboxing. Reject substantially
