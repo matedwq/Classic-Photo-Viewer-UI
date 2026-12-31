@@ -50,8 +50,18 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         const auto& f=parsed.frames[i];
         auto& frame=out.frames[i];
         frame={{},f.x,f.y,f.duration_ms,f.dispose_background,f.no_blend,f.codec,f.alpha_hint};
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        bool pack=compact&&i;
+        // Include the first full, lossless replacement. Playback can
+        // seed the reusable expansion buffer with it and patch the next
+        // frame against those same bytes, including on a loop boundary.
+        if(compact&&f.codec==WebpCodec::vp8l)pack=true;
+        frame.image=decode_webp_frame(bytes,f,pack?&frame.rows:nullptr);
+        if(pack&&!frame.image.pixels.empty())frame.rows.pack(frame.image);
+#else
         frame.image=decode_webp_frame(bytes,f,compact&&i?&frame.rows:nullptr);
         if(compact&&i&&!frame.image.pixels.empty())frame.rows.pack(frame.image);
+#endif
     };
     if(parsed.partial){
         // The last complete ANMF range may itself contain damaged entropy.
@@ -85,7 +95,12 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
         // A valid RIFF directory does not guarantee valid entropy. Workers
         // join before the exception escapes. A missing rectangle terminates
         // the sequence even if a later worker has already produced pixels.
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        const auto& first=out.frames.front();
+        if(!streaming||(first.image.pixels.empty()&&!first.rows.matches(first.image)))throw;
+#else
         if(!streaming||out.frames.front().image.pixels.empty())throw;
+#endif
         auto stop=std::find_if(out.frames.begin(),out.frames.end(),
             [](const auto& f){return f.image.pixels.empty()&&!f.rows.matches(f.image);});
         if(stop==out.frames.end())throw;

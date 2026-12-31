@@ -16,6 +16,21 @@ class AnimationRows {
     std::vector<std::uint32_t> ends_;
     std::vector<std::uint8_t> data_;
     std::uint32_t width_{},height_{};
+#if defined(__APPLE__) && defined(CPV_ARM64)
+    // Once repetition is demonstrated the existing expansion threshold
+    // gives an upper bound on the number of distinct rows. Avoid growing
+    // and copying a multi-megabyte buffer several times per frame. Wait
+    // for the first 32 lines to avoid speculative reserves on photos.
+    void reserve_repeated(std::size_t stride,unsigned height,unsigned decoded){
+        if(decoded>=32 && ends_.size()*2<=decoded && data_.capacity()<(height/3+1)*stride){
+            auto rows=height/3+1;
+            if(rows*stride<=(4u<<20)){
+                data_.reserve(rows*stride);
+                ends_.reserve(rows);
+            }
+        }
+    }
+#endif
     // Probe both edges in large blocks before narrowing to cache lines.
     // The remaining interior is always copied, including hidden RGB.
     static auto changed(const std::uint8_t* a,const std::uint8_t* b,std::size_t stride){
@@ -46,6 +61,9 @@ public:
             if(y>1&&((sameRow&&*sameRow)||!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride)))
                 ends_.back()=y;
             else{
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                if(data_.capacity()-data_.size()<stride)reserve_repeated(stride,h,y-1);
+#endif
                 ends_.push_back(y);
                 data_.insert(data_.end(),row.begin(),row.end());
             }
@@ -73,6 +91,9 @@ public:
         if(!ends_.empty()&&!std::memcmp(data_.data()+data_.size()-stride,row.data(),stride))
             ends_.back()=height_;
         else{
+#if defined(__APPLE__) && defined(CPV_ARM64)
+            if(data_.capacity()-data_.size()<stride)reserve_repeated(stride,im.height,height_-count);
+#endif
             ends_.push_back(height_);
             data_.insert(data_.end(),row.begin(),row.end());
         }

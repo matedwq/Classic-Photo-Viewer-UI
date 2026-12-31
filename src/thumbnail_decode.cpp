@@ -853,7 +853,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         try{
             const auto end=gif_first_end(bytes,limits,info);
             std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
-#if defined(CPV_ARM64)
+#if defined(CPV_ARM64) && !defined(__APPLE__)
             // The NEON reducer integrates complete vertical footprints in
             // parallel. Passing one palette row at a time serializes this work.
             auto gif=decode_gif(selected);
@@ -863,6 +863,27 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             gif.width=info.source_width;gif.height=info.source_height;
             auto& first=gif.frames.front();
             if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height){
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                if(!first.indices.empty()){
+                    // Use a small sample to choose the strategy. Every
+                    // reused row is then checked against the full index
+                    // span. A busy poster still uses the parallel reducer.
+                    if(gif.height>=32){
+                        unsigned repeats=0;
+                        for(unsigned i=1;i<=16;++i){
+                            auto row=1+(gif.height-1)*i/17;
+                            auto* p=first.indices.data()+std::size_t(row)*gif.width;
+                            repeats+=!std::memcmp(p-gif.width,p,gif.width);
+                        }
+                        if(repeats<8){
+                            first.image.pixels.resize(first.indices.size()*4);
+                            gif_detail::expand_rows(first.indices.data(),first.image.pixels.data(),
+                                                    first.indices.size(),gif.width,first.palette);
+                            first.indices.clear();
+                        }
+                    }
+                }
+#endif
                 if(!first.indices.empty()){
                     ThumbnailRows rows(gif.width,gif.height,edge,limits,cancellation);
                     std::vector<std::uint8_t> line(4*gif.width);

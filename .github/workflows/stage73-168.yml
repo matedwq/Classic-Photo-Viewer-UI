@@ -1,3 +1,4 @@
+# Recheck the release after the Apple silicon row-storage pass.
 name: Stage 73 native release qualification
 on:
   push:
