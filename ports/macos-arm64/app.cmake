@@ -29,3 +29,7 @@ add_executable(ClassicPhotoViewer MACOSX_BUNDLE "${mac}/main.cpp" "${CMAKE_CURRE
 set_target_properties(ClassicPhotoViewer PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${mac}/Info.plist.in")
 target_link_libraries(ClassicPhotoViewer PRIVATE cpv_benchmark cpv_diagnostic "-framework CoreFoundation" "-framework AppKit" "-framework Foundation" "-framework CoreGraphics" "-framework QuartzCore" objc)
 add_dependencies(ClassicPhotoViewer ClassicPhotoThumbnail)
+# Drop unreachable codecs and UI helpers from each final Mach-O independently.
+foreach(product IN ITEMS ClassicPhotoViewer ClassicPhotoThumbnail)
+  target_link_options(${product} PRIVATE "$<$<CONFIG:Release>:-Wl,-dead_strip>")
+endforeach()

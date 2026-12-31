@@ -40,6 +40,7 @@ public:
     explicit ViewerPlayback(cpv::AvifPlayback&& a):model_(std::move(a)){}
     explicit ViewerPlayback(cpv::JxlPlayback&& j):model_(std::move(j)){}
     explicit ViewerPlayback(cpv::Apng a):model_(std::in_place_type<cpv::ApngPlayback>,std::move(a)){}
+    explicit ViewerPlayback(cpv::PreparedGif&& g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
     explicit ViewerPlayback(cpv::Gif g):model_(std::in_place_type<cpv::GifPlayback>,std::move(g)){}
     explicit ViewerPlayback(cpv::WebpAnimation a):model_(std::in_place_type<cpv::WebpPlayback>,std::move(a)){}
     const cpv::GifPlayback* gif() const noexcept{return std::get_if<cpv::GifPlayback>(&model_);}

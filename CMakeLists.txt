@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
 endif()
-project(ClassicPhotoViewer VERSION 1.6.9 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 1.7.0 LANGUAGES CXX)
 if(PROJECT_VERSION_TWEAK STREQUAL "")
   set(PROJECT_VERSION_TWEAK 0)
 endif()
@@ -95,7 +95,11 @@ endif()
 # Retain full speed optimisation for pixel, entropy and presentation loops.
 set(compact_sources src/documents.cpp src/extra_formats.cpp src/scene.cpp
   src/layers_archive.cpp src/layers_paint.cpp src/scientific.cpp src/metafile.cpp
-  src/image_properties.cpp src/diagnostic.cpp src/benchmark_report.cpp)
+  src/image_properties.cpp src/diagnostic.cpp src/benchmark_report.cpp
+  src/format_metadata.cpp src/container_metadata.cpp src/tiff_metadata.cpp
+  src/controls.cpp src/layers.cpp src/canon_crw.cpp src/layers_sprite.cpp
+  src/layers_pdn.cpp src/layers_xcf.cpp src/professional.cpp src/av1_filter_header.cpp
+  src/av1_frame_prefix.cpp src/av1_sequence.cpp)
 if(MSVC)
   set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/O1>")
 elseif(APPLE)

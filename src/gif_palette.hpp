@@ -8,6 +8,8 @@
 #include <span>
 #ifdef CPV_ARM64
 #include "arch/arm64/neon.hpp"
+#elif defined(CPV_AMD64)
+#include <emmintrin.h>
 #endif
 
 namespace cpv::gif_detail {
@@ -158,6 +160,19 @@ inline bool opaque(std::span<const std::uint8_t> pixels) noexcept{
         }
         const auto alpha=vshrq_n_u32(vreinterpretq_u32_u8(all),24);
         if(vminvq_u32(alpha)!=255)return false;
+    }
+#elif defined(CPV_AMD64)
+    // SSE2 is part of the AMD64 ABI. Check sixteen alpha bytes together.
+    // Comparing to 0xff keeps non-binary alpha on the validation path.
+    if(!decode_policy.scalar){
+        const auto full=_mm_set1_epi8(-1);
+        for(;n>=64;n-=64,p+=64){
+            auto load=[p](int i){return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p+i));};
+            const auto a=_mm_and_si128(load(0),load(16));
+            const auto b=_mm_and_si128(load(32),load(48));
+            const auto ok=_mm_cmpeq_epi8(_mm_and_si128(a,b),full);
+            if((_mm_movemask_epi8(ok)&0x8888)!=0x8888)return false;
+        }
     }
 #endif
     std::uint64_t mask=~std::uint64_t{};

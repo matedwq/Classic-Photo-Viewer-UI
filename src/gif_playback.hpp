@@ -13,6 +13,8 @@ public:
     bool premultiplied()const noexcept{return initial_==Pixel{}||initial_[3]==255;}
 private:
     using Pixel=std::array<std::uint8_t,4>;
+    friend class GifPlayback;
+    const Image& draw(const GifFrame&,bool verified);
     Image canvas_;
     Pixel initial_{},background_{},clear_{};
     std::uint32_t x_{},y_{},w_{},h_{};
@@ -25,6 +27,7 @@ private:
 class GifPlayback {
 public:
     explicit GifPlayback(Gif gif);
+    explicit GifPlayback(PreparedGif&& gif);
     const Image& image() const noexcept{
         if(canvas_)return canvas_->image();
         const auto& f=gif_.frames[index_];
@@ -42,7 +45,9 @@ public:
     std::uint32_t delay_ms() const noexcept;
     bool advance();
 private:
+    GifPlayback(Gif&&,bool verified);
     Gif gif_;
+    bool verified_{};
     std::optional<GifCanvas> canvas_;
     std::shared_ptr<Image> expanded_;
     std::size_t source_=~std::size_t{};
