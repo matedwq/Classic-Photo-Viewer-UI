@@ -28,7 +28,7 @@ jobs:
         if: matrix.part == 0
         run: |
           set -eo pipefail
-          python3 tools/stage61_samples.py build/stage61_replay | tee svga.txt
+          python3 tools/stage61_samples.py build/stage61_replay --all | tee svga.txt
       - name: Compare verified inputs against the frozen pixel and playback records
         run: |
           set -eo pipefail

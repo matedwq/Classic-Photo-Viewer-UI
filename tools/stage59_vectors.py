@@ -17,8 +17,8 @@ def compare(index):
         assert len(data) == entry['bytes']
         assert hashlib.sha256(data).hexdigest() == entry['sha256']
 
-        def probe(name, *args):
-            result = subprocess.run([Path('build', name), *args], input=data, timeout=1200,
+        def probe(name, *args, payload=data):
+            result = subprocess.run([Path('build', name), *args], input=payload, timeout=1200,
                                     capture_output=True)
             output = result.stdout.decode().split()
             if result.returncode == 1 and 'rejection' in entry:
@@ -35,7 +35,18 @@ def compare(index):
                 assert output == entry['rejection']
             else:
                 assert 'x'.join(output[:2]) == entry['dimensions']
-                assert list(map(int, output[2:])) == entry['crc32']
+                if index == 111:
+                    # Preserve the original reference. Reproduce it using
+                    # the legacy shared clock, then check each independent
+                    # component against separately baked integer samples.
+                    from stage70_tween import samples
+                    old = probe('stage51_replay', payload=samples(data, False))
+                    assert old[:2] == output[:2] and list(map(int, old[2:])) == entry['crc32']
+                    assert output == probe('stage51_replay', payload=samples(data, True))
+                    assert list(map(int, output[2:])) == [2482892820, 2344404829, 3783691838,
+                                                         2859592462, 3694581994, 3991217083]
+                else:
+                    assert list(map(int, output[2:])) == entry['crc32']
         if 'playback' in entry:
             expected = entry['playback']
             output = (probe('stage51_smil') if expected[0] == 'bounded'
