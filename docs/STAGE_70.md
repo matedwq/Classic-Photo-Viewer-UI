@@ -257,3 +257,18 @@ The [compatibility set](https://github.com/matedwq/Classic-Photo-Viewer-UI/actio
 The [Windows source kits](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52901350965) and the Apple silicon kit compiled separately from the development tree. The first regression build exposed a duplicate JNG symbol in the test-only scalar JPEG library. Giving the test symbol its own name resolved the conflict. The [installer build](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/a120d6a3c314501abab23d64b58b627e9553853e43dbc90fde02b72a574eb838) and the [public replay](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/7ba42d9dd0e6e2cd9eb490657bcd7145addf8befcedd7b2581707f46b84bfafd) have identical product sources. The [vector comparison](https://github.com/matedwq/Classic-Photo-Viewer-UI/commit/7527051506e527d9c232959ab63ac09162325f93497d9a3327b3da6826db44a6) adds independent test data generation. The release checks also cover 21 HEIF sequences, AV1 references, tiles and transparency, default and scalar CPV-2 dispatch, the CPV-3 suite, Windows installation checks and macOS app and Quick Look packaging.
 
 The results come from hosted runners. Screen presentation, physical camera hardware and real Finder scheduling require separate checks. Windows installers are unsigned. The macOS application and extension use ad hoc signatures. The macOS package is not notarised.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.6.5) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/52905648451)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.6.4 and skipped the update from 1.6.5.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.6.5-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.5/ClassicPhotoViewer-1.6.5-Windows-ARM64-source.zip) | 1910151 | `a883cc0575fcb4cff36fc574b453b06cd7572d24a2d104d84af485085c05128f` |
+| [ClassicPhotoViewer-1.6.5-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.5/ClassicPhotoViewer-1.6.5-Windows-x64-AMD64-source.zip) | 1912510 | `c558502bf865be32d4b8bdedc9bd7dfa4fb7370b3ada1cd5107ef1f9f79d054f` |
+| [ClassicPhotoViewer-1.6.5-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.5/ClassicPhotoViewer-1.6.5-macOS-Apple-silicon-arm64-source.zip) | 1764610 | `5741f593c39eb9871388183c831528f9f3e8d6fb7e53c7299e5d4342182b68c4` |
+| [ClassicPhotoViewer-1.6.5-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.5/ClassicPhotoViewer-1.6.5-macOS-Apple-silicon-arm64.pkg) | 6280096 | `00fc2986937efb3b233a85a7bd73a08e0333123174289983f59bd3861321a9f9` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.5/ClassicPhotoViewerSetup-arm64.exe) | 13486592 | `4bdce81fea4f0526d0029af241db4f50449bc2a7df59a922ff0f9f22d72b3b8d` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.5/ClassicPhotoViewerSetup.exe) | 14212608 | `b21e7d52f814058454579b2d29089383294a9b08f1fd5bd84ab35e91f0c8d47b` |
