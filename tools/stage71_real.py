@@ -13,15 +13,18 @@ rows = [r for group in ('motion', 'additional')
         if r.get('url') and r['format'] in ('gif', 'apng', 'webp')]
 rows.extend(map(json.loads, Path('docs/stage55-motion.jsonl').read_text().splitlines()))
 assert len(rows) == len(set(r['sha256'] for r in rows)) == 1864
-workers = sys.argv[1:]
+per_format = 36 if sys.argv[1:2] == ["--extended"] else 12
+workers = sys.argv[2:] if per_format == 36 else sys.argv[1:]
 assert len(workers) == 2
 out = []
 for code, fmt in enumerate(('gif', 'webp', 'apng'), 7):
     group = sorted((r for r in rows if r['format'] == fmt and 2 <= r['frames'] <= 120
                     and len(r['sizes']) >= 5 and r['sizes'][-1] in ('256x256', '512x512')),
                    key=lambda r: r['sha256'])
-    for i in range(12):
-        r = group[(2*i+1)*len(group)//24]
+    # Tripling the sample includes the original 12, plus two neighbours each.
+    assert len(group) >= per_format
+    for i in range(per_format):
+        r = group[(2*i+1)*len(group)//(2*per_format)]
         assert r['url'].startswith('https://') and 0 < r['bytes'] <= 16*1024**2
         b = subprocess.check_output(['curl', '--proto', '=https', '-fsSL', '--retry', '2',
                                      '--max-time', '90', '--max-filesize', str(r['bytes']), r['url']])

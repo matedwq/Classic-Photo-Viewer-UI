@@ -1,5 +1,5 @@
-# Qualify the candidate with both SAI2 layer and poster-only coverage.
-name: Stage 71 public animation and thumbnail timings
+# Repeat the first 36 public inputs alongside 72 new inputs.
+name: Stage 71 extended public timings
 on:
   push:
     branches: ['stage71-1.6.6']
@@ -52,9 +52,9 @@ jobs:
           for dir in base build; do
             cmake --build "$dir" --target interleave --config Release --parallel 3
           done
-          "$py" tools/stage71_real.py "base/$bin" "build/$bin"
+          "$py" tools/stage71_real.py --extended "base/$bin" "build/$bin"
       - uses: actions/upload-artifact@v4
         with:
-          name: timings-${{ matrix.os }}
+          name: extended-${{ matrix.os }}
           path: public-timings.json
           if-no-files-found: error
