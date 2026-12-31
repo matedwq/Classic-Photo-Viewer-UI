@@ -375,6 +375,7 @@ struct Decoder {
     std::array<unsigned,4> order{};
     unsigned width=0,height=0,ncomp=0,maxh=0,maxv=0,restart=0;
     int adobe=-1;
+    bool repeatedBlackId=false;
     bool avi1=false,seenDht=false,jfif=false,progressive=false,extended=false;
     unsigned precision=8;
     bool arithmetic=false;
@@ -550,7 +551,13 @@ struct Decoder {
         for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];p.id=s.byte();auto hv=s.byte();p.h=hv>>4;p.v=hv&15;p.q=s.byte();
             if(!p.h||p.h>4||!p.v||p.v>4||p.q>3)fail("JPEG sampling or quant selector");
-            for(unsigned j=0;j<i;++j)if(comp[j].id==p.id)fail("JPEG duplicate component");
+            for(unsigned j=0;j<i;++j)if(comp[j].id==p.id){
+                // Some four-channel Adobe exports reuse the first ID for
+                // black. Resolve only a single, fully ordered scan.
+                if(!display||tiff||progressive||extended||arithmetic||adobe<0||
+                   ncomp!=4||i!=3||j!=0)fail("JPEG duplicate component");
+                repeatedBlackId=true;
+            }
             maxh=std::max(maxh,p.h);maxv=std::max(maxv,p.v);blocks+=p.h*p.v;
         }
         if(!s.done()||blocks>10)fail("JPEG frame layout");
@@ -1131,6 +1138,10 @@ struct Decoder {
         for(unsigned i=0;i<ns;++i){
             auto id=s.byte();auto selector=s.byte();unsigned j=0;
             while(j<ncomp&&comp[j].id!=id)++j;
+            if(repeatedBlackId){
+                if(ns!=4||scans!=1||comp[i].id!=id)fail("JPEG ambiguous component order");
+                j=i;
+            }
             if(j==ncomp||seen[j]||(!arithmetic&&((selector>>4)>3||(selector&15)>3)))fail("JPEG scan selector");
             seen[j]=true;order[i]=j;auto& p=comp[j];
             if(p.sequentialDone)fail("JPEG duplicate sequential component");
@@ -1542,6 +1553,12 @@ struct Decoder {
             if(display&&completeDC&&(m==0xda||m==0xc4)&&c.interruptedSegment()){
                 partial=true;
                 return finishProgressive();
+            }
+            // A cut metadata trailer has no effect on a complete scan.
+            // Finish routines still require every component to be present.
+            if(display&&scans&&(m==0xfe||(m>=0xe0&&m<=0xef))&&c.interruptedSegment()){
+                partial=true;
+                return progressive?finishProgressive():finishSequential();
             }
             // A zero-length comment immediately followed by another marker
             // has no payload. Never scan through an entropy segment for it.

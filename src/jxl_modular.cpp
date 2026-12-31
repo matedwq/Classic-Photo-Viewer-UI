@@ -92,11 +92,18 @@ struct Adaptive {
         est[2]=8*a.w-(((w+n+l)*p[1])>>5);
         est[3]=8*a.n-((l*p[2]+n*p[3]+r*p[4]+8*((a.nn-a.n)*p[5]+(a.nw-a.w)*p[6]))>>5);
         unsigned weight[4],sum=0;
+        // Form the four independent unsigned error sums together. Keep
+        // the duplicate edge contribution and modulo arithmetic exact.
+        Errors costs;
+        for(unsigned i=0;i<4;++i)costs[i]=ul.costs[i]+up.costs[i]+ur.costs[i];
+        if(x){
+            const auto& left=row[x-1].costs;
+            for(unsigned i=0;i<4;++i)costs[i]+=left[i];
+            if(x>=2)for(unsigned i=0;i<4;++i)costs[i]+=row[x-2].costs[i];
+            if(x+1==row.size())for(unsigned i=0;i<4;++i)costs[i]+=left[i];
+        }
         for(unsigned i=0;i<4;i++){
-            unsigned e=ul.costs[i]+up.costs[i]+ur.costs[i];
-            if(x)e+=row[x-1].costs[i];
-            if(x>=2)e+=row[x-2].costs[i];
-            if(x&&x+1==row.size())e+=row[x-1].costs[i];
+            const unsigned e=costs[i];
             weight[i]=table&&e<256?(*table)[i][e]:Adaptive::weight(e,unsigned(p[7+i]));
             sum+=weight[i];
         }

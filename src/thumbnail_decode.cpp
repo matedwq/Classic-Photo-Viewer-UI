@@ -188,7 +188,7 @@ JpegHeader jpeg_header(View bytes,const ThumbnailLimits& limits,bool standalone,
         // the decoder, with all preceding scans charged as usual.
         if(standalone&&result.scans){
             if(marker==0xd8||marker<0xc0)break;
-            if((marker==0xc4||marker==0xda)&&
+            if((marker==0xc4||marker==0xda||marker==0xfe||(marker>=0xe0&&marker<=0xef))&&
                (bytes.size()-p<2||u16(bytes,p,false)>bytes.size()-p))break;
         }
         if(standalone&&!result.scans&&marker==1)continue; // standalone JPEG TEM
@@ -361,6 +361,26 @@ DecodedThumbnail tiff_image(TiffInput input,unsigned edge,const ThumbnailLimits&
         info.path="streamed-tiff";info.decoded_width=tw;info.decoded_height=th;
         info.admitted_work_pixels=U(main.width)*main.height;
         return {{tw,th,std::move(im.pixels),false},info};
+    }
+    // Only the sparse decoder may exceed the normal source-pixel budget.
+    // Respect every caller-supplied tighter bound and never request a
+    // full-resolution surface for these originals.
+    constexpr ThumbnailLimits defaults{};
+    if(level.offset==main.offset&&U(main.width)*main.height>defaults.jpeg_coded_pixels&&
+       limits.jpeg_coded_pixels==defaults.jpeg_coded_pixels&&limits.source_pixels==defaults.source_pixels&&
+       limits.resize_taps==defaults.resize_taps&&limits.decode_work_pixels==defaults.decode_work_pixels&&
+       std::max(main.width,main.height)<=std::min(limits.source_axis,65536u)&&
+       main.orientation==1&&tiff_coding(input).compression==5){
+        const auto axis=std::max(main.width,main.height);
+        auto scale=[&](unsigned n){return unsigned(std::max<U>(1,(U(n)*edge+axis/2)/axis));};
+        const auto tw=scale(main.width),th=scale(main.height);
+        cancel.check();
+        auto im=decode_tiff_region(input,main.offset,{0,0,main.width,main.height,tw,th,true});
+        cancel.check();
+        info.path="sparse-lzw-tiff";info.decoded_width=tw;info.decoded_height=th;
+        info.admitted_work_pixels=U(tw)*th;
+        const bool alpha=has_transparency(im);
+        return {{tw,th,std::move(im.pixels),alpha},info};
     }
     if(level.offset==main.offset||limits.jpeg_coded_pixels!=ThumbnailLimits{}.jpeg_coded_pixels)
         (void)geometry(main.width,main.height,limits.jpeg_coded_pixels,limits);
@@ -651,7 +671,8 @@ Image reduced_heif(View bytes,const HeifTyped& h,std::uint32_t id,unsigned worke
 }
 } // namespace
 DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const ThumbnailLimits& limits,
-    ThumbnailCancellation cancellation,ThumbnailAdmission* host){
+    ThumbnailCancellation cancellation,ThumbnailAdmission* host,Image* reusableJxl){
+    if(reusableJxl)*reusableJxl={};
     cancellation.check();
     if(!requested_edge)invalid("Thumbnail requested edge is zero");
     if(!limits.output_edge||limits.output_edge>1024||!limits.source_axis||limits.source_axis>65536||
@@ -753,6 +774,17 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.source_width=j.width;info.source_height=j.height;
         work(info.admitted_work_pixels,j.work,limits);
         cancellation.check();
+        // A later edge may need a different embedded preview. Only retain
+        // a complete still with no alternate representation, at most 12 MiB.
+        if(reusableJxl&&!preview&&!j.animated&&!j.previewW&&!j.previewH&&
+           !bandRows&&!image.pixels.empty()&&image.pixels.capacity()<=(12u<<20)&&
+           std::max(image.width,image.height)>edge){
+            info.decoded_width=image.width;info.decoded_height=image.height;
+            auto bitmap=make_thumbnail(image,edge,1,limits,cancellation);
+            if(bytes.size()+image.pixels.capacity()+bitmap.pixels.capacity()<=(16u<<20))
+                *reusableJxl=std::move(image);
+            return {std::move(bitmap),info};
+        }
         if(!gray.empty()){
             info.decoded_width=j.width;info.decoded_height=j.height;
             ThumbnailRows rows(j.width,j.height,edge,limits,cancellation,false,true);
@@ -784,7 +816,9 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         if(partial)info.path="bmp-partial";
     }else if(starts(bytes,{137,80,78,71,13,10,26,10})){
         info.format="PNG";info.path="png-default-image";
-        info.source_width=u32(bytes,16,false);info.source_height=png_display_height(bytes);
+        const auto shift=png_header_shift(bytes);
+        if(shift)info.path="png-cgbi";
+        info.source_width=u32(bytes,16+shift,false);info.source_height=png_display_height(bytes);
         const bool animated=has_apng_control(bytes);
         const bool large=!animated&&U(info.source_width)*info.source_height>16ULL*1024*1024;
         const auto maxPng=limits.jpeg_coded_pixels==ThumbnailLimits{}.jpeg_coded_pixels
@@ -819,7 +853,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             image=decode_png_reduced(bytes,edge);
         }else if(!animated){
             if(info.orientation==1&&U(info.source_width)*info.source_height>=65536&&
-               bytes.size()>28&&bytes[28]==0&&std::max(info.source_width,info.source_height)>edge){
+               bytes.size()>28+shift&&bytes[28+shift]==0&&std::max(info.source_width,info.source_height)>edge){
                 try{
                     ThumbnailRows rows(info.source_width,info.source_height,edge,limits,cancellation);
                     // Integrate in source channel order. Only the small
@@ -828,7 +862,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                     png_thumbnail_rows(bytes,[&](View line,unsigned channels){
                         rgb=channels!=0;
                         if(channels==3)rows.png_row<3,false>(line);
-                        else if(!channels&&!transparency&&(bytes[25]==0||bytes[25]==2))rows.png_row<4,false>(line);
+                        else if(!channels&&!transparency&&(bytes[25+shift]==0||bytes[25+shift]==2))rows.png_row<4,false>(line);
                         else rows.png_row<4,true>(line);
                     });
                     auto result=rows.finish();

@@ -35,7 +35,7 @@ struct TiffRegion {
     bool premultiply{};
 };
 Image decode_tiff_region(TiffInput input,std::uint64_t directory,TiffRegion region={});
-// Display fallback for a physically truncated, contiguous strip raster.
+// Display-only fallback. Returns validated complete rows of a damaged page.
 Image recover_tiff_rows(TiffInput input,std::uint64_t directory);
 struct TiffCoding {unsigned compression,photometric,depth;};
 TiffCoding tiff_coding(TiffInput input);

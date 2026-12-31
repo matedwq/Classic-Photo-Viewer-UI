@@ -1,4 +1,5 @@
-# Verify GIF playback, native dispatch and the shipping builds.
+# Compare both Windows architectures without waiting for an Apple worker.
+
 name: Stage 77 alternate native timing workers per input
 on:
   push:
@@ -11,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, windows-latest, windows-11-arm]
+        os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:

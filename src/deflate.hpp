@@ -17,11 +17,12 @@ Bytes inflate_zlib_member(View input,std::size_t expected);
 // complete row. The caller must discard the result on any error (including Adler).
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,
                        const std::function<void(View)>& row,bool allowWorker=false,
-                       bool* identicalToPrevious=nullptr,Bytes* workspace=nullptr);
+                       bool* identicalToPrevious=nullptr,Bytes* workspace=nullptr,bool raw=false);
 // Complete RFC 1950 stream of unknown size, with a strict output ceiling.
 Bytes inflate_raw_bounded(View input,std::size_t limit);
-// Return the end of the first RFC 1951 member. Only DICOM owns the
-// external padding / trailer policy. Ordinary raw inputs stay strict.
+// Return the end of the first complete RFC 1951 member. The caller
+// validates the surrounding container and any trailing padding.
+Bytes inflate_raw_member(View input,std::size_t limit,std::size_t& consumed);
 Bytes inflate_medical(View input,std::size_t limit,std::size_t& consumed);
 Bytes inflate_zlib_bounded(View input,std::size_t limit);
 // PDF producers may include the stream's final EOL in /Length.

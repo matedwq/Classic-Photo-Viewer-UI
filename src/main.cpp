@@ -780,6 +780,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
         std::unique_ptr<ViewerPlayback> pending;
         cpv::Image next;
         TiffDocument nextDocument;
+        bool partialTiff=false;
         HdrState nextHdr;
         const auto extension=std::filesystem::path(absolutePath).extension().wstring();
         if(_wcsicmp(extension.c_str(),L".arq")==0){
@@ -824,16 +825,21 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
                 if(cpv::has_cr2_signature(header)||!cpv::camera_signature(header).empty())break;
                 nextDocument.pages=cpv::tiff_pages(file.input());
                 nextDocument.select(0);
-                next=cpv::tiff_overview(file.input(),nextDocument.pages.front());
+                try{next=cpv::tiff_overview(file.input(),nextDocument.pages.front());}
+                catch(const std::runtime_error&){
+                    next=cpv::recover_tiff_rows(file.input(),nextDocument.pages.front().full.offset);
+                    nextDocument.width=next.width;nextDocument.height=next.height;
+                    partialTiff=true;
+                }
                 nextSnapshot=file.snapshot;
                 file.verify(absolutePath,nextSnapshot);
             }catch(const std::runtime_error&){
                 // Misnamed files and TIFF-based camera formats use normal signature dispatch.
-                nextDocument={};next={};
+                nextDocument={};next={};partialTiff=false;
             }
             break;
         }
-        bool savedComposite=false,partialJp2=false,partialBmp=false,partialTiff=false,documentPreview=false,reducedJpeg=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
+        bool savedComposite=false,partialJp2=false,partialBmp=false,documentPreview=false,reducedJpeg=false,partialJpeg=false,partialPng=false,embeddedPng=false,cameraPreview=false;
         bool heifBase=false,heifPoster=false,apngPoster=false,jxrPreview=false,basePreview=false,partialAvif=false,poster=false,partialGif=false,partialWebp=false,detailsOnly=false;
         if(!next.width){
             auto data=cpv::read_image_bytes(std::filesystem::path(absolutePath),cpv::science::xisf_limit,&nextSnapshot);
@@ -1063,6 +1069,7 @@ void changePage(HWND hwnd,bool forward,int channel=-1){
         std::shared_ptr<cpv::SvgPage> prepared;
         cpv::Image next;
         TiffDocument pending;
+        bool partialPage=false;
         bool reuse=document.book && !document.book->levels();
         if(document.book){
             // A page-local failure must not lock the cursor to its neighbour.
@@ -1089,7 +1096,13 @@ void changePage(HWND hwnd,bool forward,int channel=-1){
                     }
                 }
             }
-        }else next=cpv::tiff_overview(file.input(),document.pages[index]);
+        }else{
+            try{next=cpv::tiff_overview(file.input(),document.pages[index]);}
+            catch(const std::runtime_error&){
+                next=cpv::recover_tiff_rows(file.input(),document.pages[index].full.offset);
+                partialPage=true;
+            }
+        }
         file.verify(current,*currentSnapshot);
         stopSlide(hwnd);resetAlphaDisplay();resetView();
         if(document.book){
@@ -1099,13 +1112,16 @@ void changePage(HWND hwnd,bool forward,int channel=-1){
             document.scan=std::move(pending.scan);document.width=pending.width;document.height=pending.height;
             if(channel>=0)document.channel=static_cast<unsigned>(channel);
             document.index=index;document.turns=0;document.vector=std::move(prepared);
-        }else document.select(index);
+        }else{
+            document.select(index);
+            if(partialPage){document.width=next.width;document.height=next.height;}
+        }
         if(reuse && next.width){detailQueue.suspend();detailActive=false;}
         else resetDetail();
         image=std::move(next);imageHasAlpha=hasTransparency(image);
         originalDisplayWidth=viewWidth();originalDisplayHeight=viewHeight();
         refreshButtons();
-        auto title=std::filesystem::path(current).filename().wstring()+document.label()+L" - "+app;
+        auto title=std::filesystem::path(current).filename().wstring()+document.label()+(partialPage?L" [Partial TIFF] - ":L" - ")+app;
         SetWindowTextW(hwnd,title.c_str());
         InvalidateRect(hwnd,nullptr,FALSE);
     }catch(const std::exception&){MessageBeep(MB_ICONWARNING);}

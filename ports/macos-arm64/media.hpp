@@ -181,6 +181,10 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     std::size_t size,fileSize;
                     unsigned edge;
                     ThumbnailBitmap result;
+                    Image jxl;
+                    std::size_t cost()const{
+                        return size+result.pixels.capacity()+jxl.pixels.capacity();
+                    }
                 };
                 static std::mutex lock;
                 // Keep the original 12 MiB input + 4 MiB result budget.
@@ -193,7 +197,7 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 {
                     std::lock_guard guard(lock);
                     for(const auto& item:recent)
-                        if(item&&item->edge==edge&&item->size==length&&item->fileSize==fileSize&&
+                        if(item&&(item->edge==edge||!item->jxl.pixels.empty())&&item->size==length&&item->fileSize==fileSize&&
                            !std::memcmp(item->source.get(),header,sizeof header))
                             hits[candidates++]=item;
                 }
@@ -232,12 +236,19 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                 if(length<fileSize)stream.read_at(fileSize-1,{&extra,1});
                 if(!stream.seek(fileSize)||stream.read({&extra,1}).bytes)
                     throw std::runtime_error("Thumbnail input changed");
-                if(candidates)return hits[0]->result;
+                if(candidates){
+                    const auto& hit=*hits[0];
+                    // Selection always follows complete byte verification.
+                    // Refilter the straight original, never a smaller thumbnail.
+                    if(hit.edge==edge)return hit.result;
+                    return make_thumbnail(hit.jxl,edge,1,limits);
+                }
                 hits={};
                 std::span bytes(input.get(),std::size_t(length));
+                Image jxl;
                 DecodedThumbnail decoded;
                 try{
-                    decoded=decode_thumbnail(bytes,edge,limits,{},&admission);
+                    decoded=decode_thumbnail(bytes,edge,limits,{},&admission,&jxl);
                 }catch(const std::runtime_error&){
                     if(length==fileSize)throw;
                     // A damaged poster can require the first animation
@@ -255,15 +266,15 @@ inline ThumbnailBitmap thumbnail(const fs::path& file,unsigned edge){
                     decoded.info.format=="WebP"||decoded.info.format=="JPEG"||decoded.info.format=="GIF")&&
                    decoded.info.path.find("partial")==std::string_view::npos&&
                    decoded.bitmap.pixels.size()<=(4u<<20)){
-                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),fileSize,edge,decoded.bitmap);
+                    auto item=std::make_shared<Entry>(std::move(input),bytes.size(),fileSize,edge,decoded.bitmap,std::move(jxl));
                     Ring next;
                     next[0]=std::move(item);
-                    auto used=bytes.size()+decoded.bitmap.pixels.size();
+                    auto used=next[0]->cost();
                     std::lock_guard guard(lock);
                     unsigned count=1;
                     for(auto& previous:recent){
                         if(!previous||count==next.size())break;
-                        const auto cost=previous->size+previous->result.pixels.size();
+                        const auto cost=previous->cost();
                         if(cost>(16u<<20)-used)continue;
                         used+=cost;
                         next[count++]=std::move(previous);
@@ -437,7 +448,7 @@ struct Media {
             bool recovered=false;
             try{next=overview?tiff_overview(input,p):decode_tiff_region(input,p.full.offset);}
             catch(const std::runtime_error&){
-                if(stop.stop_requested()||pages!=1||overview)throw;
+                if(stop.stop_requested()||overview)throw;
                 next=recover_tiff_rows(input,p.full.offset);
                 recovered=true;
             }

@@ -6,8 +6,9 @@ namespace {
 constexpr std::uint64_t fullPngPixels=64ull<<20;
 constexpr std::uint64_t streamedPngPixels=128ull<<20;
 bool panorama_png(View b){
-    return b.size()>=33&&has_png_signature(b)&&!b[28]&&be32(b,20)<=65536&&
-           std::uint64_t(be32(b,16))*be32(b,20)>fullPngPixels;
+    if(b.size()<33||!has_png_signature(b))return false;
+    b=b.subspan(png_header_shift(b));
+    return !b[28]&&be32(b,20)<=65536&&std::uint64_t(be32(b,16))*be32(b,20)>fullPngPixels;
 }
 class PngDetail final:public PhotoDetail {
     static constexpr unsigned group=64;
@@ -18,6 +19,7 @@ class PngDetail final:public PhotoDetail {
     std::size_t used=0;
 public:
     explicit PngDetail(View b){
+        b=b.subspan(png_header_shift(b));
         width=be32(b,16);height=be32(b,20);
         if(!width||!height||width>65536||height>65536||
            std::uint64_t(width)*height>streamedPngPixels)bad();

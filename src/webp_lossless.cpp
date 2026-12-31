@@ -411,23 +411,7 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image,AnimationRows* co
         auto append=[&](unsigned count){
             if(compact){
                 if(!compact->append_run(line,count,out))compact=nullptr;
-            }else{
-                // Batch identical rows within a small, private slab. The
-                // destination is reserved, but only the live bytes are copied.
-#ifdef CPV_ARM64
-                if(count>=8&&w<=4096){
-                    const auto stride=line.size();
-                    const auto batch=std::min<std::size_t>(count,65536/stride);
-                    std::array<std::uint8_t,65536> slab;
-                    std::memcpy(slab.data(),line.data(),stride);
-                    for(std::size_t n=1;n<batch;n*=2)
-                        std::memcpy(slab.data()+n*stride,slab.data(),std::min(n,batch-n)*stride);
-                    for(unsigned i=0;i<count;i+=unsigned(batch))
-                        out.pixels.insert(out.pixels.end(),slab.data(),slab.data()+stride*std::min<std::size_t>(batch,count-i));
-                }else
-#endif
-                for(unsigned i=0;i<count;++i)out.pixels.insert(out.pixels.end(),line.begin(),line.end());
-            }
+            }else for(unsigned i=0;i<count;++i)out.pixels.insert(out.pixels.end(),line.begin(),line.end());
             begin+=std::size_t(w)*count;
         };
         bool independent=true;
