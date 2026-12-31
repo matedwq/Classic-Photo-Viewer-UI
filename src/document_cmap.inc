@@ -152,9 +152,13 @@ static U namedGlyph(S s) {
     for(U i=0;i<std::size(small);++i)if(s==small[i])return 0x3b1+i;
     if(s.empty() || s.size()>24)return 0;
     for(auto [name,ch]:other)if(s==name)return ch;
-    if(s.ends_with("cyrillic")){
-        s.remove_suffix(8);
+    // Short Cyrillic glyph names also occur in older Type 1 encodings.
+    if(s.ends_with("-cy")||s.ends_with("cyrillic")){
+        s.remove_suffix(s.ends_with("-cy")?3:8);
         if(s.empty())return 0;
+        if(s=="I"||s=="i")return s=="I"?0x418:0x438;
+        if(s=="Ereversed"||s=="ereversed")return s.front()=='E'?0x42d:0x44d;
+        if(s=="Ishort"||s=="ishort")return s.front()=='I'?0x419:0x439;
         bool lower=s.front()>='a' && s.front()<='z';
         for(U i=0;i<std::size(russian);++i)
             if(s.front()==russian[i].front()+32*lower && s.substr(1)==russian[i].substr(1))
@@ -167,11 +171,12 @@ static U namedGlyph(S s) {
 struct FontCodes {
     struct Unit { U id, scalar; bool space; };
     const CharacterMap *encoding{}, *toUnicode{};
-    bool composite{}, identity{}, win{}, mac{}, cyrillic{};
+    bool composite{}, identity{}, win{}, mac{};
+    Cyrillic cyrillic{};
     std::map<U,U> differences;
     U simple(U ch) const {
         if (auto i=differences.find(ch);i!=differences.end()) return i->second;
-        if(cyrillic)return windows_cyrillic(ch);
+        if(cyrillic!=Cyrillic::none)return cyrillic_byte(cyrillic,ch);
         constexpr U roman[]={
             196,197,199,201,209,214,220,225,224,226,228,227,229,231,233,232,
             234,235,237,236,238,239,241,243,242,244,246,245,250,249,251,252,

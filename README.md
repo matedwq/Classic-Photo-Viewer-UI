@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.6/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.6/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.6/ClassicPhotoViewer-1.6.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.6.7/ClassicPhotoViewer-1.6.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -154,7 +154,7 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 
 Use **Page Up** and **Page Down** to turn pages. The arrow keys and navigation buttons open the previous or next supported file. During zoom, a page can stay visible while the viewer redraws the visible region from its drawing commands. The resolution of a scan depends on the original pixels.
 
-The document renderer supports selected embedded fonts, explicit Windows Cyrillic encodings, axial and nested radial gradients, inline PostScript shading and multi-part dash patterns. XPS can resolve nested resource dictionaries inside the file and apply solid opacity masks. DjVu pages can share decoded symbols. Drawing previews support EMF triangle gradients, compound WMF polygons and dashed DXF hatches. Complex typography, colour management, transparency groups and some CAD patterns may look different from the source application.
+The document renderer supports selected embedded fonts, Windows and Mac Cyrillic, CP866, KOI8-R and KOI8-U, axial and nested radial gradients, PostScript shading and multi-part dash patterns. PDF pages can reuse image objects and apply alpha and luminosity masks. XPS can resolve nested resource dictionaries, named transforms and clips, and solid or gradient path opacity masks. DjVu pages can share decoded symbol dictionaries. Drawing previews include EMF triangle gradients and alpha-blended bitmaps, WMF polygons and bitmap placement, DXF transparency, Unicode escapes and dashed hatches. Complex typography, colour management, transparency groups and some CAD patterns may look different from the source application.
 
 ### Scientific and medical images
 
@@ -201,4 +201,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.6_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage71-1.6.6/docs/STAGE_71.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.6.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage72-1.6.7/docs/STAGE_72.md) · [License](LICENSE)

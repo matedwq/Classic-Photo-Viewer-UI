@@ -17,7 +17,7 @@ struct Transform {
 constexpr U pens[]={0,0,0xcc2020,0x008040,0x163ec8,0x008c9c,0xa4269d,0x444444};
 constexpr U cad[]={0,0xdb2020,0xa88b00,0x009000,0x009caa,0x163ec8,0xbd30b4,0,0x707070,0x888888};
 struct Drawing {
-    struct Stroke {Point a,b;U ink;};
+    struct Stroke {Point a,b;U ink;byte alpha=255;};
     std::vector<Stroke> lines;
     struct Family {
         Point start,normal;
@@ -47,7 +47,7 @@ struct Drawing {
         U from{},to{};
         double opacity=1;
     };
-    struct Label {Point origin,x,y;std::string text;U color;};
+    struct Label {Point origin,x,y;std::string text;U color;byte alpha=255;};
     std::vector<Fill> fills;
     std::vector<Label> labels;
     void include(Point p){
@@ -58,11 +58,12 @@ struct Drawing {
     Point low{1e16,1e16},high{-1e16,-1e16};
     Transform matrix;
     U ink=0;
+    byte alpha=255;
     void line(Point a,Point b) {
         check(lines.size()<500000);
         a=matrix(a);b=matrix(b);
         include(a);include(b);
-        lines.push_back({a,b,ink});
+        lines.push_back({a,b,ink,alpha});
     }
     Point arc(Point center, Point axis, double start,double sweep,double ratio=1,bool stroke=true) {
         check(std::abs(sweep)<=200 && std::abs(ratio)<=10000);
@@ -95,7 +96,8 @@ struct Drawing {
             if(!o.init(name,1,1))return;
             o.allocate();
             auto rgb=lines.front().ink;
-            o.put(0,{byte(rgb),byte(rgb>>8),byte(rgb>>16),255});
+            auto channel=[&](unsigned v){return byte(255-((255-(v&255))*lines.front().alpha+127)/255);};
+            o.put(0,{channel(rgb),channel(rgb>>8),channel(rgb>>16),255});
             return;
         }
         auto side=[&](double d){return 48u+U(std::round(2000*d/span));};
@@ -189,11 +191,12 @@ struct Drawing {
             int first=int(std::round(a.x)),last=int(std::round(b.x));
             steps+=unsigned(last-first+1);
             check(steps<=64000000);
+            double opacity=double(s.alpha)/255;
             for (int x=first;x<=last;++x) {
                 double y=a.y+(double(x)-a.x)*slope;
                 int j=int(std::floor(y));
-                if (flip) {mark(j,x,s.ink,1-(y-j));mark(j+1,x,s.ink,y-j);}
-                else {mark(x,j,s.ink,1-(y-j));mark(x,j+1,s.ink,y-j);}
+                if (flip) {mark(j,x,s.ink,opacity*(1-(y-j)));mark(j+1,x,s.ink,opacity*(y-j));}
+                else {mark(x,j,s.ink,opacity*(1-(y-j)));mark(x,j+1,s.ink,opacity*(y-j));}
             }
         }
         if(!labels.empty()){
@@ -205,7 +208,7 @@ struct Drawing {
                 std::string color="#";
                 for(int n=20;n>=0;n-=4)color+="0123456789abcdef"[(label.color>>n)&15];
                 xml+="<text font-size=\"1\" transform=\"matrix("+num(x.x)+" "+num(-x.y)+" "+num(-y.x)+
-                    " "+num(y.y)+" "+num(p.x)+" "+num(p.y)+")\" fill=\""+color+"\">"+label.text+"</text>";
+                    " "+num(y.y)+" "+num(p.x)+" "+num(p.y)+")\" fill=\""+color+"\" opacity=\""+num(label.alpha/255.)+"\">"+label.text+"</text>";
             }
             xml+="</svg>";
             Image layer;
@@ -448,6 +451,8 @@ struct DXF {
     struct Block {Point base;std::vector<Fields> items;};
     std::map<S,Block> blocks;
     std::map<S,int> layer;
+    std::map<S,byte> layerAlpha;
+    Cyrillic encoding{};
     Drawing d;
     size_t work=0;
     void hatch(Fields a){
@@ -486,8 +491,7 @@ struct DXF {
         }
         if(!complete||d.lines.size()==begin)return;
         Drawing::Fill paint{begin,d.lines.size()};
-        if(auto alpha=integer(a,440);(alpha&0xff000000u)==0x02000000)
-            paint.opacity=double(alpha&255)/255;
+        paint.opacity=double(d.alpha)/255;
         auto axis=[&](double angle){
             auto dir=d.matrix.u*std::cos(angle)+d.matrix.v*std::sin(angle);
             auto size=dir.length();
@@ -563,13 +567,41 @@ struct DXF {
             if(chars && d.labels.size()<4096){
                 auto origin=d.matrix(pos),x=d.matrix(pos+axis)-origin,y=d.matrix(pos+axis.normal())-origin;
                 for(Point p:{origin,origin+x*(chars*.64)}){d.include(p);d.include(p+y);}
-                d.labels.push_back({origin,x,y,std::move(text),d.ink});
+                d.labels.push_back({origin,x,y,std::move(text),d.ink,d.alpha});
             }
             text.clear();chars=0;
             pos=pos-axis.normal()*1.25;
         };
+        auto addUnicode=[&](unsigned cp){
+            if(width>0 && chars && chars*.64*h>=width)flush();
+            if(cp>=0xd800&&cp<=0xdfff)cp=0xfffd;
+            if(cp>=0x800){
+                text+=char(0xe0|(cp>>12));
+                text+=char(0x80|((cp>>6)&63));
+            }else if(cp>=128)text+=char(0xc0|(cp>>6));
+            else {
+                if(cp=='&')text+="&amp;";
+                else if(cp=='<')text+="&lt;";
+                else if(cp=='>')text+="&gt;";
+                else if(cp>=32)text+=char(cp);
+                ++chars;
+                return;
+            }
+            text+=char(0x80|(cp&63));
+            ++chars;
+        };
         for(size_t j=0;j<content.size();++j){
             char c=content[j];
+            if(c=='\\' && content.size()-j>=7 && content.compare(j,3,"\\U+")==0){
+                auto begin=content.data()+j+3;
+                unsigned cp{};
+                auto r=std::from_chars(begin,begin+4,cp,16);
+                if(r.ec==std::errc{}&&r.ptr==begin+4){addUnicode(cp);j+=6;continue;}
+            }
+            if(byte(c)>=128&&encoding!=Cyrillic::none){
+                addUnicode(cyrillic_byte(encoding,byte(c)));
+                continue;
+            }
             if(multi && (c=='{'||c=='}'))continue;
             if(multi && c=='\\' && j+1<content.size()){
                 c=content[++j];
@@ -609,10 +641,15 @@ struct DXF {
         bool closed=false;
         auto transform=d.matrix;
         U inherited=d.ink;
+        auto parentAlpha=d.alpha;
         for(auto a:block.items){
             work+=a.size();check(work<=4000000);
             auto kind=a[0].value;
             if(integer(a,60)==1 || integer(a,67)==1)continue;
+            auto attr=U(integer(a,440));
+            auto byLayer=layerAlpha.find(field(a,8));
+            d.alpha=(attr>>24)==2?byte(attr):(attr>>24)==1?parentAlpha:
+                byLayer!=layerAlpha.end()?byLayer->second:byte(255);
             auto color=integer(a,62);
             auto i=layer.find(field(a,8));
             if(i!=layer.end() && i->second<0)continue;
@@ -675,7 +712,7 @@ struct DXF {
             }
         }
         d.matrix=transform;
-        d.ink=inherited;
+        d.ink=inherited;d.alpha=parentAlpha;
     }
     void read(S data,Output& o){
         if(data.starts_with("\xef\xbb\xbf"))data.remove_prefix(3);
@@ -692,6 +729,14 @@ struct DXF {
             if(code!=999)pairs.push_back({code,v});
             if(!code && v=="EOF")break;
         }
+        // AC1021 and later use UTF-8, even with a legacy header hint.
+        bool unicode=false;
+        for(size_t i=1;i<pairs.size();++i)if(pairs[i-1].code==9&&(pairs[i].code==3||pairs[i].code==1)){
+            if(pairs[i-1].value=="$DWGCODEPAGE")encoding=cyrillic_encoding(pairs[i].value);
+            if(pairs[i-1].value=="$ACADVER"&&pairs[i].value.starts_with("AC")&&pairs[i].value>="AC1021")
+                unicode=true;
+        }
+        if(unicode)encoding=Cyrillic::none;
         Block main;
         Block *current=nullptr;
         S section;
@@ -703,7 +748,12 @@ struct DXF {
             if (k=="SECTION") {section=field(a,2);current=section=="ENTITIES"?&main:nullptr;}
             else if(start==0 && k=="ENTITIES"){section="ENTITIES";current=&main;}
             else if (k=="ENDSEC"){section={};current=nullptr;}
-            else if (k=="LAYER"&&section=="TABLES")layer[field(a,2)]=integer(a,62);
+            else if (k=="LAYER"&&section=="TABLES"){
+                auto name=field(a,2);
+                layer[name]=integer(a,62);
+                auto attr=U(integer(a,440));
+                if((attr>>24)==2)layerAlpha[name]=byte(attr);
+            }
             else if (k=="BLOCK" && section=="BLOCKS"){
                 current=&blocks[field(a,2)];
                 current->base=point(a);

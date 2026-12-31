@@ -3478,7 +3478,7 @@ Image SvgPage::draw(unsigned edge,const SvgViewport* region){
     std::string_view source=markup;
     if(region && assets.document && originalWidth && originalHeight && !text.empty()){
         // Document pages use xMidYMid meet. Preserve group boundaries,
-        // state and clipping. Skip offscreen glyphs and placed images.
+        // state and clipping. Skip offscreen glyphs, fills and placed images.
         double scale=std::min(double(region->pageWidth)/originalWidth,double(region->pageHeight)/originalHeight);
         double x=(region->pageWidth-originalWidth*scale)*.5-region->x;
         double y=(region->pageHeight-originalHeight*scale)*.5-region->y;

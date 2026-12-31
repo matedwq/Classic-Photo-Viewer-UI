@@ -146,14 +146,22 @@ static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,
     std::size_t x=0;
     // Compute four independent local prefix sums before applying the
     // inter-vector carries. For RGBA an entire block is 16 pixels.
-    if constexpr(step==4) {
+    {
+        // At three bytes per pixel each lane group consumes twelve
+        // bytes. Keep four readable bytes for the final unaligned load.
+        constexpr std::size_t span=4*stride;
+        auto write=[&](std::uint8_t* d,uint8x16_t q){
+            auto pixels=vqtbl1q_u8(q,order);
+            if constexpr(step==3)pixels=vorrq_u8(pixels,vreinterpretq_u8_u32(vdupq_n_u32(0xff000000u)));
+            vst1q_u8(d,pixels);
+        };
         auto local=[&](std::size_t pos){
             auto v=vld1q_u8(src+pos);
-            v=vaddq_u8(v,vextq_u8(zero,v,12));
-            return vaddq_u8(v,vextq_u8(zero,v,8));
+            v=vaddq_u8(v,vextq_u8(zero,v,16-step));
+            return vaddq_u8(v,vextq_u8(zero,v,16-2*step));
         };
-        for(;x+64<=n;x+=64,dst+=64){
-            auto a=local(x),b=local(x+16),c=local(x+32),d=local(x+48);
+        for(;x+span+16-stride<=n;x+=span,dst+=64){
+            auto a=local(x),b=local(x+stride),c=local(x+2*stride),d=local(x+3*stride);
             auto ab=vqtbl1q_u8(vaddq_u8(a,b),lanes);
             auto cd=vqtbl1q_u8(vaddq_u8(c,d),lanes);
             auto half=vaddq_u8(carry,ab);
@@ -163,11 +171,11 @@ static void png_sub(const std::uint8_t* src,std::uint8_t* row,std::uint8_t* dst,
             c=vaddq_u8(c,half);
             carry=vaddq_u8(half,cd);
             if constexpr(keep){
-                vst1q_u8(row+x,a);vst1q_u8(row+x+16,b);
-                vst1q_u8(row+x+32,c);vst1q_u8(row+x+48,d);
+                vst1q_u8(row+x,a);vst1q_u8(row+x+stride,b);
+                vst1q_u8(row+x+2*stride,c);vst1q_u8(row+x+3*stride,d);
             }
-            vst1q_u8(dst,vqtbl1q_u8(a,order));vst1q_u8(dst+16,vqtbl1q_u8(b,order));
-            vst1q_u8(dst+32,vqtbl1q_u8(c,order));vst1q_u8(dst+48,vqtbl1q_u8(d,order));
+            write(dst,a);write(dst+16,b);
+            write(dst+32,c);write(dst+48,d);
         }
     }
     for(;x+16<=n;x+=stride,dst+=16){

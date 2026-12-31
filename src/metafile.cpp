@@ -92,6 +92,43 @@ struct Reader {
     std::map<unsigned, Object> pens;
     size_t stored = 0;
     B bitmap;
+    SvgAssets assets;
+    // Preserve paint order in mixed vector/raster files. The source scanlines
+    // are finite, padded and may run upwards. AC_SRC_ALPHA stores associated
+    // channels, unlike the straight BGRA used by the document renderer.
+    void place(B info,B data,double sx,double sy,double sw,double sh,
+               double dx,double dy,double dw,double dh,unsigned opacity=255,
+               bool associated=false,unsigned key=0xffffffffu) {
+        if(info.size()<40 || le(info,0)!=40 || le(info,12,2)!=1 || le(info,16) || le(info,32) ||
+           assets.decoded.size()>=256 || !dw || !dh || !(w>0 && h>0))return;
+        auto bpp=le(info,14,2);
+        double width=i32(info,4),height=std::abs(i32(info,8));
+        if((bpp!=24&&bpp!=32)||(associated&&bpp!=32)||sx<0||sy<0||sw<=0||sh<=0||
+           sx+sw>width||sy+sh>height||sw>65536||sh>65536||sw*sh*4+assets.bytes>(64u<<20))return;
+        size_t step=bpp/8, stride=(size_t(width)*step+3)&~size_t(3);
+        if(size_t(height)>data.size()/stride)return;
+        Image im{unsigned(sw),unsigned(sh)};
+        im.pixels.resize(size_t(sw)*size_t(sh)*4);
+        for(unsigned row=0;row<im.height;++row){
+            size_t line=size_t(sy)+row;
+            if(i32(info,8)>0)line=size_t(height)-line-1;
+            auto in=data.data()+line*stride+size_t(sx)*step;
+            auto out=im.pixels.data()+size_t(row)*im.width*4;
+            for(unsigned col=0;col<im.width;++col,in+=step,out+=4){
+                unsigned a=associated?in[3]:255;
+                for(unsigned c=0;c<3;++c)
+                    out[c]=uint8_t(associated&&a?std::min(255u,(255u*in[c]+a/2)/a):in[c]);
+                unsigned rgb=unsigned(in[0])<<16|unsigned(in[1])<<8|in[2];
+                out[3]=uint8_t(key==rgb?0:a);
+            }
+        }
+        unsigned id=unsigned(assets.decoded.size());
+        assets.bytes+=im.pixels.size();
+        assets.decoded.emplace(id,std::move(im));
+        auto m=dc.matrix()*Matrix{dw,0,0,dh,dx,dy};
+        add("<image href='#raster"+std::to_string(id)+"' width='1' height='1' preserveAspectRatio='none' transform='"+
+            m.svg()+"' opacity='"+num(opacity/255.)+"'/>");
+    }
     void raster(B header, B bits) {
         if (!bitmap.empty() || header.size() < 40 || le(header, 0) != 40 ||
             header.size() + bits.size() > (64u << 20))
@@ -209,6 +246,46 @@ struct Reader {
             add("<text transform='" + dc.matrix().svg() + "' x='" + num(u) + "' y='" + num(v) + "' font-size='" +
                 num(dc.size) + "' fill='" + dc.text + "'>" + s + "</text>");
     }
+    void textBox(B b,unsigned n,bool wide,double u,double v,unsigned flags,B rect,bool narrow=false){
+        if(flags&16)return; // glyph indices do not carry character codes
+        if(flags&6){
+            auto coord=[&](unsigned i){return narrow?i16(rect,i*2):i32(rect,i*4);};
+            Str area=box(coord(0),coord(1),coord(2),coord(3),false)+" transform='"+dc.matrix().svg()+"'";
+            if(flags&2)add(area+" fill='"+dc.background+"'/>");
+            if(flags&4){
+                auto id="textClip"+std::to_string(count);
+                // Emit four corners, with no repeated arc endpoints. A
+                // rectangular clip can then stay in sample coordinates
+                // instead of charging a full-page mask for each label.
+                auto rectPath="M"+pair(coord(0),coord(1))+"H"+num(coord(2))+
+                              "V"+num(coord(3))+"H"+num(coord(0))+"Z";
+                add("<defs><clipPath id='"+id+"'><path d='"+rectPath+"' transform='"+
+                    dc.matrix().svg()+"'/></clipPath></defs><g clip-path='url(#"+id+")'>");
+            }
+        }
+        label(b,n,wide,u,v);
+        if(flags&4)add("</g>");
+    }
+    void polyDraw(B r,bool small){
+        unsigned n=le(r,24),step=small?4:8;
+        require(n<=160000);
+        auto pts=slice(r,28,n*step),types=slice(r,28+n*step,n);
+        auto coord=[&](unsigned i,unsigned j){return small?i16(pts,i*4+j*2):i32(pts,i*8+j*4);};
+        Str d=recording&&!path.empty()?"":"M"+pair(dc.x,dc.y);
+        for(unsigned i=0;i<n;){
+            unsigned op=types[i]&~1u,span=op==4?3:1;
+            if((op!=2&&op!=4&&op!=6)||span>n-i)return;
+            d+=op==6?'M':op==4?'C':'L';
+            for(unsigned k=0;k<span;k++,i++){
+                if((types[i]&~1u)!=op)return;
+                dc.x=coord(i,0);dc.y=coord(i,1);
+                if(k)d+=' ';
+                d+=pair(dc.x,dc.y);
+            }
+            if(types[i-1]&1)d+='Z';
+        }
+        if(n)vector(std::move(d),false);
+    }
     void save() {
         require(stack.size() < 64);
         stack.push_back(dc);
@@ -259,6 +336,10 @@ struct Reader {
             auto dib = p.subspan(op == 0xf43 ? 22 : 20);
             if (dib.size() >= 40 && le(dib, 0) == 40 && dib.size() <= (64u << 20))
                 bitmap = dib;
+            if(dib.size()>=40&&le(p,0)==0xcc0020&&(op!=0xf43||!le(p,4,2))){
+                unsigned k=op==0xf43?3:2;
+                place(dib.first(40),dib.subspan(40),s(k+3),s(k+2),s(k+1),s(k),s(k+7),s(k+6),s(k+5),s(k+4));
+            }
         } else if(op==0x102)dc.opaque=s(0)==2;
         else if(op==0x201)dc.background=color(le(p,0));
         else if (op == 0x20b) {
@@ -324,7 +405,8 @@ struct Reader {
             vector(std::move(compound));
         } else if (op == 0xa32) {
             unsigned n = le(p, 4, 2);
-            label(slice(p, (le(p, 6, 2) & 6) ? 16 : 8, n), n, false, s(1), s(0));
+            unsigned flags=le(p,6,2);
+            textBox(slice(p,(flags&6)?16:8,n),n,false,s(1),s(0),flags,p.subspan(8),true);
         } else if (op == 0x521) {
             unsigned n = le(p, 0, 2), j = 1 + (n + 1) / 2;
             label(slice(p, 2, n), n, false, s(j + 1), s(j));
@@ -485,10 +567,21 @@ struct Reader {
     void emf(unsigned op, B r) {
         auto s = [&](unsigned i) { return i32(r, i); };
         if(op==118)gradientFill(r);
-        else if ((op == 81 || op == 76 || op == 77 || op == 114 || op == 80) && r.size() >= 80) {
+        else if ((op == 81 || op == 76 || op == 77 || op == 114 || op == 116 || op == 80) && r.size() >= 80) {
             unsigned offset = op == 81 || op == 80 ? 48 : 84;
             if (offset + 16 <= r.size() && le(r, offset + 4) && le(r, offset + 12))
-                raster(slice(r, le(r, offset), le(r, offset + 4)), slice(r, le(r, offset + 8), le(r, offset + 12)));
+            {
+                auto info=slice(r,le(r,offset),le(r,offset+4)),data=slice(r,le(r,offset+8),le(r,offset+12));
+                raster(info,data);
+                if(op==81&&!le(r,64)&&le(r,68)==0xcc0020)
+                    place(info,data,s(32),s(36),s(40),s(44),s(24),s(28),s(72),s(76));
+                if((op==114||op==116)&&r.size()>=108&&!le(r,80)){
+                    unsigned mode=le(r,40);
+                    if(op==116||!(mode&0xfe00ffffu))
+                        place(info,data,s(44),s(48),s(100),s(104),s(24),s(28),s(32),s(36),
+                              op==114?(mode>>16)&255:255,op==114&&(mode>>24),op==116?mode&0xffffff:0xffffffffu);
+                }
+            }
         } else if (op == 45 || op == 46 || op == 47 || op == 55) {
             double left = s(8), top = s(12), right = s(16), bottom = s(20);
             double u = (left + right) / 2, v = (top + bottom) / 2, a = std::abs(right - left) / 2,
@@ -580,11 +673,18 @@ struct Reader {
                 at += z;
             }
             if(closed)vector(std::move(compound));
+        } else if(op==56||op==92){
+            polyDraw(r,op==92);
+        } else if(op==108){
+            unsigned n=le(r,16),flags=le(r,20),pos=(flags&256)?36:52;
+            require(n<=16384);
+            bool wide=!(flags&512);
+            textBox(slice(r,pos,n*(wide?2:1)),n,wide,s(8),s(12),flags&256?flags&~6u:flags,r.subspan(36));
         } else if (op == 83 || op == 84) {
             auto n = le(r, 44);
             require(n <= 16384);
             if (!(le(r, 52) & 16))
-                label(slice(r, le(r, 48), n * (op == 84 ? 2 : 1)), n, op == 84, s(36), s(40));
+                textBox(slice(r,le(r,48),n*(op==84?2:1)),n,op==84,s(36),s(40),le(r,52),r.subspan(56));
         } else if (op == 70 && r.size() >= 16 && le(r, 12) == 0x2b464d45) {
             auto n = le(r, 8);
             require(n >= 4);
@@ -654,7 +754,10 @@ struct Reader {
                  height = std::max(1u, unsigned(std::ceil(h * scale)));
         Str xml = "<svg width='" + num(width) + "' height='" + num(height) + "' viewBox='" + pair(x, y) + " " +
                   pair(w, h) + "'>" + (body.empty() ? plus : body) + "</svg>";
-        return vector_page(enhanced?"EMF":"WMF",width,height,std::move(xml));
+        auto page=std::make_shared<SvgPage>();
+        page->markup=std::move(xml);
+        page->assets=std::move(assets);
+        return vector_page(enhanced?"EMF":"WMF",width,height,std::move(page));
     }
 };
 } // namespace

@@ -400,6 +400,13 @@ static Scene xps(std::shared_ptr<Zip> a) {
         XGlyphs outlines;
         std::map<Str, std::shared_ptr<OutlineFont>> fonts;
         std::map<Str,double,std::less<>> maskAlpha;
+        std::map<Str,Str,std::less<>> geometries,fills;
+        std::map<Str,Matrix,std::less<>> transforms;
+        auto resolveMatrix=[&](S tag){
+            auto value=field(tag,"RenderTransform");
+            if(auto it=transforms.find(resourceKey(value));it!=transforms.end())return it->second;
+            return matrix(value);
+        };
         auto groups = [&](S tag, Matrix mat, double alpha = 1.) {
             U count = 0;
             if (!detailed)
@@ -413,6 +420,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 ++count;
             }
             auto clip = field(tag, "Clip");
+            if(auto it=geometries.find(resourceKey(clip));it!=geometries.end())clip=it->second;
             if (!clip.empty() && clip.front() != '{') {
                 bool even = takeFillRule(clip,true);
                 out.add(out.clip(escaped(clip), mat, even));
@@ -428,7 +436,6 @@ static Scene xps(std::shared_ptr<Zip> a) {
         size_t budget = 64u << 20;
         std::map<Str,std::pair<Str,Str>> brushes;
         std::map<Str,U> images;
-        std::map<Str,Str,std::less<>> geometries,fills;
         std::map<Str,double,std::less<>> brushAlpha;
         U gradientId=0;
         auto paintGradient=[&](S tag,S body){
@@ -441,7 +448,9 @@ static Scene xps(std::shared_ptr<Zip> a) {
         };
         auto resource=[&](S tag,S body){
             auto key=field(tag,"x:Key");
-            if(key.empty()||key.size()>512||geometries.size()+fills.size()>=4096)return;
+            if(key.empty()||key.size()>512||geometries.size()+fills.size()+transforms.size()>=4096)return;
+            if(tag.starts_with("MatrixTransform ")&&!field(tag,"Matrix").empty())
+                transforms.emplace(Str(key),matrix(field(tag,"Matrix")));
             if(tag.starts_with("PathGeometry ")){
                 auto figures=field(tag,"Figures");
                 if(!figures.empty()){
@@ -556,7 +565,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
             if (kind == "Canvas" && !t.ends_with('/')) {
                 check(stack.size() < 64);
                 stack.emplace_back(m, 0);
-                m = m * matrix(field(t, "RenderTransform"));
+                m = m * resolveMatrix(t);
                 stack.back().second = groups(t, m);
                 continue;
             }
@@ -564,7 +573,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 resource(t,xml);
                 continue;
             }
-            auto mat = m * matrix(field(t, "RenderTransform"));
+            auto mat = m * resolveMatrix(t);
             auto fill=field(t,"Fill");
             auto resolvePaint=[&](S& paint){
                 auto key=resourceKey(paint);
@@ -581,13 +590,17 @@ static Scene xps(std::shared_ptr<Zip> a) {
                     path=it==geometries.end()?S{}:S(it->second);
                 }
                 S imageBrush,afterPath;
+                Str maskPaint;
+                double maskOpacity=1;
+                if(auto it=fills.find(resourceKey(field(t,"OpacityMask")));it!=fills.end()&&
+                   it->second.starts_with("url(#xpsPaint"))maskPaint=it->second;
                 auto stroke=field(t,"Stroke");
                 double strokeAlpha=resolvePaint(stroke);
                 Str line=stroke.starts_with("url(#xpsPaint")?escaped(stroke):xcolor(stroke);
                 // Attribute, resource and property-element brushes share the same renderer.
                 if (!t.ends_with('/')) {
                     S q=xml.substr(0,65536);
-                    bool fillBrush=false,strokeBrush=false;
+                    bool fillBrush=false,strokeBrush=false,maskBrush=false;
                     for (U j=0;j<256;++j) {
                         if (q.find('>')==S::npos) break;
                         auto raw=element(q);
@@ -596,6 +609,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
                             if(child=="Path")child="/Path";
                             if(child=="Path.Fill")child="/Path.Fill";
                             if(child=="Path.Stroke")child="/Path.Stroke";
+                            if(child=="Path.OpacityMask")child="/Path.OpacityMask";
                         }
                         if(child=="/Path"){
                             // q is bounded lookahead. Advance the original page
@@ -614,6 +628,18 @@ static Scene xps(std::shared_ptr<Zip> a) {
                         if(child=="Path.Stroke")strokeBrush=true;
                         if(child=="/Path.Stroke")strokeBrush=false;
                         if(fillBrush && child.starts_with("ImageBrush "))imageBrush=child;
+                        if(child=="Path.OpacityMask")maskBrush=true;
+                        if(child=="/Path.OpacityMask")maskBrush=false;
+                        if(maskBrush){
+                            if(child.starts_with("SolidColorBrush ")){
+                                maskOpacity=xalpha(field(child,"Color"))*
+                                    std::clamp(num(field(child,"Opacity"),1),0.,1.);
+                            }else if(child.starts_with("LinearGradientBrush ")||
+                                     child.starts_with("RadialGradientBrush ")){
+                                maskPaint=paintGradient(child,q);
+                            }
+                            continue;
+                        }
                         if(!fillBrush&&!strokeBrush)continue;
                         if(child.starts_with("SolidColorBrush ")){
                             auto c=field(child,"Color");
@@ -629,8 +655,20 @@ static Scene xps(std::shared_ptr<Zip> a) {
                         }
                     }
                 }
-                U count = groups(t, mat);
+                U count = groups(t, mat,maskOpacity);
                 bool even = takeFillRule(path,false);
+                if(detailed&&!maskPaint.empty()&&!path.empty()&&gradientId<4096){
+                    // Preserve the path's own brush coordinates when clipping
+                    // a region from a larger, partially transparent page.
+                    auto id="xpsMask"+std::to_string(++gradientId);
+                    auto width=fmt(num(field(t,"StrokeThickness"),1));
+                    out.add("<defs><mask id=\""+id+"\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\""+
+                            fmt(out.w)+"\" height=\""+fmt(out.h)+"\"><path d=\""+escaped(path)+
+                            "\" fill=\""+maskPaint+"\" stroke=\""+(line=="none"?Str("none"):maskPaint)+
+                            "\" stroke-width=\""+width+"\""+mat.svg()+"/></mask></defs>");
+                    out.add("<g mask=\"url(#"+id+")\">");
+                    ++count;
+                }
                 if(!imageBrush.empty() && afterPath.data() && !path.empty()){
                     out.add(out.clip(escaped(path),mat,even));
                     try{brush(imageBrush,name,mat);}catch(const std::runtime_error&){}

@@ -93,6 +93,7 @@ Scene lottie(B, S);
 bool svga_signature(B) noexcept;
 Scene svga_movie(B,layers::Archive* = nullptr);
 Scene vector_page(S kind,unsigned w,unsigned h,std::string xml);
+Scene vector_page(S kind,unsigned w,unsigned h,std::shared_ptr<SvgPage> page);
 Scene metafile(B, bool);
 } // namespace scene
 } // namespace cpv

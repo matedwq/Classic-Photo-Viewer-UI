@@ -443,6 +443,16 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             ++y;return;
         }
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
+#if defined(__APPLE__)
+        // A filter-free RGBA row already has the final samples. Retain
+        // the BGRA result as predictor history, just like Sub below.
+        if(f==0&&!edge&&!sink&&!native&&!wide&&!interlace&&depth==8&&color==6&&
+           !decode_policy.scalar&&pixel_ops::features().neon){
+            pixel_ops::convert(bytes.data()+1,image.pixels.data()+row*y,w,pixel_ops::Op::swap_rb);
+            previousInImage=true;
+            ++y;return;
+        }
+#endif
         // Consecutive Sub rows only need the left pixel. Recover RGBA from
         // the stored BGRA row just once when a vertical filter follows.
         if(previousInImage&&f>=2)
