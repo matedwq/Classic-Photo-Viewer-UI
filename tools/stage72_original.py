@@ -10,30 +10,44 @@ import subprocess
 import sys
 import tempfile
 
-files = list(map(json.loads, Path('docs/stage58-holdout.jsonl').read_text().splitlines()))
-samples = {}
-with open('docs/stage66-raster.tsv') as table:
-    for row in csv.DictReader(table, delimiter='\t'):
-        fmt = row['group']
-        i = int(row['index'])
-        assert files[i]['fmt'] == fmt
-        if fmt not in ('jpeg', 'webp', 'png') or row['count_1.6.1'] != '6':
-            continue
-        if not re.fullmatch(r"[0-9]+x[0-9]+", row["viewer_1.6.1"]):
-            continue
-        w, h = map(int, row['viewer_1.6.1'].split('x'))
-        if 50000 <= w*h <= 32000000 and files[i]['bytes'] <= (16 << 20):
-            samples.setdefault(fmt, []).append(i)
+def selection():
+    if sys.argv[1:2] == ['--camera']:
+        from urllib.parse import urlsplit
+        files = list(map(json.loads, Path('tests/compatibility_corpus.jsonl').read_text().splitlines()))
+        hosts = ('www.dpreview.com', 'img.photographyblog.com')
+        chosen = [i for i, r in enumerate(files)
+                  if r['group'] == 'jpg' and urlsplit(r['url']).hostname in hosts]
+        assert len(chosen) == len({files[i]['sha256'] for i in chosen}) == 100
+        for i in chosen:
+            files[i]['fmt'] = 'jpeg'
+        return files, chosen
+    files = list(map(json.loads, Path('docs/stage58-holdout.jsonl').read_text().splitlines()))
+    samples = {}
+    with open('docs/stage66-raster.tsv') as table:
+        for row in csv.DictReader(table, delimiter='\t'):
+            fmt = row['group']
+            i = int(row['index'])
+            assert files[i]['fmt'] == fmt
+            if fmt not in ('jpeg', 'webp', 'png') or row['count_1.6.1'] != '6':
+                continue
+            if not re.fullmatch(r"[0-9]+x[0-9]+", row["viewer_1.6.1"]):
+                continue
+            w, h = map(int, row['viewer_1.6.1'].split('x'))
+            if 50000 <= w*h <= 32000000 and files[i]['bytes'] <= (16 << 20):
+                samples.setdefault(fmt, []).append(i)
 
-chosen = []
-for fmt in ('jpeg', 'png', 'webp'):
-    candidates = sorted(samples[fmt], key=lambda i: files[i]['sha256'])
-    assert len(candidates) >= 100
-    chosen += [candidates[(2*k+1)*len(candidates)//200] for k in range(100)]
-assert len({files[i]['sha256'] for i in chosen}) == 300
+    chosen = []
+    for fmt in ('jpeg', 'png', 'webp'):
+        candidates = sorted(samples[fmt], key=lambda i: files[i]['sha256'])
+        assert len(candidates) >= 100
+        chosen += [candidates[(2*k+1)*len(candidates)//200] for k in range(100)]
+    assert len({files[i]['sha256'] for i in chosen}) == 300
+    return files, chosen
+
 
 if __name__ == '__main__':
-    workers = sys.argv[1:]
+    files, chosen = selection()
+    workers = sys.argv[2:] if sys.argv[1:2] == ["--camera"] else sys.argv[1:]
     assert len(workers) == 2
     output = []
     with tempfile.TemporaryDirectory() as folder:

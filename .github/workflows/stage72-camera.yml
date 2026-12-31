@@ -1,0 +1,68 @@
+name: Stage 72 camera JPEG opens and independent CPV-2 repeat on macOS 15
+on:
+  push:
+    branches: ['stage72-1.6.7']
+    paths: ['.github/workflows/stage72-camera.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" fad246aa440eba3328727345f7b5c762001420830e29ac64ca29827a67ba9943
+          git -C baseline checkout --detach FETCH_HEAD
+      - name: Measure first and repeated file opens with both versions
+        run: |
+          set -euo pipefail
+          for pair in baseline:base .:candidate; do
+            src=${pair%:*}
+            tree=${pair#*:}
+            cmake -S "$src" -B "$tree" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree" --target cpv_benchmark --parallel 4
+            xcrun clang++ -std=c++23 -fexperimental-library -O3 -arch arm64 -mcpu=apple-m1 -mmacosx-version-min=15.0 -fblocks \
+              -I"$src/src" -I"$src/ports/macos-arm64" -I"$tree/generated" tools/stage72_open.cpp \
+              "$tree"/libcpv_{benchmark,benchmark_inputs,thumbnail_core,codec}.a -o "$tree/probe"
+          done
+          python3 tools/stage72_original.py --camera base/probe candidate/probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: camera-${{ matrix.os }}
+          path: original.json
+          if-no-files-found: error
+
+      - name: Counterbalance four complete runs per version
+        run: |
+          set -euo pipefail
+          for tree in base candidate; do
+            cmake --build "$tree" --target benchmark_tests --parallel 4
+          done
+          n=1
+          for tree in candidate base base candidate base candidate candidate base; do
+            "$tree"/benchmark_tests "$tree-$n.json"
+            n=$((n+1))
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repeat-cpv2-15
+          path: |
+            base-*.json
+            candidate-*.json
+          if-no-files-found: error
