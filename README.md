@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.6.5 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.6.6 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.6.0
 
-[Stages 66–75](docs/ROADMAP_AFTER_1.6.0.md) cover 1.6.1 through 1.7.0. [Stage 70](docs/STAGE_70.md) covers vector animation, MNG objects, JNG precision, playback and photo performance in 1.6.5. [Stage 69](docs/STAGE_69.md) covers colour, HDR, PDF text, thumbnails, Apple silicon playback and the 1.6.4 packages. [Stage 68](docs/STAGE_68.md) documents camera sensor checks, Apple silicon JPEG and animation performance and the 1.6.3 packages. [Stage 67](docs/STAGE_67.md) covers HEIF, AVIF, JPEG XL and the first AVC image modes. [Stage 66](docs/STAGE_66.md) covers JPEG and TIFF compatibility, thumbnail latency and animation on Apple silicon.
+[Stages 66–75](docs/ROADMAP_AFTER_1.6.0.md) cover 1.6.1 through 1.7.0. [Stage 71](docs/STAGE_71.md) covers layer reconstruction, thumbnails and animation in 1.6.6. [Stage 70](docs/STAGE_70.md) covers vector animation, MNG objects, JNG precision, playback and photo performance in 1.6.5. [Stage 69](docs/STAGE_69.md) covers colour, HDR, PDF text, thumbnails, Apple silicon playback and the 1.6.4 packages. [Stage 68](docs/STAGE_68.md) documents camera sensor checks, Apple silicon JPEG and animation performance and the 1.6.3 packages. [Stage 67](docs/STAGE_67.md) covers HEIF, AVIF, JPEG XL and the first AVC image modes. [Stage 66](docs/STAGE_66.md) covers JPEG and TIFF compatibility, thumbnail latency and animation on Apple silicon.
 
 ## Roadmap after 1.5.0
 
