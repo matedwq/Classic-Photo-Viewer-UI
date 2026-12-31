@@ -853,18 +853,21 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         try{
             const auto end=gif_first_end(bytes,limits,info);
             std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
-#if defined(CPV_ARM64)
-            // The NEON reducer integrates complete vertical footprints in
-            // parallel. Passing one palette row at a time serializes this work.
-            auto gif=decode_gif(selected);
-#else
             auto gif=compact_poster()?decode_indexed_poster(selected):decode_gif(selected);
-#endif
             gif.width=info.source_width;gif.height=info.source_height;
             auto& first=gif.frames.front();
             if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height){
                 if(!first.indices.empty()){
                     ThumbnailRows rows(gif.width,gif.height,edge,limits,cancellation);
+                    info.decoded_width=gif.width;info.decoded_height=gif.height;
+                    if(rows.try_indexed(first.indices,first.palette))return {rows.finish(),info};
+#ifdef CPV_ARM64
+                    // Dense and transparent frames still use NEON area
+                    // integration, including the original alpha weights.
+                    first.image.pixels.resize(first.indices.size()*4);
+                    gif_detail::expand_rows(first.indices.data(),first.image.pixels.data(),
+                                            first.indices.size(),gif.width,first.palette);
+#else
                     std::vector<std::uint8_t> line(4*gif.width);
                     for(unsigned y=0;y<gif.height;){
                         const auto* p=first.indices.data()+std::size_t(y)*gif.width;
@@ -874,8 +877,8 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
                         rows.append_equal(line,n);
                         y+=n;
                     }
-                    info.decoded_width=gif.width;info.decoded_height=gif.height;
                     return {rows.finish(),info};
+#endif
                 }
                 image=std::move(first.image);
             }

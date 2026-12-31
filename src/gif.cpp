@@ -301,8 +301,8 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
         // without allocating another BGRA image on each transition.
         bool expandAll=false;
 #if defined(__APPLE__) && defined(CPV_ARM64)
-        expandAll=viewer&&final&&jobs.size()>=3&&jobs.size()==g.frames.size()&&
-            pendingPixels<=6u*1024*1024&&!decode_policy.scalar&&
+        expandAll=final&&jobs.size()>=3&&jobs.size()==g.frames.size()&&
+            pendingPixels<=6u*1024*1024&&!decode_policy.scalar&&(viewer||pendingPixels>=1024*1024)&&
             std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
                 return !f.x&&!f.y&&!f.transparent_index&&
                        f.image.width==g.width&&f.image.height==g.height;

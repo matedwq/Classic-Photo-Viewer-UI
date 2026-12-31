@@ -109,6 +109,25 @@ inline bool opaque(std::span<const std::uint8_t> pixels) noexcept{
 #ifdef CPV_ARM64
     if(!decode_policy.scalar&&n>=64){
         auto all=vdupq_n_u8(255);
+#ifdef __APPLE__
+        // Four independent chains keep the latency of the alpha test
+        // off the load path, with one exact reduction per group.
+        if(n>=1024){
+            auto b=all,c=all,d=all;
+            for(;n>=256;n-=256,p+=256){
+                for(unsigned i=0;i<256;i+=64){
+                    auto v=vld1q_u8_x4(p+i);
+                    all=vandq_u8(all,v.val[0]);
+                    b=vandq_u8(b,v.val[1]);
+                    c=vandq_u8(c,v.val[2]);
+                    d=vandq_u8(d,v.val[3]);
+                }
+                if((n&8191)<256&&vminvq_u32(vreinterpretq_u32_u8(
+                    vandq_u8(vandq_u8(all,b),vandq_u8(c,d))))<0xff000000u)return false;
+            }
+            all=vandq_u8(vandq_u8(all,b),vandq_u8(c,d));
+        }
+#endif
         for(;n>=64;n-=64,p+=64){
             // Stop scanning transparent animations before allocating the
             // presentation copy. Check small groups to keep opaque scans fast.

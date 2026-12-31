@@ -125,7 +125,7 @@ namespace {
 bool independent(const Gif& g){
     const auto pixels=std::uint64_t(g.width)*g.height;
     if(!pixels||pixels>pack::limit/4||g.frames.empty())return false;
-    return std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
+    auto opaque=[&](const GifFrame& f){
         if(f.stream||f.x||f.y||f.image.width!=g.width||f.image.height!=g.height||
            static_cast<unsigned>(f.dispose)>3)return false;
         if(f.indices.empty())return f.image.pixels.size()==pixels*4&&gif_detail::opaque(f.image.pixels);
@@ -134,7 +134,24 @@ bool independent(const Gif& g){
         if(f.palette.size()<256&&*std::max_element(f.indices.begin(),f.indices.end())>=f.palette.size())
             return false;
         return std::all_of(f.palette.begin(),f.palette.end(),[](auto p){return p[3]==255;});
-    });
+    };
+#ifdef __APPLE__
+    // A short opaque animation can have several MiB of resident BGRA.
+    // Check independent rectangles in parallel while their decoder
+    // workers are still hot. Never trust a caller's transparency hints.
+    if(!decode_policy.scalar&&g.frames.size()>=3&&pixels>=65536&&
+       std::uint64_t(g.frames.size())*pixels>=(2u<<20)&&
+       std::all_of(g.frames.begin(),g.frames.end(),[](const GifFrame& f){
+           return !f.x&&!f.y&&!f.stream&&f.indices.empty()&&!f.transparent_index;
+       })){
+        std::atomic<bool> valid{true};
+        heif_parallel_for<true>(0,g.frames.size(),arm_decode_capacity(),[&](std::size_t i){
+            if(!opaque(g.frames[i]))valid.store(false,std::memory_order_relaxed);
+        });
+        return valid.load(std::memory_order_relaxed);
+    }
+#endif
+    return std::all_of(g.frames.begin(),g.frames.end(),opaque);
 }
 }
 void GifPlayback::present(std::size_t i){
