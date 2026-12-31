@@ -59,7 +59,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
     Phrase previous{};
     Bytes out(expected);
     std::size_t written=0;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(CPV_AMD64)
     // Nine to twelve bits always fit, even at bit seven. Read the
     // unaligned window directly and use a bounded tail at end of input.
     std::size_t cursor=0;
@@ -109,7 +109,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
         // pixel grows the dictionary. Accept only an exact terminal code.
         if(written==expected&&width>minimum+1&&next==(1u<<(width-1))&&
            remaining()==width-1){
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(CPV_AMD64)
             if(readCode(width-1)==eoi)return out;
 #else
             while(pos<bytes.size()){acc|=std::uint32_t(bytes[pos++])<<bits;bits+=8;}
@@ -163,7 +163,7 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover){
                 auto* dst=out.data()+written;
                 std::memcpy(dst,src,32);
                 std::memcpy(dst+tail,src+tail,32);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(CPV_AMD64)
             }else if(phrase.length>64&&phrase.length<=128){
                 const auto* src=out.data()+phrase.offset;
                 auto* dst=out.data()+written;

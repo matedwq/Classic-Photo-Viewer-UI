@@ -81,6 +81,9 @@ void flif() {
         47,  24,  223, 118, 129, 22,  158, 100, 87,  75,  172, 225, 82,  198, 254, 82,  30,  160, 191, 238, 100, 15,
         39,  89,  205, 230, 218, 60,  187, 170, 238, 72,  85,  228, 128, 123, 123, 139, 155, 48,  199, 239, 117, 127};
     auto film = parse_scene(back);
+    expect(film.durationNS.size()==film.frames,"FLIF frame clock");
+    for(unsigned i=0;i<film.frames;++i)
+        expect(film.durationNS[i]==std::max(film.delay(i),1u)*1000000ull,"FLIF integral delay");
     for (unsigned f = 0; f < 3; ++f) {
         auto frame = film.draw(f, 0);
         for (unsigned i = 0; i < 296; ++i) {

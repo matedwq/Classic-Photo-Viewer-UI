@@ -12,6 +12,39 @@ inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned wi
                           unsigned end,unsigned top,unsigned bottom,unsigned scale,unsigned* out){
     auto all=vdupq_n_u8(255);
     unsigned x=0;
+    auto store=[&](unsigned* dst,uint8x8_t a,uint8x8_t b,uint16x8_t sum){
+        const auto l=vmovl_u8(a),r=vmovl_u8(b);
+        auto total=[&](uint16x4_t u,uint16x4_t v,uint16x4_t s){
+            auto edges=vmlal_n_u16(vmull_n_u16(u,std::uint16_t(top)),v,std::uint16_t(bottom));
+            return vmlal_n_u16(edges,s,std::uint16_t(scale));
+        };
+        vst1q_u32(dst,total(vget_low_u16(l),vget_low_u16(r),vget_low_u16(sum)));
+        vst1q_u32(dst+4,total(vget_high_u16(l),vget_high_u16(r),vget_high_u16(sum)));
+    };
+#ifdef __APPLE__
+    // Gather four adjacent vectors per scanline. Wide PNG and camera
+    // rows often share cache-set indices. Consume the full 64-byte span
+    // while it is hot, keeping all area weights and the alpha proof exact.
+    for(;x+16<=width;x+=16){
+        const auto* row=src+4*x;
+        uint16x8_t lo[4]{},hi[4]{};
+        for(unsigned j=1;j<end;++j){
+            auto pixels=vld1q_u8_x4(row+j*stride);
+            for(unsigned k=0;k<4;++k){
+                auto v=pixels.val[k];
+                if constexpr(CheckAlpha)all=vandq_u8(all,v);
+                lo[k]=vaddw_u8(lo[k],vget_low_u8(v));
+                hi[k]=vaddw_high_u8(hi[k],v);
+            }
+        }
+        for(unsigned k=0;k<4;++k){
+            auto a=vld1q_u8(row+16*k),b=vld1q_u8(row+end*stride+16*k);
+            if constexpr(CheckAlpha)all=vandq_u8(all,vandq_u8(a,b));
+            store(out+4*x+16*k,vget_low_u8(a),vget_low_u8(b),lo[k]);
+            store(out+4*x+16*k+8,vget_high_u8(a),vget_high_u8(b),hi[k]);
+        }
+    }
+#endif
     for(;x+4<=width;x+=4){
         const auto* row=src+4*x;
         auto first=vld1q_u8(row),last=vld1q_u8(row+end*stride);
@@ -23,15 +56,6 @@ inline bool vertical_bgra(const std::uint8_t* src,std::size_t stride,unsigned wi
             lo=vaddw_u8(lo,vget_low_u8(v));
             hi=vaddw_u8(hi,vget_high_u8(v));
         }
-        auto store=[&](unsigned* dst,uint8x8_t a,uint8x8_t b,uint16x8_t sum){
-            const auto l=vmovl_u8(a),r=vmovl_u8(b);
-            auto total=[&](uint16x4_t u,uint16x4_t v,uint16x4_t s){
-                auto edges=vmlal_n_u16(vmull_n_u16(u,std::uint16_t(top)),v,std::uint16_t(bottom));
-                return vmlal_n_u16(edges,s,std::uint16_t(scale));
-            };
-            vst1q_u32(dst,total(vget_low_u16(l),vget_low_u16(r),vget_low_u16(sum)));
-            vst1q_u32(dst+4,total(vget_high_u16(l),vget_high_u16(r),vget_high_u16(sum)));
-        };
         store(out+4*x,vget_low_u8(first),vget_low_u8(last),lo);
         store(out+4*x+8,vget_high_u8(first),vget_high_u8(last),hi);
     }

@@ -89,7 +89,7 @@ void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr) {
         } else if (n.type <= 31) {
             if (!pic.slices.empty() && (options & 1) && !n.rbsp.empty() && (n.rbsp[0] & 128))
                 break;
-            check(pps[k] && (n.type == 19 || n.type == 20 || (history && n.type==1)) && !pic.pps.tiles);
+            check(pps[k] && (n.type == 19 || n.type == 20 || (history && n.type<=1)) && !pic.pps.tiles);
             auto sliceHeader = parse_hevc_idr_slice(n, pic.sps.core, pic.pps,history!=nullptr);
             U start = sliceHeader.address;
             check(start < pic.ctb_width * pic.ctb_height &&
@@ -177,6 +177,7 @@ Scene bpgSequence(B b) {
         std::vector<B> slices;
         unsigned started{},periods=1;
         bool predicted=false;
+        unsigned nonReference{};
     };
     auto frames = std::make_shared<std::vector<Picture>>();
     std::array<B, 2> pps{};
@@ -224,7 +225,7 @@ Scene bpgSequence(B b) {
             pps[layer] = nal;
         if (type > 31)
             continue;
-        if ((type != 19 && type != 20 && type!=1) || nal.size() < 3 || pps[layer].empty())
+        if ((type != 19 && type != 20 && type>1) || nal.size() < 3 || pps[layer].empty())
             return poster;
         U bit = 1u << layer;
         if (nal[2] & 128) {
@@ -244,7 +245,11 @@ Scene bpgSequence(B b) {
         }
         if (frames->empty() || !(frames->back().started & bit))
             return poster;
-        if(type==1){
+        // TRAIL_N may predict from the preceding reference just like
+        // TRAIL_R, but cannot itself seed another predictive access unit.
+        if(type<=1){
+            if(frames->size()>1&&(frames->at(frames->size()-2).nonReference&bit))return poster;
+            if(!type)frames->back().nonReference|=bit;
             if(frames->size()==1 || uint64_t(header.info.width)*header.info.height>(16u<<20))return poster;
             frames->back().predicted=true;
         }
