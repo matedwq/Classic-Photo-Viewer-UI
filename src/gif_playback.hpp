@@ -8,6 +8,9 @@ public:
     const Image& image() const noexcept{return canvas_;}
     const Image& show(const GifFrame& frame);
     void reset() noexcept;
+    // Nonzero source alpha is always 255 after validation. Hidden RGB
+    // can only enter the canvas through its logical background.
+    bool premultiplied()const noexcept{return initial_==Pixel{}||initial_[3]==255;}
 private:
     using Pixel=std::array<std::uint8_t,4>;
     Image canvas_;
@@ -15,6 +18,8 @@ private:
     std::uint32_t x_{},y_{},w_{},h_{};
     GifDispose pending_=GifDispose::unspecified;
     std::vector<std::uint8_t> previous_;
+    bool blank_after_disposal_{};
+    void clear_outside(const GifFrame&) noexcept;
     void dispose() noexcept;
 };
 class GifPlayback {
@@ -28,6 +33,7 @@ public:
     std::shared_ptr<const Image> indexed_surface() const noexcept{
         return !canvas_&&!gif_.frames[index_].indices.empty()?expanded_:nullptr;
     }
+    bool premultiplied_canvas() const noexcept{return canvas_&&canvas_->premultiplied();}
     bool opaque_sequence() const noexcept{return !canvas_;}
     bool retained_opaque() const noexcept{return !canvas_&&gif_.frames[index_].indices.empty();}
     std::size_t index() const noexcept{return index_;}

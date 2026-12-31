@@ -567,8 +567,36 @@ public:
     }
 };
 
+// Header evidence only, never a pixel decoder or a file association.
+// Restrict these descriptions to observed layouts. Neither a short magic
+// nor a suffix is sufficient to classify an arbitrary failed input.
+struct MapHeader { Text format,profile; };
+MapHeader map_header(Bytes b) noexcept {
+    if(b.size()<64)return {};
+    auto match=[&](std::size_t at,Text s){
+        return std::equal(s.begin(),s.end(),b.begin()+at);
+    };
+    auto u16=[&](unsigned i){return (unsigned(b[i])<<8)|b[i+1];};
+    auto u32=[&](unsigned i){return (u16(i)<<16)|u16(i+2);};
+    if(match(0,"msid")){
+        if(u32(4)==0x01000100&&u16(8)==0&&b[10]&&b[14]&&u32(15)&&u32(19))
+            return {"MrSID","MG2"};
+        if(u32(4)==0x03001a71&&u16(8)==0x0103&&u32(14)==40&&b[25]&&u32(26)&&u32(30))
+            return {"MrSID","MG3"};
+    }
+    if(u32(0)==16&&match(4,"ecw ")&&u32(8)==0x0a0d870a&&u32(12)==3&&
+       u32(16)==24&&match(20,"ftypecw ")&&u32(28)==3&&match(32,"ecw ECW3"))
+        return {"ECW","V3"};
+    if(u16(0)==0x6502&&b[2]==1&&(b[3]==1||b[3]==2)&&b[4]&&b[4]<=32&&b[5]==4&&
+       u32(6)&&u32(10)&&u16(14)==(b[3]==1?1u:3u)&&u16(16)==1&&
+       u16(18)&&u16(20)&&u16(22))
+        return {"ECW","V2"};
+    return {};
+}
+
 std::wstring_view registered(const fs::path&);
 void check_file(const fs::path& path, Result& r,Scope scope,const Progress& progress) {
+    MapHeader header{};
     Source source(path);
     std::uint64_t n;
     source.length(n);
@@ -610,6 +638,7 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
                 return;
             } catch (...) {r.error=failure();}
             r.viewer_us=elapsed(start);
+            if(r.view=="FAILED"&&r.format=="UNKNOWN")header=map_header(bytes);
             try {coding(bytes,r);} catch (...) {} // inspection is independent of decoding
             if(scope==Scope::all&&r.view!="FAILED"){
                 start=Clock::now();
@@ -634,6 +663,15 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
         else r.thumb_error="INVALID_OUTPUT";
     } catch (...) {r.thumb_error=failure();}
     r.thumb_us=elapsed(start);
+    if(!header.format.empty()&&r.thumb=="FAILED"){
+        r.format=header.format;
+        r.profile=header.profile;
+        // Preserve independent resource, cancellation and I/O failures.
+        if(r.error=="DECODE_ERROR"||r.error=="SIGNATURE"||r.error=="UNSUPPORTED")
+            r.error="UNSUPPORTED_FORMAT";
+        if(r.thumb_error=="INVALID"||r.thumb_error=="UNSUPPORTED")
+            r.thumb_error="UNSUPPORTED_FORMAT";
+    }
 }
 
 std::wstring_view registered(const fs::path& path) {

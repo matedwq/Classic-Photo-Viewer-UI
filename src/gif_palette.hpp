@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 #include <span>
 #ifdef CPV_ARM64
 #include "arch/arm64/neon.hpp"
@@ -84,6 +85,25 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
     for(std::size_t i=0;i<n;++i)std::memcpy(dst+i*4,&p[src[i]],4);
 }
 
+#if defined(__APPLE__) && defined(CPV_ARM64)
+// Append a verified, display-order surface in a single pass. An unshared
+// new destination needs no full clear before every byte is overwritten.
+inline bool append_rows(std::span<const std::uint8_t> indices,std::vector<std::uint8_t>& pixels,
+                        std::size_t w,std::span<const Colour> colors){
+    if(w<128||w>4096||indices.size()<65536||indices.size()%w||
+       decode_policy.scalar||!pixels.empty())return false;
+    std::array<std::uint8_t,4*4096> line;
+    pixels.reserve(indices.size()*4);
+    for(std::size_t pos=0;pos<indices.size();pos+=w){
+        auto* src=indices.data()+pos;
+        if(!pos||std::memcmp(src-w,src,w))
+            expand(src,line.data(),w,colors);
+        pixels.insert(pixels.end(),line.data(),line.data()+4*w);
+    }
+    return true;
+}
+#endif
+
 // Repeated index rows have the same expansion under this frame's
 // palette. Compare the complete row before sharing its colour lookups.
 inline void expand_rows(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
@@ -109,6 +129,25 @@ inline bool opaque(std::span<const std::uint8_t> pixels) noexcept{
 #ifdef CPV_ARM64
     if(!decode_policy.scalar&&n>=64){
         auto all=vdupq_n_u8(255);
+#ifdef __APPLE__
+        // Four independent chains keep the latency of the alpha test
+        // off the load path, with one exact reduction per group.
+        if(n>=1024){
+            auto b=all,c=all,d=all;
+            for(;n>=256;n-=256,p+=256){
+                for(unsigned i=0;i<256;i+=64){
+                    auto v=vld1q_u8_x4(p+i);
+                    all=vandq_u8(all,v.val[0]);
+                    b=vandq_u8(b,v.val[1]);
+                    c=vandq_u8(c,v.val[2]);
+                    d=vandq_u8(d,v.val[3]);
+                }
+                if((n&8191)<256&&vminvq_u32(vreinterpretq_u32_u8(
+                    vandq_u8(vandq_u8(all,b),vandq_u8(c,d))))<0xff000000u)return false;
+            }
+            all=vandq_u8(vandq_u8(all,b),vandq_u8(c,d));
+        }
+#endif
         for(;n>=64;n-=64,p+=64){
             // Stop scanning transparent animations before allocating the
             // presentation copy. Check small groups to keep opaque scans fast.

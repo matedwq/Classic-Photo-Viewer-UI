@@ -525,6 +525,131 @@ public:
         return true;
     }
 #endif
+    // A colour change inside a destination column affects that column by
+    // the remaining fraction, and every column after it by the full amount.
+    // Record two differences per change and prefix-sum just the reduced row.
+    // Constant vertical runs share the same horizontal change list.
+    bool try_indexed(std::span<const std::uint8_t> pixels,
+                     std::span<const std::array<std::uint8_t,4>> palette){
+        if(y||dy||flip||decode_policy.scalar||width<128||height<16||
+           width<2*out.width||height<2*out.height||Wide(width)*height>(8u<<20)||
+           pixels.size()!=Wide(width)*height||palette.empty()||palette.size()>256)
+            return false;
+        // Exactly half size has four equal weights. Binary GIF alpha
+        // allows a single premultiplied sum with no intermediate rounding.
+        // Four 16-bit lanes hold at most 4 * 255 + 2 apiece.
+        if(width==2*out.width&&height==2*out.height){
+            cancel.check();
+            std::array<Wide,256> lut;
+            for(std::size_t i=0;i<palette.size();++i){
+                const auto& p=palette[i];
+                if(p[3]&&p[3]!=255)return false;
+                lut[i]=p[3]?Wide(p[0])|(Wide(p[1])<<16)|(Wide(p[2])<<32)|(Wide(255)<<48):0;
+            }
+            if(palette.size()<256&&*std::max_element(pixels.begin(),pixels.end())>=palette.size())
+                return false;
+            unsigned alpha=255;
+            for(unsigned row=0;row<out.height;++row){
+                cancel.check();
+                const auto* a=pixels.data()+2*std::size_t(row)*width;
+                const auto* b=a+width;
+                auto* line=out.pixels.data()+4*std::size_t(row)*out.width;
+                for(unsigned x=0;x<out.width;++x){
+                    auto sum=lut[a[2*x]]+lut[a[2*x+1]]+lut[b[2*x]]+lut[b[2*x+1]];
+                    auto avg=((sum+0x0002000200020002ULL)>>2)&0x00ff00ff00ff00ffULL;
+                    alpha&=unsigned(avg>>48);
+                    auto pairs=(avg|(avg>>8))&0x0000ffff0000ffffULL;
+                    auto pixel=std::uint32_t(pairs|(pairs>>16));
+                    std::memcpy(line+4*x,&pixel,4);
+                }
+            }
+            out.has_alpha=alpha!=255;
+            y=height;
+            dy=out.height;
+            return true;
+        }
+        if(std::any_of(palette.begin(),palette.end(),[](auto p){return p[3]!=255;}))
+            return false;
+        using RGB=std::array<std::uint32_t,3>;
+        struct Step {unsigned x; RGB left,right;};
+        std::vector<Step> changes;
+        changes.reserve(std::min(128u,width));
+        std::vector<RGB> delta(out.width+1);
+        // Unsigned differences telescope modulo 2^32. Each reconstructed
+        // channel is nonnegative and at most 255 * 2^23, so it is exact.
+        unsigned target=0;
+        for(unsigned row=0;row<height;){
+            cancel.check();
+            const auto* src=pixels.data()+std::size_t(row)*width;
+            changes.clear();
+            RGB previous{};
+            for(unsigned x=0;x<width;){
+                const auto index=src[x];
+                // Dense rasters use the normal parallel colour reducer.
+                if(index>=palette.size()||changes.size()>=width/8)return false;
+                auto pos=x*out.width;
+                Step step{};
+                step.x=pos/width;
+                auto fraction=pos%width;
+                for(unsigned k=0;k<3;++k){
+                    auto diff=palette[index][k]-previous[k];
+                    previous[k]=palette[index][k];
+                    step.left[k]=diff*(width-fraction);
+                    step.right[k]=diff*fraction;
+                }
+                changes.push_back(step);
+                auto flat=std::uint64_t(index)*0x0101010101010101ull;
+                ++x;
+                for(;x+8<=width;x+=8){
+                    std::uint64_t word;
+                    std::memcpy(&word,src+x,sizeof word);
+                    if(word!=flat)break;
+                }
+                while(x<width&&src[x]==index)++x;
+            }
+            unsigned stop=row+1;
+            while(stop<height&&!std::memcmp(src,pixels.data()+std::size_t(stop)*width,width))++stop;
+            const unsigned bottom=stop*out.height;
+            for(unsigned top=row*out.height;top<bottom;){
+                const auto end=std::min(bottom,(target+1)*height);
+                const auto weight=end-top;
+                for(const auto& change:changes){
+                    auto* d=delta.data()+change.x;
+                    for(unsigned k=0;k<3;++k){
+                        d[0][k]+=weight*change.left[k];
+                        d[1][k]+=weight*change.right[k];
+                    }
+                }
+                top=end;
+                if(end!=(target+1)*height)break;
+                RGB sum{};
+                std::uint32_t pixel=0xff000000u;
+                auto* line=out.pixels.data()+4*std::size_t(target)*out.width;
+                for(unsigned x=0;x<out.width;++x){
+                    auto& d=delta[x];
+                    if(d[0]|d[1]|d[2]){
+                        for(unsigned k=0;k<3;++k)sum[k]+=d[k];
+                        pixel=0xff000000u|opaque(sum[0])|(unsigned(opaque(sum[1]))<<8)|
+                              (unsigned(opaque(sum[2]))<<16);
+                        d={};
+                    }
+                    std::memcpy(line+4*x,&pixel,4);
+                }
+                ++target;
+                if(weight==height){
+                    while(bottom-top>=height){
+                        std::memcpy(out.pixels.data()+4*std::size_t(target)*out.width,line,4*out.width);
+                        ++target;
+                        top+=height;
+                    }
+                }
+            }
+            row=stop;
+        }
+        y=height;
+        dy=target;
+        return true;
+    }
     ThumbnailBitmap finish(){
 #if defined(CPV_ARM64) && defined(__APPLE__)
         if(pending)pending->join();
