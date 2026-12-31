@@ -572,6 +572,48 @@ struct Decoder {
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
     bool coefficients(Bits& b,Component& p,Block& block,bool direct){
+        unsigned k=1;
+#if defined(__APPLE__) && defined(CPV_ARM64) && !defined(CPV_JPEG_FORCE_SCALAR)
+        // Decode short sequential blocks from one prefix. Commit only full
+        // codes. A marker, short input or missing entry stays with Bits.
+        const auto& dcTable=dc[p.dc].fast;
+        const auto& acTable=ac[p.ac].fast;
+        if(direct&&denominator==1&&!dcTable.empty()&&!acTable.empty()&&b.c.data.size()-b.c.p>=8){
+            const auto* src=b.c.data.data()+b.c.p;
+            std::uint64_t word;
+            std::memcpy(&word,src,8);
+            if(!((~word-0x0101010101010101ull)&word&0x8080808080808080ull)){
+                const auto bits=(std::uint64_t(b.value)<<56)|(std::byteswap(word)>>8);
+                unsigned left=56+b.left;
+                auto change=dcTable[(bits>>(left-10))&1023];
+                if(change.bits){
+                    left-=change.bits;
+                    p.predictor+=change.value;
+                    if(p.predictor< -2048||p.predictor>=2048)throw ScanDamage("JPEG DC predictor range");
+                    const auto& q=quant[p.q];
+                    block[0]=p.predictor*int(q[0]);
+                    auto hit=acTable[(bits>>(left-12))&4095];
+                    if(hit.value||!hit.bits)std::fill(block.begin()+1,block.end(),0);
+                    bool end=false;
+                    while(hit.bits){
+                        left-=hit.bits;
+                        if(!hit.value){end=true;break;}
+                        k+=hit.run;
+                        if(k>=64)throw ScanDamage("JPEG invalid AC run");
+                        auto pos=zigzag[k++];
+                        block[pos]=int(hit.value)*int(q[pos]);
+                        if(left<12||k==64)break;
+                        hit=acTable[(bits>>(left-12))&4095];
+                    }
+                    unsigned used=7-left/8;
+                    if(used){b.c.p+=used;b.value=src[used-1];}
+                    b.left=left&7;
+                    if(end||k==64)return k==1;
+                    return remainingAc(b,p,block,k);
+                }
+            }
+        }
+#endif
         bool eob;
         p.predictor+=dc[p.dc].difference(b,precision,ac[p.ac],eob);
         // Bound predictor on corrupt input before multiplication.
@@ -581,7 +623,9 @@ struct Decoder {
         if(!eob||!direct)block.fill(0);
         block[0]=p.predictor*int(quant[p.q][0]);
         if(eob)return true;
-        unsigned k=1;
+        return remainingAc(b,p,block,k);
+    }
+    bool remainingAc(Bits& b,Component& p,Block& block,unsigned k){
         while(k<64){
 #ifndef CPV_JPEG_FORCE_SCALAR
             const auto& table=ac[p.ac].fast;
@@ -650,6 +694,13 @@ struct Decoder {
         const unsigned side=8/denominator;
         if(bx*side>=p.sw)return;
         const auto pitch=std::size_t(p.sw)*(p.sharedRow?4:1);
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        if(side==8&&(bx+1)*8<=p.sw&&(by+1)*8<=p.sh){
+            auto* d=p.plane.data()+by*8*pitch+bx*8;
+            for(unsigned y=0;y<8;++y)std::memcpy(d+y*pitch,block.data()+y*8,8);
+            return;
+        }
+#endif
         const auto n=std::min(side,p.sw-bx*side);
         for(unsigned y=0;y<side&&by*side+y<p.sh;++y){
             auto dst=p.plane.data()+(by*side+y)*pitch+bx*side;
@@ -1330,8 +1381,13 @@ struct Decoder {
                     const auto& p=comp[i];
                     if(p.sharedRow){
                         auto src=out.pixels.data()+std::size_t(y)*outw*4+x;
-                        std::copy_n(src,count,scratch[i].data());
-                        input[i]=scratch[i].data();
+                        // The output starts at 4*x. Except for the leftmost
+                        // chunk it never overlaps the unread luminance.
+                        if(x)input[i]=src;
+                        else {
+                            std::copy_n(src,count,scratch[i].data());
+                            input[i]=scratch[i].data();
+                        }
                     }else if(p.h==maxh&&p.v==maxv)input[i]=p.plane.data()+std::size_t(y)*p.sw+x;
                     else if(i!=0&&!tiff&&denominator==1&&p.sw<=2&&maxh==2*p.h&&maxv==2*p.v){
                         // Very narrow 4:2:0 chroma rows have no interior samples.
