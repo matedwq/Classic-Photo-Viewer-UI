@@ -148,7 +148,13 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         heif_parallel_for<true>(0,jobs.size(),lanes,[&](std::size_t i){
             auto& job=jobs[i];
             auto& im=result.frames[job.index].image;
+            // Apple presentation can consume the first full replacement
+            // directly from the same independent runs as later frames.
+#if defined(__APPLE__) && defined(CPV_ARM64)
+            auto* rows=compact&&ended?&result.frames[job.index].rows:nullptr;
+#else
             auto* rows=compact&&ended&&job.index?&result.frames[job.index].rows:nullptr;
+#endif
             im=expand(im.width,im.height,job.data,rows);
         });
         jobs.clear();buffered=0;

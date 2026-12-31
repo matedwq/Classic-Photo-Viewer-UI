@@ -10,8 +10,8 @@
 namespace cpv {
 // Lossless vertical runs for independently displayed animation frames.
 // Only the viewer opts in. Raw rectangle decoders keep their original API.
-// The first replacement stays resident, and one expansion buffer serves
-// every compact frame. Never pack a delta canvas or a disposal snapshot.
+// The display can consume runs directly or reuse one expansion buffer.
+// Never pack a delta canvas or a disposal snapshot.
 class AnimationRows {
     std::vector<std::uint32_t> ends_;
     std::vector<std::uint8_t> data_;

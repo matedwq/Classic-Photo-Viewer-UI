@@ -94,18 +94,18 @@ void posters(){
     AnimationRows rows;
     Bytes row(4*w);
     for(unsigned y=0;y<h;){
-        unsigned n=std::min(h-y,4+y%16);
+        unsigned n=std::min(h-y,y==0?371u:4+y%16);
         for(unsigned i=0;i<row.size();++i)row[i]=std::uint8_t((i+73)*37+y);
         require(rows.append_run(row,n,compact),"Compact run");
         for(unsigned i=0;i<n;++i)add(flat.pixels,row);
         y+=n;
     }
-    for(unsigned edge:{1u,96u,128u,256u,512u,1024u}){
-        ThumbnailRows target(w,h,edge,{},{});
+    for(bool flip:{false,true})for(unsigned edge:{1u,96u,128u,256u,512u,1024u}){
+        ThumbnailRows target(w,h,edge,{},{},flip);
         target.poster(rows);
         auto im=target.finish();
         ScopedDecodePolicy scalar({true,true});
-        ThumbnailRows ref(w,h,edge,{},{});
+        ThumbnailRows ref(w,h,edge,{},{},flip);
         for(unsigned y=0;y<h;++y)ref.append<4,true>(std::span(flat.pixels).subspan(4*w*y,4*w));
         auto gold=ref.finish();
         require(im.width==gold.width&&im.height==gold.height&&im.has_alpha==gold.has_alpha&&im.pixels==gold.pixels,

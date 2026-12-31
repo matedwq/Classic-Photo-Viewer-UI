@@ -150,6 +150,12 @@ public:
                 if(top>=last*height||end<=first*height)return;
                 cancel.check();
                 const auto a=std::max(first,top/height),b=std::min(last,(end-1)/height+1);
+                // A complete output footprint inside one run has
+                // exactly the same samples in every column. Compute the
+                // first such line once. Keep the fractional edges distinct.
+                const auto fullFirst=std::max(a,(top+height-1)/height);
+                const auto fullEnd=std::min(b,end/height);
+                const bool copy=fullFirst+1<fullEnd;
                 for(unsigned i=0;i<out.width;++i){
                     auto c=columns[i];
                     unsigned line[4]{};
@@ -176,8 +182,16 @@ public:
                             dst[3]=opaque(acc[3]);
                             alpha[band]|=dst[3]!=255;
                             acc={};
+                            if(copy&&j==fullFirst)j=fullEnd-1;
                         }
                     }
+                }
+                if(copy){
+                    auto scan=[&](unsigned j){
+                        return out.pixels.data()+4*std::size_t(flip?out.height-1-j:j)*out.width;
+                    };
+                    for(auto j=fullFirst+1;j<fullEnd;++j)
+                        std::memcpy(scan(j),scan(fullFirst),4*out.width);
                 }
             });
         });
