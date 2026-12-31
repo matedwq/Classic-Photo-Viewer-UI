@@ -1,5 +1,5 @@
 # Public release qualification for Windows and portable C++23 targets.
-name: Stable Stage 79 native release qualification
+name: Stable Stage 79 (large DNG previews) native release qualification
 on:
   push:
     branches: ['stage79-1.7.4']

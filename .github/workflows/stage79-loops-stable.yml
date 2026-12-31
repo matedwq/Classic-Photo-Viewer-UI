@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 79 complete GIF, animated WebP and APNG loops
+name: Stable Stage 79 (large DNG previews) complete GIF, animated WebP and APNG loops
 on:
   push:
     branches: ['stage79-1.7.4']

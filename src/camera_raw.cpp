@@ -2412,7 +2412,7 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
         }else if(format=="DNG"){
             // A single-strip JPEG only. Never pass a sensor SOF3 tile or
             // a single crop tile to the ordinary JPEG decoder.
-            // An fp L can also store a full-size, 27 MiB JPEG. Keep
+            // An fp L can also store a 37+ MiB full-size JPEG. Keep
             // the normal choice for small icons. Only use the larger
             // extent when the bounded preview cannot supply enough pixels.
             unsigned standardEdge=0,wideOffset=0,wideSize=0;
@@ -2425,7 +2425,7 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
                     auto prior=result.size;
                     offer(off,size);
                     if(result.size>prior)standardEdge=std::max(w,h);
-                    if(size>16u*1024*1024&&size<=32u*1024*1024&&off>=8&&
+                    if(size>16u*1024*1024&&size<=40u*1024*1024&&off>=8&&
                        std::uint64_t(off)+size<=length&&w&&h&&std::max(w,h)>=edge&&
                        std::uint64_t(w)*h<=64ull*1024*1024&&(!wideSize||size<wideSize)){
                         wideOffset=off;wideSize=size;

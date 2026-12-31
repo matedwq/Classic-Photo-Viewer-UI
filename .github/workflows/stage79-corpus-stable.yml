@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 79 public file replay with separate offline retries
+name: Stable Stage 79 (large DNG previews) public file replay with separate offline retries
 on:
   push:
     branches: ['stage79-1.7.4']

@@ -1,6 +1,6 @@
 # Compare both Windows architectures without waiting for an Apple worker.
 
-name: Stable Stage 79 alternate native timing workers per input
+name: Stable Stage 79 (large DNG previews) alternate native timing workers per input
 on:
   push:
     branches: ['stage79-1.7.4']

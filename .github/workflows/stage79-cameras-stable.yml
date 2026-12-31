@@ -1,4 +1,4 @@
-name: Stage 79 camera sensor and preview comparisons
+name: Stage 79 (large DNG previews) camera sensor and preview comparisons
 on:
   push:
     branches: ['stage79-1.7.4']

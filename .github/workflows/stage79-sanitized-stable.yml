@@ -1,5 +1,5 @@
 # Public release qualification for Windows and portable C++23 targets.
-name: Stable Stage 79 RAW, GIF and thumbnail sanitizer checks
+name: Stable Stage 79 (large DNG previews) RAW, GIF and thumbnail sanitizer checks
 on:
   push:
     branches: ['stage79-1.7.4']

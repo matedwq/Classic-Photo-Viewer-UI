@@ -60,10 +60,10 @@ void floating(){
         reject([&]{raw::unpack_dng(make_float(depth,2));});
     }
 }
-void previews(){
+void preview_range(unsigned size,bool fits){
     // Borrow only the front directory. Oversized preview locations
     // are checked against the backing file before any read is issued.
-    constexpr unsigned start=1u<<20,size=28u<<20;
+    constexpr unsigned start=1u<<20;
     Bytes b{'I','I',42,0,8,0,0,0};
     auto tag=[&](unsigned id,unsigned v,unsigned type=4,unsigned n=1){
         word(b,id,2);word(b,type,2);word(b,n);word(b,v);
@@ -76,7 +76,8 @@ void previews(){
     tag(330,8+6+9*12);tag(50706,0x401,1,4);word(b,0);
     word(b,7,2);jpeg(9520,6328,start,size);word(b,0);
     check(camera_preview_range(b,start+size,256).offset==1024);
-    check(camera_preview_range(b,start+size,1024).offset==start);
+    check(camera_preview_range(b,start+size,512).offset==1024);
+    check(camera_preview_range(b,start+size,1024).offset==(fits?start:1024));
     check(camera_preview_range(b,start+size-1,1024).offset==1024);
 }
 void strips(){
@@ -109,6 +110,13 @@ void strips(){
 }
 }
 int main(){
-    try{floating();strips();previews();}
+    try{
+        floating();
+        strips();
+        preview_range(28u<<20,true);
+        preview_range(39010836,true); // Sigma fp L, 9520 x 6328
+        preview_range(40u<<20,true);
+        preview_range((40u<<20)+1,false);
+    }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

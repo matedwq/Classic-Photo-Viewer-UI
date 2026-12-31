@@ -1,3 +1,4 @@
+# Rebuild both exported kits for the expanded DNG preview range.
 # Verify GIF playback, native dispatch and the shipping builds.
 # Build the final kits with their versioned offline instructions.
 name: Stable Check standalone 1.7.4 source packages

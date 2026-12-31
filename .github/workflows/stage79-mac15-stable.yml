@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 79 macos-15 Apple qualification and performance tests
+name: Stable Stage 79 (large DNG previews) macos-15 Apple qualification and performance tests
 on:
   push:
     branches: ['stage79-1.7.4']

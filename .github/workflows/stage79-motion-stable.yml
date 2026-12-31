@@ -1,6 +1,6 @@
 # Repeat paired playback with an independent, explicitly included MSVC string interface.
 # Compare the bounded indexed queue with the release reference.
-name: Stable Stage 79 real animation pairs, exact thumbnails and sparse regions
+name: Stable Stage 79 (large DNG previews) real animation pairs, exact thumbnails and sparse regions
 on:
   push:
     branches: ['stage79-1.7.4']

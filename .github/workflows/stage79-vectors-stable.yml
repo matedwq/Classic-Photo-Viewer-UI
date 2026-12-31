@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 79 SVG, Lottie, Rive and SVGA regression
+name: Stable Stage 79 (large DNG previews) SVG, Lottie, Rive and SVGA regression
 on:
   push:
     branches: ['stage79-1.7.4']
