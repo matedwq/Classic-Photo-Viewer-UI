@@ -1,4 +1,4 @@
-# Build both JNG symbols for the scalar JPEG comparison and qualify the shipping binaries.
+# Qualify the candidate with both SAI2 layer and poster-only coverage.
 name: Stage 71 macos-26 Apple qualification and performance tests
 on:
   push:

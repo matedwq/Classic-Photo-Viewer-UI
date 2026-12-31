@@ -214,16 +214,22 @@ Scene sai2(B b){
     geometry(w,h);
     require(n&&n<=65536&&64+16*Size(n)<=b.size());
     B canvas;
+    bool paint=false,tiles=false;
     for(unsigned i=0;i<n;++i){
         Size p=64+16*i;
+        if(match(b.subspan(p),"layr"))paint=true;
+        if(match(b.subspan(p),"lpix"))tiles=true;
         if(!match(b.subspan(p),"intg"))continue;
         auto begin=le(b,p+8);
         auto end=i+1<n?Size(le(b,p+24)):b.size();
-        if(le(b,p+12)||begin<64+16*n||end>b.size()||begin>=end)break;
-        canvas=b.subspan(begin,end-begin);
-        break;
+        if(le(b,p+12)||begin<64+16*n||end>b.size()||begin>=end)continue;
+        auto candidate=b.subspan(begin,end-begin);
+        if(match(candidate,"dpcm")){canvas=candidate;break;}
     }
-    const bool merged=match(canvas,"dpcm");
+    // A poster-only project must validate the JSSF at parse time and
+    // expose its actual dimensions and preview flag to the caller.
+    const bool merged=!canvas.empty();
+    if(!merged&&!(paint&&tiles))return sai_poster(b);
     Scene s{{"SAI2",w,h}};
     s.projection=std::make_shared<Scene::Projection>(merged?Scene::Projection::merged:Scene::Projection::layers);
     s.draw=[b,canvas,w,h,source=s.projection](unsigned,unsigned edge){
@@ -231,16 +237,19 @@ Scene sai2(B b){
             try{return sai_poster(b).poster(edge);}
             catch(const std::runtime_error&){}
         }
+        if(!canvas.empty()){
+            try{
+                auto im=sai_composite(canvas,w,h,edge);
+                if(!edge)*source=Scene::Projection::merged;
+                return im;
+            }catch(const std::runtime_error&){}
+        }
         try{
-            auto im=sai_composite(canvas,w,h,edge);
-            if(!edge)*source=Scene::Projection::merged;
+            auto im=SaiPaint::render(b,w,h,edge);
+            if(!edge)*source=Scene::Projection::layers;
             return im;
         }catch(const std::runtime_error&){
-            try{
-                auto im=SaiPaint::render(b,w,h,edge);
-                if(!edge)*source=Scene::Projection::layers;
-                return im;
-            }catch(const std::runtime_error&){if(edge)throw;}
+            if(edge)throw;
             auto im=sai_poster(b).poster(0);
             *source=Scene::Projection::thumbnail;
             return im;

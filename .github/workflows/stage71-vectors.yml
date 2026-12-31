@@ -1,3 +1,4 @@
+# Qualify the candidate with both SAI2 layer and poster-only coverage.
 name: Stage 71 vector and motion replay
 on:
   push:
