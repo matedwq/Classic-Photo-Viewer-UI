@@ -479,6 +479,17 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image,AnimationRows* co
                     while(pos<total&&equal_bits(data,rowStart,at,length)){
                         ++copies;
                         pos+=w;at+=length;
+#if defined(CPV_ARM64) && defined(__APPLE__)
+                        // After eight verified copies the phases match.
+                        // Compare whole periods without repeating bit shifts.
+                        if(copies==8){
+                            const auto block=std::size_t(w)*8;
+                            while(total-pos>=block&&equal_bits(data,rowStart,at,length*8)){
+                                copies+=8;
+                                pos+=block;at+=length*8;
+                            }
+                        }
+#endif
                     }
                 }
                 append(copies);

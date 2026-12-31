@@ -626,7 +626,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             buffer.resize(std::min(total,width+(same&&total>=(4u<<20)?393216:131072)));
         }
         std::size_t size()const{return count;}
-        void advance(std::size_t n){
+        void advance(std::size_t n,[[maybe_unused]] bool exactRow=false){
             pos+=n;count+=n;
             if(pos!=end)return;
 #ifdef CPV_PNG_PIPELINE
@@ -646,7 +646,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             // Compaction always preserves 32768 bytes of history.
             const auto startA=a,startB=b;
             const bool same=stride>=512&&stride<=32768&&pos>=2*stride&&!decode_policy.scalar&&
-                            !std::memcmp(line.data(),line.data()-stride,stride);
+                            (exactRow||!std::memcmp(line.data(),line.data()-stride,stride));
             if(identical)*identical=same;
             if(same){
                 constexpr unsigned mod=65521;
@@ -769,6 +769,17 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             while(n){
                 const auto amount=std::min<std::size_t>(n,end-pos);
                 auto* dst=buffer.data()+pos;
+#ifdef CPV_PNG_PIPELINE
+                // A full distance-stride match proves byte equality including
+                // the filter. Still retain the entire 32 KiB history and let
+                // advance apply the exact incremental Adler recurrence.
+                if(distance==stride&&amount==stride){
+                    std::memcpy(dst,dst-distance,stride);
+                    advance(stride,true);
+                    n-=unsigned(stride);
+                    continue;
+                }
+#endif
                 if(distance>=amount)std::memcpy(dst,dst-distance,amount);
                 else if(distance==1)std::memset(dst,dst[-1],amount);
                 else if(distance==3&&amount>=12){
