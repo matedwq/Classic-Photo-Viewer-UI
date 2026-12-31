@@ -206,10 +206,10 @@ struct Reader {
     Image compose(const Frame&,Image);
     explicit Reader(Bytes);
     Frame frame();
-    Image image(Frame&,Planes* sensor=nullptr);
+    Image image(Frame&,Planes* sensor=nullptr,const OpaqueBands* bands=nullptr);
 };
 float unbounded(int v,unsigned depth,unsigned exponent);
 float sample(int v,unsigned depth,unsigned exponent);
 Image colorDisplay(const JxlInfo&,const Planes&,Bytes icc);
-Image vardct(const Frame&,const JxlInfo&,Bits&,const std::array<float,3>&);
+Image vardct(const Frame&,const JxlInfo&,Bits&,const std::array<float,3>&,const OpaqueBands*);
 }

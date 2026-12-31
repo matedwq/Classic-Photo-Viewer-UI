@@ -328,13 +328,13 @@ static Image overlay(std::span<const std::uint8_t> bytes,const HeifTyped& h,
     }
     return apply_heif_transforms(std::move(out),props);
 }
-Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers){
+Image decode_heif_image(std::span<const std::uint8_t> bytes,const HeifTyped& h,std::uint32_t id,unsigned workers,const OpaqueBands* bands){
     const auto layers=select_layers(h,id,bytes);
     const auto alpha=layers.alpha;
     if(!alpha&&!layers.gain&&!layers.any_camera()){
         const auto* item=h.graph.items.find(id);
         if(item->type==fourcc('i','o','v','l'))return overlay(bytes,h,*item,workers);
-        if(item->type==hvc1)return decode_heif_direct(bytes,h,id,workers);
+        if(item->type==hvc1)return decode_heif_direct(bytes,h,id,workers,bands);
         if(item->type==grid)return decode_heif_grid(bytes,h,id,workers);
         defer("HEIF primary item type");
     }

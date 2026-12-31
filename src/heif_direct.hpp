@@ -1,4 +1,5 @@
 #pragma once
+#include "opaque_bands.hpp"
 #include "heif_raster.hpp"
 #include "hevc_color.hpp"
 #include <stdexcept>
@@ -30,6 +31,6 @@ void validate_heif_direct_geometry(const HeifDirectProperties& props,const HevcS
 // Only after select_heif_prediction_poster has checked the pred relation
 // and selected its independent anchor. The requested id remains the master.
 Image decode_heif_prediction(std::span<const std::uint8_t>,const HeifTyped&,std::uint32_t id,unsigned workers);
-Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id,unsigned workers=1);
+Image decode_heif_direct(std::span<const std::uint8_t> bytes,const HeifTyped& typed,std::uint32_t id,unsigned workers=1,const OpaqueBands* bands=nullptr);
 Image decode_heif_direct_primary(std::span<const std::uint8_t> bytes);
 } // namespace cpv

@@ -98,7 +98,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     // The original IDAT and fdAT CRCs were checked on input. Let PNG
     // borrow the compressed frame, avoiding a second copy and two more
     // CRC passes. The zlib checksum and scanline validation are unchanged.
-    auto expand=[&](std::uint32_t w,std::uint32_t h,Payload& compressed,AnimationRows* rows=nullptr){
+    auto expand=[&](std::uint32_t w,std::uint32_t h,Payload& compressed,AnimationRows* rows=nullptr,Bytes* scratch=nullptr){
         if(!w||!h||compressed.empty())bad();
         const auto count=std::uint64_t(w)*h;
         if(count>pack::limit/4||count>retainedLimit/4)bad();
@@ -108,7 +108,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
         if(rows&&sequential){
             bool sameRow=false;
             im=rows->collect(w,h,[&](const PngRow& sink){
-                decode_png_frame(png,compressed.view(),&sink,&sameRow);
+                decode_png_frame(png,compressed.view(),&sink,&sameRow,scratch);
             },&sameRow);
         }else if(sequential&&!decode_policy.scalar){
             // Keep the eager API's full, owned BGRA surface. For linear
@@ -119,7 +119,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
                 if(line.size()!=std::size_t(w)*4||im.pixels.size()>=count*4)bad();
                 im.pixels.insert(im.pixels.end(),line.begin(),line.end());
             };
-            decode_png_frame(png,compressed.view(),&sink);
+            decode_png_frame(png,compressed.view(),&sink,nullptr,scratch);
             if(im.pixels.size()!=count*4)bad();
         }else im=decode_png_frame(png,compressed.view());
         compressed={};
@@ -144,8 +144,19 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     constexpr unsigned lanes=4;
 #endif
     std::size_t buffered=0;
+    // Per-animation storage only. A lane cannot be reused until its last
+    // frame and any checksum worker have finished. Avoid retaining wide
+    // rows. Front-load the larger rectangles without changing frame order.
+    std::array<Bytes,6> history;
     auto flush=[&]{
-        heif_parallel_for<true>(0,jobs.size(),lanes,[&](std::size_t i){
+        if(jobs.size()>lanes&&!decode_policy.serial){
+            auto cost=[&](const Job& job){
+                const auto& im=result.frames[job.index].image;
+                return std::size_t(im.width)*im.height+job.data.size();
+            };
+            std::stable_sort(jobs.begin(),jobs.end(),[&](const Job& a,const Job& b){return cost(a)>cost(b);});
+        }
+        heif_parallel_for<true>(0,jobs.size(),lanes,[&](std::size_t i,unsigned slot){
             auto& job=jobs[i];
             auto& im=result.frames[job.index].image;
             // Apple presentation can consume the first full replacement
@@ -155,7 +166,7 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
 #else
             auto* rows=compact&&ended&&job.index?&result.frames[job.index].rows:nullptr;
 #endif
-            im=expand(im.width,im.height,job.data,rows);
+            im=expand(im.width,im.height,job.data,rows,im.width<=8192?&history[slot]:nullptr);
         });
         jobs.clear();buffered=0;
     };

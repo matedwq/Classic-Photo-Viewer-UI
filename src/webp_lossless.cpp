@@ -476,20 +476,17 @@ Image entropy(Bits& bits,unsigned w,unsigned h,bool main_image,AnimationRows* co
                 const auto length=at-rowStart;
                 unsigned copies=1;
                 if(independent&&length<=std::size_t(w)*16){
-                    while(pos<total&&equal_bits(data,rowStart,at,length)){
-                        ++copies;
-                        pos+=w;at+=length;
-#if defined(CPV_ARM64) && defined(__APPLE__)
-                        // After eight verified copies the phases match.
-                        // Compare whole periods without repeating bit shifts.
-                        if(copies==8){
-                            const auto block=std::size_t(w)*8;
-                            while(total-pos>=block&&equal_bits(data,rowStart,at,length*8)){
-                                copies+=8;
-                                pos+=block;at+=length*8;
-                            }
-                        }
-#endif
+                    // Equal rows repeat their bit phase after 1, 2, 4 or
+                    // 8 copies. Compare an already verified aligned prefix
+                    // in bulk, halving at the end of a run. No guessed bits.
+                    const unsigned period=8u>>std::min(3,std::countr_zero(length));
+                    while(pos<total){
+                        unsigned batch=std::min<unsigned>(copies,(total-pos)/w);
+                        if(batch>=period)batch-=batch%period;
+                        while(batch>1&&!equal_bits(data,rowStart,at,length*batch))batch/=2;
+                        if(!batch||(batch==1&&!equal_bits(data,rowStart,at,length)))break;
+                        copies+=batch;
+                        pos+=std::size_t(batch)*w;at+=length*batch;
                     }
                 }
                 append(copies);

@@ -1,4 +1,5 @@
 #pragma once
+#include "opaque_bands.hpp"
 #include "bmp.hpp"
 #include <memory>
 namespace cpv {
@@ -52,7 +53,7 @@ JxlInfo jxl_info(std::span<const std::uint8_t>);
 // Decode only the first useful image, preserving the shell's independent budgets.
 Image jxl_thumbnail(std::span<const uint8_t> bytes,unsigned edge,unsigned maxAxis,
     std::uint64_t pixels,unsigned frames,JxlInfo& info,bool& preview,
-    std::vector<int>& gray,std::uint64_t grayLimit);
+    std::vector<int>& gray,std::uint64_t grayLimit,const OpaqueBands* bands=nullptr);
 // Read one independent modular DNG segment at the original precision.
 // Sensor codes must never go through the 8-bit display transform.
 std::vector<std::uint16_t> jxl_sensor(std::span<const std::uint8_t>,unsigned width,unsigned height,

@@ -607,7 +607,7 @@ struct RowFlight {
 };
 #endif
 void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std::function<void(View)>& row,
-                       [[maybe_unused]] bool allowWorker,bool* identicalToPrevious){
+                       [[maybe_unused]] bool allowWorker,bool* identicalToPrevious,Bytes* workspace){
     if(identicalToPrevious)*identicalToPrevious=false;
     if(!stride||stride>1024*1024||!rows||rows>513u*1024*1024/stride||!row)bad();
     struct Sink{
@@ -615,7 +615,10 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         // The completed scanlines double as LZ history. Move the last
         // 32 KiB only when another complete row would not fit. A match
         // crossing a row may resume after compaction with the same distance.
-        Bytes buffer;
+        // The borrowed storage never carries dictionary state. The logical
+        // length and checksum start afresh and bound every back-reference.
+        Bytes owned;
+        Bytes& buffer;
         std::size_t stride,count{},pos{},end;
         unsigned a=1,b=0;
         unsigned priorA=1,priorB=0;
@@ -624,8 +627,8 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
         std::size_t first=0,matchedThrough=0;
         std::optional<RowFlight> flight;
 #endif
-        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker,bool* same)
-            :emit(fn),stride(width),end(width),identical(same){
+        Sink(const std::function<void(View)>& fn,std::size_t width,std::size_t total,[[maybe_unused]] bool worker,bool* same,Bytes* storage)
+            :emit(fn),buffer(storage?*storage:owned),stride(width),end(width),identical(same){
 #ifdef CPV_PNG_PIPELINE
             if(worker&&!decode_policy.scalar&&!decode_policy.serial&&total>=(8u<<20)&&width<=65536){
                 flight.emplace(fn,width,same);
@@ -862,7 +865,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
 #endif
             return ((b%65521)<<16)|(a%65521);
         }
-    } sink{row,stride,stride*rows,allowWorker,identicalToPrevious};
+    } sink{row,stride,stride*rows,allowWorker,identicalToPrevious,workspace};
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}
