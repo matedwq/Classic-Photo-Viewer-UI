@@ -1,4 +1,4 @@
-# Bound memory for repeated clipped EMF and WMF text on large pages.
+# Compile the shared code page tables consistently in the codec and tests.
 name: Stage 72 native release qualification
 on:
   push:

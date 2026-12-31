@@ -388,6 +388,11 @@ add_test(NAME native_stage64_planes COMMAND stage64_tests)
 add_executable(stage63_tests tests/stage63_tests.cpp)
 target_link_libraries(stage63_tests PRIVATE cpv_thumbnail_core)
 add_test(NAME native_stage63_documents COMMAND stage63_tests)
+if(MSVC)
+  # The tests and codec include the same Unicode code page tables.
+  target_compile_options(stage63_tests PRIVATE /utf-8)
+  target_compile_options(stage72_tests PRIVATE /utf-8)
+endif()
 
 add_executable(stage62_tests tests/stage62_tests.cpp)
 target_link_libraries(stage62_tests PRIVATE cpv_thumbnail_core)
