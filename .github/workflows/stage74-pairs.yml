@@ -1,0 +1,126 @@
+# Qualify the direct first-frame and complete poster band changes.
+name: Stage 74 counterbalanced measurements on additional hosts
+on:
+  push:
+    branches: ['stage74-1.6.9']
+    paths: ['.github/workflows/stage74-pairs.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  apple:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Configure Apple silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl machdep.cpu.brand_string
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          sw_vers -productVersion > apple-version.txt
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -Isrc -Ibuild/generated -fsyntax-only ports/macos-arm64/{main,thumbnail}.cpp
+      - name: Build the 1.6.8 reference with the same toolchain
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 5a1c995424eb777517feba40ce9dcb3f505be7bd0f6568ede8fa8badba14ad06
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tests/stage33_focus.cpp tests/stage28_render.cpp tests/stage40_timing.cpp tests/stage40_patterns.hpp baseline/tests/
+          cmake -S baseline -B base -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          for dir in build base; do
+            cmake --build "$dir" --target benchmark_tests stage33_focus --parallel 4
+          done
+      - name: Measure both orders with CPV-2 Standard
+        run: |
+          set -euo pipefail
+          n=0
+          for dir in build base base build base build build base; do
+            "$dir"/benchmark_tests "$dir-$n.json"
+            n=$((n+1))
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pairs-cpv2-${{ matrix.os }}
+          path: |
+            base-*.json
+            build-*.json
+            apple-version.txt
+      - name: Compare ten thumbnail families on this same host
+        run: |
+          set -euo pipefail
+          for tree in base build; do
+            src=.
+            label=new
+            if [ "$tree" = base ]; then src=baseline; label=old; fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              -I"$src/src" -I"$tree/generated" tools/stage69_thumb.cpp \
+              "$tree"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -o "$label-thumb"
+          done
+          for label in old new new old new old old new old new new old new old old new; do
+            "./$label-thumb" >> "$label-thumb.txt"
+          done
+          test "$(wc -l < old-thumb.txt)" -eq 480
+          diff <(cut -d' ' -f1-3 old-thumb.txt) <(cut -d' ' -f1-3 new-thumb.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pairs-posters-${{ matrix.os }}
+          path: |
+            apple-version.txt
+            old-thumb.txt
+            new-thumb.txt
+  windows:
+    if: "!contains(github.event.head_commit.message, '[apple-only]')"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Configure the full suite
+        run: |
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          cmake -S . -B build -A ${{ matrix.target }} -T v143
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 5a1c995424eb777517feba40ce9dcb3f505be7bd0f6568ede8fa8badba14ad06
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tests/stage33_focus.cpp tests/stage28_render.cpp tests/stage40_timing.cpp tests/stage40_patterns.hpp baseline/tests/
+          cmake -S baseline -B base -A ${{ matrix.target }} -T v143
+          export CL=-MP3
+          for dir in build base; do
+            cmake --build "$dir" --target stage33_focus --config Release --parallel 3
+          done
+      - name: Compare GIF, APNG, animated WebP and two thumbnails
+        run: |
+          set -euo pipefail
+          for dir in build base base build base build build base build base base build base build build base; do
+            "$dir"/Release/stage33_focus.exe >> "$dir.txt"
+          done
+          test "$(wc -l < base.txt)" -eq 40
+          diff <(cut -d' ' -f1,2 build.txt) <(cut -d' ' -f1,2 base.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pairs-focus-windows-amd64
+          path: |
+            build.txt
+            base.txt
