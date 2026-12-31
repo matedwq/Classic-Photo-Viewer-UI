@@ -358,6 +358,7 @@ struct File {
         Bytes storage;
         auto parms=fieldOf(o.dict,"/DecodeParms");
         auto list=array(parms);
+        bool ascii85=false;
         for (U depth = 0;; depth++) {
             auto filter = token(filters);
             if (filter.empty())
@@ -379,7 +380,7 @@ struct File {
                 next.push_back(uint8_t(byte));
             };
             if (filter == "/FlateDecode" || filter == "/Fl")
-                next = deflate::inflate_pdf_stream(src, limit);
+                next = deflate::inflate_pdf_stream(src, limit, ascii85);
             else if (filter == "/LZWDecode" || filter == "/LZW") {
                 auto early=fieldOf(params,"/EarlyChange");
                 check(early.empty() || early=="0" || early=="1");
@@ -452,6 +453,7 @@ struct File {
                 }
             } else
                 check(false);
+            ascii85=filter=="/ASCII85Decode" || filter=="/A85";
             charge(budget, next.size());
             storage = std::move(next);
             src = storage;
@@ -630,6 +632,7 @@ struct State {
     U spot = 0, strokeSpot = 0;
 };
 #include "document_cmap.inc"
+#include "document_sans.inc"
 struct Paint {
     Page &page;
     const File *file;
@@ -911,6 +914,37 @@ struct Paint {
         st.text=st.text*Matrix{1,0,0,1,dx,dy};
         return true;
     }
+    std::map<U,U> sansOutlines;
+    bool sansText(const std::vector<FontCodes::Unit>& units, State& st, const std::vector<double>& widths,
+                  U first, bool bold, bool italic) {
+        for(auto unit:units)if(!sansGlyph(unit.scalar).regular)return false;
+        SvgPage::TextRun run;
+        Str marks;
+        double advance=0;
+        const double scale=st.font/1000;
+        const U mode=st.mode&3;
+        for(auto unit:units){
+            const auto face=sansGlyph(unit.scalar);
+            const double nominal=bold?face.bold:face.regular;
+            const double width=unit.id>=first && unit.id-first<widths.size() ? widths[unit.id-first] : nominal;
+            if(!face.path.empty() && mode!=3 && std::abs(scale)>1e-8){
+                auto [it,fresh]=sansOutlines.try_emplace(unit.scalar,U(page.assets.outlines.size()));
+                if(fresh)page.outline(Str(face.path));
+                auto m=st.m*st.text*Matrix{scale*st.textScale*nominal/face.regular,0,
+                    italic?scale*st.textScale*.21:0,scale,advance,st.rise};
+                page.includeGlyph(run,it->second,m);
+                const auto thickness=(bold?133.:82.)+(mode==2?st.width/std::abs(scale):0.);
+                marks+="<path data-outline=\""+std::to_string(it->second)+"\" fill=\"none\" stroke=\""+
+                    (mode==1?st.stroke:st.fill)+"\" stroke-opacity=\""+fmt(mode==1?st.CA:st.ca)+
+                    "\" stroke-linejoin=\"round\" stroke-width=\""+fmt(thickness)+"\""+m.svg()+"/>";
+                if(marks.size()>512u*1024)return false;
+            }
+            advance+=(width*scale+st.charSpace+(unit.space?st.wordSpace:0))*st.textScale;
+        }
+        if(!marks.empty())page.addText(std::move(marks),run);
+        st.text=st.text*Matrix{1,0,0,1,advance,0};
+        return true;
+    }
     bool glyphs(S text, S res, std::optional<S> &fontGroup, State &st, Str &readable, size_t &count, U depth) {
         if (!file || st.fontKey.empty() || text.size() > 4096)
             return false;
@@ -956,6 +990,16 @@ struct Paint {
         }
         auto desc = lookup(font, "/FontDescriptor");
         auto id = ref(fieldOf(desc, "/FontFile2"));
+        if (!identity && !id && fieldOf(font,"/Subtype")=="/Type1" &&
+            fieldOf(desc,"/FontFile").empty() && fieldOf(desc,"/FontFile3").empty()) {
+            auto name=fieldOf(font,"/BaseFont");
+            if(name=="/Helvetica" || name=="/Helvetica-Bold" || name=="/Helvetica-Oblique" ||
+               name=="/Helvetica-BoldOblique") {
+                auto w=values(array(lookup(font,"/Widths")),256);
+                return sansText(units, st, w, integer(fieldOf(font,"/FirstChar")),
+                                name.find("Bold")!=S::npos,name.ends_with("Oblique"));
+            }
+        }
         auto draw = [&](const U key, auto &face, bool cidCff = false) {
             auto widths = values(array(lookup(font, "/Widths")), 256);
             U first = integer(fieldOf(font, "/FirstChar"));
@@ -973,7 +1017,12 @@ struct Paint {
                         if (mapped && mapped<face.glyphs) gid=mapped;
                     }
                 }
-                if (!gid || gid >= face.glyphs) return false;
+                // An Identity-H subset can start its real outlines at
+                // glyph zero. An explicit zero CID with a Unicode entry
+                // is distinct from a failed or missing mapping.
+                const bool explicitZero=identity && e.identity && !cidCff && mapping.empty() &&
+                    !code && unit.scalar && !e.encoding;
+                if ((!gid && !explicitZero) || gid >= face.glyphs) return false;
                 auto &shape = face.shape(gid);
                 double scale = st.font / face.em;
                 auto m = st.m * st.text * Matrix{scale * st.textScale, 0, 0, scale, advance, st.rise};
@@ -1309,6 +1358,10 @@ struct Paint {
                 return;
             }
             auto w = integer(file->get(fieldOf(obj.dict, "/Width"))), h = integer(file->get(fieldOf(obj.dict, "/Height")));
+            // A signature appearance may include an empty placeholder
+            // alongside its real image. It has no samples to paint.
+            if(!w && !h && obj.stream.empty() && fieldOf(obj.dict,"/Width")=="0" &&
+               fieldOf(obj.dict,"/Height")=="0")return;
             dimensions(w, h);
             auto filter = fieldOf(obj.dict, "/Filter");
             Image im;

@@ -30,6 +30,7 @@ showpage
         check(p&&p->markup.find("\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82")!=std::string::npos,"KOI8-R print");
     }
 }
+#include "stage78_pdf.inc"
 void pdf(){
     auto b=bytes(R"(%PDF-1.5
 1 0 obj <</Type/Catalog/Pages 2 0 R>>endobj
@@ -145,6 +146,6 @@ void cad(){
 }
 }
 int main()try{
-    codes();pdf();xps();cad();dxf();
+    codes();pdf();pdf78();xps();cad();dxf();
     std::cout<<"Stage 72 document tests passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
