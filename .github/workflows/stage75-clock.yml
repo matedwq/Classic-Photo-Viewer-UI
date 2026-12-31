@@ -1,0 +1,88 @@
+# Verify GIF playback, native dispatch and the shipping builds.
+name: Stage 75 AppKit presentation and GIF repetitions
+on:
+  push:
+    branches: ['stage75-1.7.0']
+    paths: ['.github/workflows/stage75-clock.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" c442fc43f7b610f7af4cb358adf6e4e179cd00c6a54bb5d089f2c37512bff537
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage70_interleave.cpp baseline/tools/
+          for src in baseline .; do
+            printf '\nadd_executable(interleave tools/stage70_interleave.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark)\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Build both workers and alternate each decode
+        run: |
+          set -euo pipefail
+          cmake -S baseline -B base -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          for dir in base build; do
+            cmake --build "$dir" --target interleave --config Release --parallel 4
+          done
+          mkdir trials
+          sw_vers -productVersion > trials/system.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('tools/stage70_interleave.py')
+          s=p.read_text()
+          p.write_text(s[:s.index('cases=[')]+'cases=[(4,13),(2,13)]\n'+s[s.index('records=[]'):])
+          PY
+          for n in {0..11}; do
+            if (( n%4==1 || n%4==2 )); then
+              python3 tools/stage70_interleave.py build/interleave base/interleave
+            else
+              python3 tools/stage70_interleave.py base/interleave build/interleave
+            fi
+            mv interleave.json "trials/$n.json"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gif-repeats-${{ matrix.os }}
+          path: trials/
+          if-no-files-found: error
+      - name: Measure two consecutive loops through the AppKit presentation queue
+        run: |
+          set -euo pipefail
+          for tree in base build; do
+            dir=ports/macos-arm64
+            if [ "$tree" = base ]; then dir=baseline/$dir; fi
+            sed 's/s.front=std::move(next);/s.front=std::move(next);record_presentation(reset);/' "$dir/main.cpp" > "$dir/viewer.cpp"
+            grep -q 'record_presentation(reset);' "$dir/viewer.cpp"
+            cp tools/stage55_clock.cpp "$dir/main.cpp"
+            cmake --build "$tree" --parallel 4 --target ClassicPhotoViewer
+          done
+          for tree in base build build base build base base build; do
+            "$tree/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer" >> "clock-$tree.txt"
+          done
+          for log in clock-*.txt; do
+            test "$(grep -c '^present ' "$log")" -eq 288
+          done
+          diff <(grep '^present ' clock-base.txt | cut -d' ' -f1-4) <(grep '^present ' clock-build.txt | cut -d' ' -f1-4)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clock-${{ matrix.os }}
+          path: clock-*.txt
