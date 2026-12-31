@@ -181,6 +181,7 @@ Scene clip(B b,bool poster=false) {
             try{return picture(data,edge);}catch(const std::runtime_error&){}
         }
         try{return stack.draw(b,edge,*how);}catch(const std::runtime_error&){
+            if(data.empty())throw;
             auto im=picture(data,edge);
             *how=Scene::Projection::thumbnail;
             return im;

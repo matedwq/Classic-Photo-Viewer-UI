@@ -46,6 +46,7 @@ struct SketchBoard {
         std::string bitmap;
         double radius{},angle{};
         bool motion{};
+        double corner{},stroke{},outside{};
     };
     unsigned width{},height{};
     std::vector<Mark> marks;
@@ -61,11 +62,14 @@ struct SketchBoard {
         const auto& context=field(style,"contextSettings");
         double opacity=fraction(context,"opacity");
         if(!opacity)return;
-        for(auto key:{"shadows","innerShadows","borders"})
+        for(auto key:{"shadows","innerShadows"})
             for(auto& v:field(style,key).array)require(!flag(v,"isEnabled",true));
         const auto& blur=field(style,"blur");
         const bool filtered=flag(blur,"isEnabled");
         require(!filtered||type=="bitmap");
+        const auto& borders=field(style,"borders").array;
+        if(type=="bitmap"||type=="group")
+            for(auto& border:borders)require(!flag(border,"isEnabled",true));
         if(type=="group"){
             require(opacity==1&&!scalar(context,"blendMode"));
             for(auto& c:json::member(j,"layers",K::array).array)add(c,x,y,depth+1);
@@ -95,17 +99,52 @@ struct SketchBoard {
             marks.push_back(std::move(m));
         }else{
             m.oval=type=="oval";
-            require(m.oval||(type=="rectangle"&&!scalar(j,"fixedRadius")));
-            if(!m.oval)for(auto& p:field(j,"points").array)require(!scalar(p,"cornerRadius"));
+            require(m.oval||type=="rectangle");
+            if(!m.oval){
+                m.corner=scalar(j,"fixedRadius");
+                auto& points=field(j,"points").array;
+                if(!points.empty()){
+                    auto r=scalar(points.front(),"cornerRadius");
+                    for(auto& p:points)require(scalar(p,"cornerRadius")==r);
+                    if(r)m.corner=r;
+                }
+                require(m.corner>=0);
+                m.corner=std::min(m.corner,std::min(m.w,m.h)*.5);
+            }
             for(auto& fill:field(style,"fills").array){
                 if(!flag(fill,"isEnabled",true))continue;
                 require(!scalar(fill,"fillType")&&marks.size()<1024);
                 m.fill=color(field(fill,"color"));
                 marks.push_back(m);
             }
+            for(auto& v:borders){
+                if(!flag(v,"isEnabled",true))continue;
+                require(!scalar(v,"fillType")&&marks.size()<1024&&
+                        field(field(style,"borderOptions"),"dashPattern").array.empty());
+                auto pos=scalar(v,"position");
+                require(pos==0||pos==1||pos==2);
+                m.stroke=scalar(v,"thickness");
+                require(m.stroke>0&&m.stroke<=4096);
+                m.outside=pos==1?0:pos==2?m.stroke:m.stroke*.5;
+                m.fill=color(field(v,"color"));
+                marks.push_back(m);
+            }
         }
     }
-    explicit SketchBoard(const J& board){
+    explicit SketchBoard(const J& board,bool freePage=false){
+        if(freePage){
+            for(auto& j:json::member(board,"layers",K::array).array)add(j,0,0,0);
+            require(!marks.empty());
+            double l=1e8,t=1e8,r=-1e8,b=-1e8;
+            for(auto& m:marks){
+                l=std::min(l,std::floor(m.x-m.outside));t=std::min(t,std::floor(m.y-m.outside));
+                r=std::max(r,std::ceil(m.x+m.w+m.outside));b=std::max(b,std::ceil(m.y+m.h+m.outside));
+            }
+            require(r>l&&b>t&&r-l<=100000&&b-t<=100000);
+            for(auto& m:marks){m.x-=l;m.y-=t;}
+            width=unsigned(r-l);height=unsigned(b-t);geometry(width,height);
+            return;
+        }
         auto& f=json::member(board,"frame",K::object);
         auto w=scalar(f,"width"),h=scalar(f,"height");
         require(w>=1&&h>=1&&w==int(w)&&h==int(h));
@@ -188,8 +227,8 @@ struct SketchBoard {
                 auto extra=filter(bitmap,m,filterBudget);
                 m.x-=extra;m.y-=extra;m.w+=2*extra;m.h+=2*extra;
             }
-            int left=int(std::floor(m.x)),top=int(std::floor(m.y));
-            unsigned w=unsigned(std::ceil(m.x+m.w)-left),h=unsigned(std::ceil(m.y+m.h)-top);
+            int left=int(std::floor(m.x-m.outside)),top=int(std::floor(m.y-m.outside));
+            unsigned w=unsigned(std::ceil(m.x+m.w+m.outside)-left),h=unsigned(std::ceil(m.y+m.h+m.outside)-top);
             cost.use(w,h);
             dst.visit(left,top,w,h,[&](Byte* out,unsigned u,unsigned v){
                 double x=left+int(u)-m.x,y=top+int(v)-m.y;
@@ -201,11 +240,20 @@ struct SketchBoard {
                     std::copy_n(bitmap.pixels.data()+4*pos,4,c.data());
                 }
                 double aa=1;
-                if(m.oval){
+                if(m.oval||m.corner||m.stroke){
+                    auto contains=[&](double u,double v,double expand){
+                        double dx=std::abs(u-m.w*.5),dy=std::abs(v-m.h*.5);
+                        double a=m.w*.5+expand,b=m.h*.5+expand;
+                        if(dx>a||dy>b||a<=0||b<=0)return false;
+                        if(m.oval)return dx*dx/(a*a)+dy*dy/(b*b)<=1;
+                        auto radius=m.corner?std::max(0.,m.corner+expand):0.;
+                        dx=std::max(0.,dx-a+radius);dy=std::max(0.,dy-b+radius);
+                        return dx*dx+dy*dy<=radius*radius;
+                    };
                     unsigned inside=0;
                     for(unsigned j=0;j<4;++j)for(unsigned i=0;i<4;++i){
-                        auto dx=2*(x+(i+.5)/4)/m.w-1,dy=2*(y+(j+.5)/4)/m.h-1;
-                        inside+=dx*dx+dy*dy<=1;
+                        auto px=x+(i+.5)/4,py=y+(j+.5)/4;
+                        inside+=contains(px,py,m.outside)&&(!m.stroke||!contains(px,py,m.outside-m.stroke));
                     }
                     aa=inside/16.;
                 }else{
@@ -221,7 +269,7 @@ struct SketchBoard {
 Scene sketch_canvas(std::shared_ptr<Archive> a){
     auto parse=[&](Str key){
         auto data=a->get(key,2u<<20);
-        return json::Parser(text(data),2u<<20).parse();
+        return json::Parser(text(data),2u<<20,98304,48).parse();
     };
     using K=json::Json::Kind;
     auto doc=parse("document.json");
@@ -238,7 +286,7 @@ Scene sketch_canvas(std::shared_ptr<Archive> a){
         require(boards.size()<256);
         boards.emplace_back(j);
     }
-    require(!boards.empty());
+    if(boards.empty())boards.emplace_back(page,true);
     Scene s{{"Sketch",boards.front().width,boards.front().height}};
     s.pages=unsigned(boards.size());
     s.draw=[a,boards=std::move(boards)](unsigned pageIndex,unsigned edge){

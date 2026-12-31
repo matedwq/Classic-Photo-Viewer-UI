@@ -77,13 +77,18 @@ struct PixelmatorStack {
     Image draw(Archive& a,unsigned edge)const{
         Canvas canvas(width,height,edge);
         Budget work;
-        bool any=false;
-        for(auto& p:planes){
-            if(!p.visible||!p.opacity)continue;
-            require(p.bitmap&&p.present&&!p.clipped&&p.w>0&&p.h>0&&p.opacity>0&&p.opacity<=100);
+        bool any=false,hidden=false;
+        ClipRun run(canvas);
+        for(Size index=0;index<planes.size();++index){
+            auto& p=planes[index];
+            if(!p.clipped){run.finish();hidden=!p.visible||!p.opacity;}
+            if(hidden||!p.visible||!p.opacity)continue;
+            require(p.bitmap&&p.present&&p.w>0&&p.h>0&&p.opacity>0&&p.opacity<=100);
             work.use(p.w,p.h);
             char key[]{char(p.mode>>24),char(p.mode>>16),char(p.mode>>8),char(p.mode)};
             auto mode=blend(Str(key,4));
+            auto opacity=(p.opacity*255+50)/100;
+            run.begin(p.clipped,index+1<planes.size()&&planes[index+1].clipped,opacity,mode);
             auto data=pxm_member(a,"layers/"+p.id+".data",64u<<20);
             B b=data;
             require(b.size()>52&&match(b,"PT_IMAGEDATA")&&le(b,12)==1&&
@@ -100,10 +105,11 @@ struct PixelmatorStack {
                 Byte pixel[4]{s[0],s[1],s[2],s[3]};
                 if(alpha!=255)for(unsigned k=0;k<3;++k)
                     pixel[k]=Byte(std::min(255u,(s[k]*255u+alpha/2)/alpha));
-                canvas.paint(dst,pixel,(p.opacity*255+50)/100,mode);
+                run.paint(dst,pixel,opacity,mode,p.clipped);
             });
             any=true;
         }
+        run.finish();
         require(any);
         return std::move(canvas.image);
     }
