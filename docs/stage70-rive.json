@@ -1,0 +1,86 @@
+{
+  "repository": "https://github.com/rive-app/rive-runtime",
+  "commit": "45f22afcc24886d2ea56a8798dd6cd2c41ab5a08",
+  "samples": [
+    {
+      "path": "tests/unit_tests/assets/animation_reset_cases.riv",
+      "bytes": 2105,
+      "sha256": "722af52220a33a635810b1ee3dff28a90b42929cb39fb68586f629c440ea1f5c",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/artboard_width_test.riv",
+      "bytes": 890,
+      "sha256": "aec1c2184c09d560b91c22946f086bfa74285b116a10213e30bdcf98770df178",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/artboardclipping.riv",
+      "bytes": 195,
+      "sha256": "c72d306cee2e9540674a85072cc97b45f4921279610a9c6a57ec4b423d354f6f",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/data_bound_keyframe_test.riv",
+      "bytes": 1271,
+      "sha256": "0aa89d0861bf9b5210e46713eefed0058f92ff45b5527a5e72f70eade188d961",
+      "prefix": "524956450704",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/layout/layout_animation_nested.riv",
+      "bytes": 661,
+      "sha256": "b40c236f4be4deb318fe79669958fe58256d5598800977f1200ddd32c942d6d9",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/state_machine_transition.riv",
+      "bytes": 1415,
+      "sha256": "65fc100a82b1c2015cdd6267e5b3f3dea0d7a772c1710a7e9c4a09c883e26e3e",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/trim_path_linear.riv",
+      "bytes": 435,
+      "sha256": "ac8ae8e446f40be9fe06651f43b29fe8ec938564c9f64cc6a5ae24240b0b8d1d",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    },
+    {
+      "path": "tests/unit_tests/assets/two_artboards.riv",
+      "bytes": 400,
+      "sha256": "480472d9942711492ce37cdba9aea6266f254633f5a2ac4a9e30f9d0eca70e8c",
+      "prefix": "524956450700",
+      "result": [
+        "!Unsupported image signature",
+        "!Thumbnail image signature"
+      ]
+    }
+  ]
+}
