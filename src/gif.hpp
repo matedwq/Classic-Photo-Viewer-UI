@@ -45,7 +45,8 @@ PreparedGif prepare_gif_viewer(std::span<const std::uint8_t> bytes,bool& partial
 GifFrame expand_gif_rectangle(const GifFrame& frame);
 Gif decode_gif_for_display(std::span<const std::uint8_t> bytes,bool& partial);
 Image recover_gif_frame(std::span<const std::uint8_t> bytes,std::uint64_t pixels,unsigned axis,unsigned blocks,unsigned frames);
-// The thumbnail decoder supplies a bounded, single-frame stream.
-Gif decode_indexed_poster(std::span<const std::uint8_t> bytes);
+// The caller has already validated the entire container, including the trailer.
+// This prefix must end immediately after the first image data terminator.
+Gif decode_gif_poster_prefix(std::span<const std::uint8_t> bytes,bool indexed);
 Gif decode_gif(std::span<const std::uint8_t> bytes);
 }

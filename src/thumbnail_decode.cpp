@@ -906,8 +906,7 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         info.format="GIF";info.path="gif-first-frame";
         try{
             const auto end=gif_first_end(bytes,limits,info);
-            std::vector<std::uint8_t> selected(bytes.begin(),bytes.begin()+static_cast<std::ptrdiff_t>(end));selected.push_back(0x3b);
-            auto gif=compact_poster()?decode_indexed_poster(selected):decode_gif(selected);
+            auto gif=decode_gif_poster_prefix(bytes.first(end),compact_poster());
             gif.width=info.source_width;gif.height=info.source_height;
             auto& first=gif.frames.front();
             if(!first.x&&!first.y&&first.image.width==gif.width&&first.image.height==gif.height){

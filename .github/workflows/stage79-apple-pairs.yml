@@ -1,0 +1,61 @@
+name: Stage 79 provisional Apple palette and thumbnail comparisons
+on:
+  push:
+    branches: ['stage79-1.7.4']
+    paths: ['.github/workflows/stage79-apple-pairs.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" ffa1ec8b1093099598f64daab9dd842caff9ea18fdfd495f6547b8aaf1119667
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage76_mac.cpp baseline/tools/
+            printf '\nadd_executable(poster_check tools/stage78_posters.cpp)\ntarget_include_directories(poster_check PRIVATE ports/macos-arm64)\ntarget_compile_options(poster_check PRIVATE -fblocks)\ntarget_link_libraries(poster_check PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> CMakeLists.txt
+          for src in baseline .; do
+            printf '\nadd_executable(interleave tools/stage70_interleave.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark)\nadd_executable(real_motion tools/stage77_motion.cpp)\ntarget_link_libraries(real_motion PRIVATE cpv_benchmark)\n' >> "$src/CMakeLists.txt"
+            printf '\nadd_executable(provider tools/stage76_mac.cpp)\ntarget_include_directories(provider PRIVATE ports/macos-arm64)\ntarget_compile_options(provider PRIVATE -fblocks)\ntarget_link_libraries(provider PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> "$src/CMakeLists.txt"
+            printf '\nadd_executable(first tools/stage78_first.cpp)\ntarget_include_directories(first PRIVATE ports/macos-arm64)\ntarget_compile_options(first PRIVATE -fblocks)\ntarget_link_libraries(first PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Compare five sizes, exact repeats, playback and peak memory
+        run: |
+          set -euo pipefail
+          options=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+          cmake -S baseline -B base "${options[@]}"
+          cmake -S . -B build "${options[@]}"
+          for dir in base build; do
+            cmake --build "$dir" --target provider interleave real_motion first --config Release --parallel 4
+          done
+          python3 tools/stage70_interleave.py base/interleave build/interleave
+          python3 tools/stage77_motion.py base/real_motion build/real_motion
+          python3 tools/stage76_mac.py base/provider build/provider
+          cmake --build build --parallel 4 --target poster_check
+          python3 tools/stage78_first.py base/first build/first build/poster_check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pairs-${{ matrix.os }}
+          path: |
+            provider.json
+            first.json
+            interleave.json
+            real-motion.json
+          if-no-files-found: error
