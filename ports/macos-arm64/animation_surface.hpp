@@ -1,5 +1,6 @@
 #pragma once
 #include "cocoa.hpp"
+#include <cstring>
 #include "animation_buffers.hpp"
 #include "viewer_playback.hpp"
 #include "gif_palette.hpp"
@@ -40,6 +41,12 @@ inline Picture animation_surface(const std::shared_ptr<ViewerPlayback>& playback
     }
     auto surface=AnimationBuffers::acquire(buffers,im.pixels.size());
     auto* bytes=surface->data();
+    if(gif&&gif->premultiplied_canvas()){
+        // Binary alpha on a transparent-black or opaque background is
+        // already premultiplied. The display still owns a separate copy.
+        std::memcpy(bytes,im.pixels.data(),im.pixels.size());
+        return make_picture(im.width,im.height,std::move(surface),bytes,im.pixels.size());
+    }
     constexpr std::size_t band=256*1024;
     const auto pixels=im.pixels.size()/4;
     heif_parallel_for(0,(pixels+band-1)/band,pixels>=4*band?3:1,[&](std::size_t i){

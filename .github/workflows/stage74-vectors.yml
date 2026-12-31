@@ -1,4 +1,4 @@
-# Qualify the direct first-frame and complete poster band changes.
+# Verify the final GIF background disposal and presentation changes.
 name: Stage 74 vector and motion replay
 on:
   push:

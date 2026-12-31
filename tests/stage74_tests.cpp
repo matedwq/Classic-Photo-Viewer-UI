@@ -84,6 +84,41 @@ void gif(){
         check(expected.advance(),"Truncated reference loop");
     }
 }
+void disposal(){
+    Gif g;
+    g.width=351;g.height=259;
+    g.frames.emplace_back().transparent_index=1;
+    GifCanvas automatic(g),reference(g);
+    check(automatic.premultiplied(),"Transparent canvas");
+    // Partial overlaps, disjoint rectangles, full clears, saved frames
+    // and a keep between clears. Invisible palette samples carry colour.
+    unsigned state=1;
+    auto pick=[&](unsigned n){state=1664525u*state+1013904223u;return (state>>8)%n;};
+    for(unsigned k=0;k<128;++k){
+        if(k%31==0){automatic.reset();reference.reset();}
+        GifFrame f;
+        f.dispose=k%11==9?GifDispose::previous:k%11==8?GifDispose::keep:GifDispose::background;
+        f.image.width=k%11==10?g.width:64+pick(220);
+        f.image.height=k%11==10?g.height:64+pick(175);
+        f.x=pick(1+g.width-f.image.width);
+        f.y=pick(1+g.height-f.image.height);
+        f.palette={Colour{1,2,5,255},Colour{13,17,19,0},Colour{0,0,0,0},Colour{81,90,250,255}};
+        f.transparent_index=1;
+        for(unsigned i=0;i<f.image.width*f.image.height;++i){
+            auto v=pick(4);
+            if(k&1)f.indices.push_back(std::uint8_t(v));
+            else f.image.pixels.insert(f.image.pixels.end(),f.palette[v].begin(),f.palette[v].end());
+        }
+        const auto& shown=automatic.show(f);
+        ScopedDecodePolicy slow({true,true});
+        check(shown.pixels==reference.show(f).pixels,"Background disposal mismatch");
+    }
+    g.frames[0].transparent_index.reset();
+    g.background=Colour{1,2,3,0};
+    check(!GifCanvas(g).premultiplied(),"Hidden background RGB");
+    g.background=Colour{1,2,3,127};
+    check(!GifCanvas(g).premultiplied(),"Partial alpha background");
+}
 void diagnostics(){
     namespace fs=std::filesystem;
     const fs::path path="unlisted-stage74-private.bin";
@@ -123,7 +158,7 @@ int main(int argc,char** argv)try{
     for(unsigned edge:{1,96,128,256})poster(809,603,edge);
     poster(1921,1081,512);poster(2063,2051,1024);poster(899,1203,256);
     poster(783,515,128,true);
-    rejected();gif();
+    rejected();gif();disposal();
     std::cout<<"Exact indexed area, GIF surfaces and diagnostic controls passed\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
