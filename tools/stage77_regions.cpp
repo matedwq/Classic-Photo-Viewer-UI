@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <string>
+#include <cstdio>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>

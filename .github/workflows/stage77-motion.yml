@@ -1,4 +1,4 @@
-# Verify GIF playback, native dispatch and the shipping builds.
+# Repeat paired playback with an independent, explicitly included MSVC string interface.
 # Compare the bounded indexed queue with the release reference.
 name: Stage 77 real animation pairs, exact thumbnails and sparse regions
 on:
@@ -75,7 +75,7 @@ jobs:
           done
           cmake -S . -B build
           cmake --build build --target raster regions play replay --config Release --parallel 4
-          "$py" tools/stage77_focus.py "$loc/raster" "$loc/regions" > regions.txt
+          "$py" tools/stage77_focus.py "$loc/raster.exe" "$loc/regions.exe" > regions.txt
           test "$(wc -l < regions.txt)" -eq 43
       - name: Verify every frame and five sizes on this architecture
         run: |
