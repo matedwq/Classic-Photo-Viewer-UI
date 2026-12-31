@@ -347,7 +347,7 @@ CameraInfo capture(Bytes b,Text format,Sensor* sensor,TiffInput* source=nullptr,
 
 constexpr bool pixel_shift_body(Text model){
     return model=="ILCE-7RM3"||model=="ILCE-7RM3A"||model=="ILCE-7RM4"||
-           model=="ILCE-7RM4A"||model=="ILCE-7RM5";
+           model=="ILCE-7RM4A"||model=="ILCE-7RM5"||model=="ILCE-1"||model=="ILCE-1M2";
 }
 Text identify(Bytes b){
     if(b.size()<16)return {};
@@ -580,6 +580,23 @@ struct Layout{
     void maker_note(const Ifd& root,const Ifd& raw){
         auto format=info.format;
         if(format=="ARW"){
+            // Preproduction bodies can use a placeholder in the public IFD.
+            // Resolve only a matching MakerNote ID, mosaic and storage mode.
+            if(info.model=="MODEL-NAME"&&root.str(271)=="SONY"&&s.depth==14&&
+               raw.num(262)==32803&&raw.num(277)==1&&root.num(34665)){
+                auto cfa=raw.field(33422);
+                Ifd exif(root.file,root.num(34665),info.entries);
+                auto note=exif.field(37500).b;
+                if(cfa.type==1&&cfa.count()==4&&cfa.at()==0&&cfa.at(1)==1&&cfa.at(2)==1&&cfa.at(3)==2&&
+                   note.size()>=18){
+                    Ifd maker({note,root.file.le},0,info.entries);
+                    auto id=maker.field(0xb001);
+                    if(id.type==3&&id.count()==1){
+                        if(id.at()==388&&s.width==7040&&s.height==4688&&p.packing==1)info.model="ILCE-7M4";
+                        if(id.at()==383&&s.width==4288&&s.height==2848&&p.packing==32767)info.model="ILCE-7SM3";
+                    }
+                }
+            }
             auto curve=raw.field(0x7010);
             if(curve)for(unsigned i=0;i<4;++i)p.curve[i]=curve.at(i);
             auto wb=raw.field(0x7313);
@@ -2212,7 +2229,8 @@ Image sinar_thumbnail(TiffInput source,unsigned root,unsigned edge,CameraInfo& i
 // order. Inspect the raw directory before permitting the large stream.
 namespace {
 struct Arq {
-    unsigned offset{},width{},height{},orientation{},x{},y{},w{},h{},black{},white{};
+    unsigned offset{},width{},height{},orientation{},x{},y{},w{},h{},white{};
+    std::array<unsigned,4> black{};
     raw::Triple neutral{};
     const raw::camera::Profile* profile{};
     unsigned rows{};
@@ -2233,7 +2251,8 @@ Arq arq_index(std::span<const std::uint8_t> header,std::uint64_t length){
     a.width=dir.num(256);a.height=dir.num(257);
     for(const auto& p:profiles)if(p.format=="ARW"&&p.model==model&&p.phase=="0112"&&
             p.width==a.width&&p.height==a.height&&
-            ((p.width==8000&&p.height==5320)||(p.width==9600&&p.height==6376)))a.profile=&p;
+            ((p.width==8000&&p.height==5320)||(p.width==9600&&p.height==6376)||
+             (p.width==8672&&p.height==5784)))a.profile=&p;
     require(a.profile&&a.orientation>=1&&a.orientation<=8&&
             !dir.num(254)&&dir.num(262)==32892&&dir.num(259)==1&&
             dir.num(277)==4&&dir.num(284)==1&&
@@ -2260,10 +2279,12 @@ Arq arq_index(std::span<const std::uint8_t> header,std::uint64_t length){
     require(a.w&&a.h&&a.w<=a.width&&a.h<=a.height&&a.x<=a.width-a.w&&a.y<=a.height-a.h);
     auto levels=dir.field(0x7310),balance=dir.field(0x7313);
     require(levels.count()==4&&levels.type==3&&balance.count()==4&&balance.type==8);
-    a.black=levels.at();a.white=dir.num(50717);
-    require((a.white==16383||a.white==a.profile->white)&&a.black<a.white);
-    for(unsigned k=0;k<4;++k)
-        require(levels.at(k)==a.black&&balance.at(k)>0&&balance.at(k)<32768);
+    a.white=dir.num(50717);
+    require(a.white==16383||a.white==a.profile->white);
+    for(unsigned k=0;k<4;++k){
+        a.black[k]=levels.at(k);
+        require(a.black[k]<a.white&&balance.at(k)>0&&balance.at(k)<32768);
+    }
     const double green=.5*(balance.at(1)+balance.at(2));
     a.neutral={green/balance.at(0),1.,green/balance.at(3)};
     for(double c:a.neutral)require(c>=.05&&c<=8.);
@@ -2289,7 +2310,7 @@ raw::Sensor unpack_sony_arq(TiffInput in){
     s.x=a.x;s.y=a.y;s.w=a.w;s.h=a.h;s.right=a.width;s.bottom=a.height;
     // Keep the full green sum until normalization. Rounding to a single
     // ADC reading here would discard half-code values.
-    s.black={double(a.black),2.*a.black,double(a.black)};
+    s.black={double(a.black[0]),double(a.black[1]+a.black[2]),double(a.black[3])};
     s.white={double(a.white),2.*a.white,double(a.white)};
     s.camera.neutral=a.neutral;
     s.camera.matrix=true;

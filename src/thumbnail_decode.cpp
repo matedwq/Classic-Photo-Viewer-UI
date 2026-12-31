@@ -1276,6 +1276,52 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     if(!tiff&&kind!="RAF"&&kind!="ORF"&&kind!="CR3"&&!starts(signature,{'I','I',85,0}))return {};
     std::vector<std::uint8_t> header(4096);
     source.read(source.context,0,header);
+    // Retain the same DNG master, crop and JPEG choice as an in-memory
+    // request, including ProRAW files whose root directory is at the end.
+    if(tiff&&source.length<=limits.input_bytes&&source.length>=1024*1024){
+        const auto root=u32(header,4,header[0]=='I');
+        if(has_dng_signature(header)||(root<source.length&&source.length-root<=65536)){
+            try{
+                header.resize(65536);
+                source.read(source.context,4096,std::span(header).subspan(4096));
+                auto [d,offset,size]=dng_preview_index(source,header);
+                if(!size&&d.compression==9&&d.entries<=limits.metadata_entries&&
+                   std::max(d.crop_width,d.crop_height)>=2*edge){
+                    geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
+                    ThumbnailDecodeInfo info;
+                    work(info.admitted_work_pixels,d.work_pixels,limits);
+                    cancel.check();
+                    auto image=gpr_stream_thumbnail(source,header,edge);
+                    geometry(image.width,image.height,limits.source_pixels,limits);
+                    info.format="DNG";info.path="gpr-wavelet";info.orientation=1;
+                    info.source_width=d.width;info.source_height=d.height;
+                    info.decoded_width=image.width;info.decoded_height=image.height;
+                    cancel.check();
+                    return DecodedThumbnail{finish_thumbnail(std::move(image),edge,1,limits,cancel),info};
+                }
+                if(size&&size<=16u*1024*1024&&d.entries<=limits.metadata_entries&&
+                   suitable(d.preview_width,d.preview_height,d.preview_orientation,
+                            d.crop_width,d.crop_height,d.orientation,edge)){
+                    geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
+                    cancel.check();
+                    std::vector<std::uint8_t> data(size);
+                    source.read(source.context,offset,data);
+                    auto h=jpeg_header(data,limits,false);
+                    if(h.width==d.preview_width&&h.height==d.preview_height){
+                        h.orientation=d.preview_orientation;
+                        ThumbnailDecodeInfo info;
+                        info.format="DNG";info.path="dng-jpeg-preview";
+                        info.source_width=d.width;info.source_height=d.height;
+                        auto image=jpeg_image(data,h,edge,limits,info,false);
+                        info.decoded_width=image.width;info.decoded_height=image.height;
+                        cancel.check();
+                        return DecodedThumbnail{finish_thumbnail(std::move(image),edge,info.orientation,limits,cancel),info};
+                    }
+                }
+            }catch(const std::runtime_error&){cancel.check();}
+            header.resize(4096);
+        }
+    }
     if(starts(header,{'M','M',0,42})&&u32(header,4,false)>=2*1024*1024&&
        limits.decode_work_pixels==ThumbnailLimits{}.decode_work_pixels){
         CameraInfo camera;

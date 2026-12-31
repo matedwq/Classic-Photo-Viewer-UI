@@ -77,20 +77,46 @@ struct Ifd {
         for(unsigned i=0;i<a.size();++i)a[i]=f.real(i);
     }
 };
-Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false,unsigned base=0){
+// Seekable thumbnail input. Borrow the caller's prefix, then fetch only
+// outlying metadata. Owners stay alive while Layout borrows the fields.
+struct IndexReads {
+    TiffInput source;
+    std::vector<std::vector<std::uint8_t>> storage;
+    U left=Mi;
+    unsigned offset{},size{};
+    B read(B prefix,U at,U length){
+        if(at<=prefix.size()&&length<=prefix.size()-at)return prefix.subspan(at,length);
+        require(at<=source.length&&length<=source.length-at&&length<=left&&storage.size()<128);
+        left-=length;
+        auto& data=storage.emplace_back(static_cast<std::size_t>(length));
+        source.read(source.context,at,data);
+        return data;
+    }
+};
+Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false,unsigned base=0,IndexReads* index=nullptr){
     // Later exposures can start immediately after an odd-sized JPEG.
     require(p>=8&&(pentax||!(p&1)));
-    unsigned n=r.get(p,2);
+    auto range=[&](U at,U length){return index?index->read(r.data,at,length):r.slice(at,length);};
+    unsigned n=Reader{range(p,2),r.le}.get(0,2);
     require(n&&n<=4096-entries);entries+=n;
-    Ifd d;d.next=r.get(U(p)+2+12*n);
+    Reader table{range(U(p)+2,12*n+4),r.le};
+    Ifd d;d.next=table.get(12*n);
     constexpr unsigned sizes[]{0,1,1,2,4,8,1,1,2,4,8,4,8,4};
     for(unsigned i=0;i<n;++i){
-        U off=U(p)+2+12*i;
-        unsigned tag=r.get(off,2),type=r.get(off+2,2),count=r.get(off+4);
+        unsigned off=12*i;
+        unsigned tag=table.get(off,2),type=table.get(off+2,2),count=table.get(off+4);
         if(type>=std::size(sizes)||!type)continue;
         U length=U(count)*sizes[type];
-        U start=length<=4?off+8:U(r.get(off+8))-base;
-        require(d.fields.emplace(tag,Field{{r.slice(start,length),r.le},type,count}).second,"Duplicate DNG tag");
+        // ProRAW's optional profile gain table can occupy several MiB.
+        // Its contents are never used to decode an in-camera JPEG.
+        const auto at=length<=4?0u:table.get(off+8);
+        if(index&&tag==52525&&length>4){
+            require(at<=index->source.length&&length<=index->source.length-at);
+            require(d.fields.emplace(tag,Field{{{},r.le},type,count}).second,"Duplicate DNG tag");
+            continue;
+        }
+        auto value=length<=4?table.slice(off+8,length):range(U(at)-base,length);
+        require(d.fields.emplace(tag,Field{{value,r.le},type,count}).second,"Duplicate DNG tag");
     }
     return d;
 }
@@ -216,13 +242,13 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             continue;
         }
         if(op==4&&tag==51008&&!(flags&1)){
-            require(n==8&&s.bayer&&body.get(4)<=3&&body.get(0)<=65535&&!s.fix_constant&&s.bad_sites.empty());
+            require(n==8&&s.channels==1&&body.get(4)<=3&&body.get(0)<=65535&&!s.fix_constant&&s.bad_sites.empty());
             s.fix_constant=true;s.bad_sample=body.get(0);
             continue;
         }
         if(op==1&&tag==51022&&!(flags&1)){
             auto planes=body.get(0);
-            require(!s.warp&&(planes==1||planes==3)&&n==20+48*planes&&(s.bayer||s.channels==3));
+            require(!s.warp&&(planes==1||planes==3)&&n==20+48*planes&&(s.bayer||s.channels==3||(s.channels==1&&planes==1)));
             auto real=[&](unsigned offset){
                 double v=std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
                 require(std::abs(v)<=64);
@@ -583,25 +609,55 @@ Plane expand(const Plane &low,const Band *bands,unsigned width,unsigned height,u
         });
     return out;
 }
-void unpack(raw::Sensor& s,B stream,unsigned edge=0){
-    Reader bits{stream,false};
-    require(bits.get(0)==0x56432d35 && s.width%2==0 && s.height%2==0 && s.width>=64 && s.height>=64);
+// On a seekable GPR, parse every VC-5 tag and verify all forty band
+// extents. Read only the levels used by this exact reconstruction scale.
+// Materialize the selected bands before parallel synthesis.
+void unpack(raw::Sensor& s,TiffInput stream,unsigned edge=0,U start=0,U length=0){
+    if(!length)length=stream.length;
+    require(start<=stream.length&&length<=stream.length-start);
+    unsigned scale=1;
+    if(edge)while(scale<8 && std::max(s.width,s.height)>=4ull*edge*scale)scale*=2;
+    const unsigned needed=scale==8?1:scale==4?4:scale==2?7:10;
+    std::array<std::uint8_t,512> window;
+    U origin=0,available=0;
+    auto tag=[&](U pos){
+        require(pos<=length&&length-pos>=4);
+        if(!stream.memory.empty())return Reader{stream.memory,false}.get(start+pos);
+        if(pos<origin||pos+4>origin+available){
+            origin=pos;
+            available=std::min<U>(window.size(),length-pos);
+            stream.read(stream.context,start+pos,std::span(window).first(available));
+        }
+        return Reader{window,false}.get(pos-origin);
+    };
+    require(tag(0)==0x56432d35 && s.width%2==0 && s.height%2==0 && s.width>=64 && s.height>=64);
     Band channels[4][10]{};
-    unsigned channel=0,band=0,q=0,count=0,seen=0;
-    for(size_t p=4;p<stream.size();){
+    std::vector<std::vector<std::uint8_t>> dataBlocks;
+    unsigned channel=0,band=0,q=0,count=0,seen=0,present[4]{};
+    for(U p=4;p<length;){
         require(++count<=4096);
-        auto t=bits.get(p,2),value=bits.get(p+2,2);p+=4;
+        auto pair=tag(p);
+        auto t=pair>>16,value=pair&65535;p+=4;
         bool optional=t>=32768;
         if(optional)t=65536-t;
         if(t>=8192){
             auto words=value+((t<16384||(t>>8)==0x60)?(t&255)*65536:0);
-            require(words<=(stream.size()-p)/4);
+            require(words<=(length-p)/4);
             // Section headers contain nested tags, not a second payload.
             if(t>=0x2000&&t<0x2500)continue;
             if((t>>8)==0x60){
-                auto& dest=channels[channel][band];
-                require(dest.bytes.empty()&&words);
-                dest={bits.slice(p,4ull*words),q};
+                auto& mask=present[channel];
+                require(!(mask&(1u<<band))&&words);
+                mask|=1u<<band;
+                if(band<needed){
+                    auto& dest=channels[channel][band];
+                    const auto bytes=4u*words;
+                    if(stream.memory.empty()){
+                        auto& block=dataBlocks.emplace_back(bytes);
+                        stream.read(stream.context,start+p,block);
+                        dest={block,q};
+                    }else dest={stream.memory.subspan(start+p,bytes),q};
+                }
             }else require(optional);
             p+=4ull*words;
             continue;
@@ -623,15 +679,13 @@ void unpack(raw::Sensor& s,B stream,unsigned edge=0){
         }
     }
     require(seen==63);
-    unsigned scale=1;
-    if(edge)while(scale<8 && std::max(s.width,s.height)>=4ull*edge*scale)scale*=2;
+    for(unsigned mask:present)require(mask==1023);
     unsigned w=s.width/2,h=s.height/2;
     unsigned cols=(w+scale-1)/scale,rows=(h+scale-1)/scale;
     std::array<Plane,4> decoded;
     raw::rows(4,cols*rows,[&](unsigned first,unsigned last){
         for(unsigned c=first;c<last;++c){
             auto bands=channels[c];
-            for(unsigned i=0;i<10;++i)require(!bands[i].bytes.empty());
             auto& data=decoded[c];
             auto size=((w+7)/8)*((h+7)/8);
             data.resize(size);
@@ -674,7 +728,7 @@ struct Layout {
     DngInfo info{};
     std::array<B,4> shift{};
     unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
-    bool tiled=false,legacy=false,floating=false,sigma=false,separate=false;
+    bool tiled=false,legacy=false,floating=false,sigma=false,separate=false,m11=false;
     unsigned segments()const{return nx*ny*(separate?3:1);}
     unsigned channels()const{return separate?1:s.channels;}
     // Some linear mobile captures declare 16-bit storage but each
@@ -685,7 +739,7 @@ struct Layout {
                        [&](double v){return v<(1u<<frame[3]);}))return frame[3];
         return s.depth;
     }
-    B block(unsigned i)const{
+    std::pair<unsigned,unsigned> extent(unsigned i,U length)const{
         auto offset=raw.field(tiled?324:273).number(i);
         auto size=raw.field(tiled?325:279).number(i);
         require(offset>=8&&size);
@@ -693,26 +747,42 @@ struct Layout {
         // Accept this discrepancy only on a single, final, sector-aligned strip.
         if(!tiled&&ny==1&&info.compression==1&&s.bayer&&s.depth==16&&
            s.width==5376&&s.height==3956&&s.left==0&&s.right==5280&&
-           size==s.right*s.height*2&&offset%512==0&&file.data.size()==offset+U(s.width)*s.height*2)
+           size==s.right*s.height*2&&offset%512==0&&length==offset+U(s.width)*s.height*2)
             size=s.width*s.height*2;
-        return file.slice(offset,size);
+        require(offset<=length&&size<=length-offset,"DNG range");
+        return {offset,size};
     }
-    void preview(const Ifd& d){
+    B block(unsigned i)const{
+        auto [offset,size]=extent(i,file.data.size());
+        return file.data.subspan(offset,size);
+    }
+    void preview(const Ifd& d,IndexReads* index){
         if(!(d.one(254)&1)||d.one(259)!=7||!d.has(273)||!d.has(279)||
            d.field(273).n!=1||d.field(279).n!=1)return;
         unsigned w=d.one(256),h=d.one(257);
         if(!w||!h||U(w)*h>16*Mi||U(w)*h<=U(info.preview_width)*info.preview_height)return;
-        auto bytes=file.slice(d.one(273),d.one(279));
-        if(bytes.size()<4||bytes[0]!=255||bytes[1]!=216)return;
         const auto orientation=d.one(274,s.orientation);
         if(!orientation||orientation>8)return;
-        info.preview=bytes;info.preview_width=w;info.preview_height=h;
+        const auto at=d.one(273),length=d.one(279);
+        if(length<4)return;
+        if(index){
+            require(at>=8&&at<=index->source.length&&length<=index->source.length-at);
+            auto lead=index->read(file.data,at,2);
+            if(lead[0]!=255||lead[1]!=216)return;
+            index->offset=at;index->size=length;
+        }else{
+            auto bytes=file.slice(at,length);
+            if(bytes[0]!=255||bytes[1]!=216)return;
+            info.preview=bytes;
+        }
+        info.preview_width=w;info.preview_height=h;
         info.preview_orientation=orientation;
     }
-    explicit Layout(B b):file{b,!b.empty()&&b[0]=='I'}{
-        require(b.size()<=256*Mi&&has_dng_signature(b));
+    explicit Layout(B b,IndexReads* index=nullptr):file{b,!b.empty()&&b[0]=='I'}{
+        const U length=index?index->source.length:b.size();
+        require(length<=256*Mi&&(index||has_dng_signature(b)));
         unsigned root=file.get(4);
-        auto main=directory(file,root,info.entries);
+        auto main=directory(file,root,info.entries,false,0,index);
         auto& version=main.field(50706);
         // Some DJI writers append a single NUL to both version byte arrays.
         require(version.type==1&&(version.n==4||(version.n==5&&!version.number(4)))&&version.number()==1);
@@ -745,7 +815,7 @@ struct Layout {
                 if(!(i==0&&name=="X8SE"&&!d.one(254)&&sub.n==1&&!sub.number()))
                     for(unsigned k=0;k<sub.n;++k)push(sub.number(k));
             }
-            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries,pentax));
+            while(dirs.size()<offsets.size())dirs.push_back(directory(file,offsets[dirs.size()],info.entries,pentax,0,index));
         }
         std::vector<const Ifd*> masters;
         for(auto& d:dirs){
@@ -755,7 +825,7 @@ struct Layout {
         require(!masters.empty(),"Missing DNG master");
         raw=*masters.front();
         if(masters.size()!=1){
-            require(pentax&&masters.size()==4&&dirs.size()==9,"Ambiguous DNG master");
+            require(!index&&pentax&&masters.size()==4&&dirs.size()==9,"Ambiguous DNG master");
             // Four matching Bayer strips, each with its own independent
             // lossless JPEG predictor. Refuse aliases and mixed layouts.
             U end=8;
@@ -789,6 +859,7 @@ struct Layout {
         info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
         info.channels=s.channels;info.orientation=s.orientation;info.depth=s.depth;info.bayer=s.bayer;
         info.compression=raw.one(259,1);predictor=raw.one(317,1);
+        m11=name=="LEICA M11";
         sigma=name=="SIGMA fp"||name=="SIGMA fp L";
         floating=s.bayer&&raw.one(339,1)==3;
         if(floating){
@@ -804,7 +875,8 @@ struct Layout {
             const auto model=main.field(50708).r.data;
             require(model.size()>=7 && std::equal(model.begin(),model.begin()+6,"GoPro ") &&
                     s.depth==16 && s.bayer && s.pattern==std::array<unsigned,4>{0,1,1,2} &&
-                    U(s.width)*s.height<=24*Mi && !s.warp && !s.has_gains &&
+                    (U(s.width)*s.height<=24*Mi||(s.width==5568&&s.height==4872)) &&
+                    !s.warp && !s.has_gains &&
                     !s.rgb_gain.width && s.linear.empty() && s.delta_h.empty() && s.delta_v.empty());
             break;
         }
@@ -842,18 +914,15 @@ struct Layout {
         U total=0;
         std::vector<std::pair<U,U>> extents;
         for(unsigned i=0;i<segments();++i){
-            auto data=block(i);
-            total+=data.size();
-            if(separate){
-                const auto at=U(data.data()-b.data());
-                extents.emplace_back(at,at+data.size());
-            }
+            const auto [at,size]=extent(i,length);
+            total+=size;
+            if(separate)extents.emplace_back(at,U(at)+size);
         }
-        require(total<=b.size(),"Repeated DNG data");
+        require(total<=length,"Repeated DNG data");
         std::sort(extents.begin(),extents.end());
         for(unsigned i=1;i<extents.size();++i)require(extents[i-1].second<=extents[i].first);
         for(auto& d:dirs){
-            try{preview(d);}catch(const std::runtime_error&){/* Optional JPEG only. */}
+            try{preview(d,index);}catch(const std::runtime_error&){/* Optional JPEG only. */}
         }
     }
     void read(unsigned i){
@@ -892,6 +961,15 @@ struct Layout {
                     if(bytes[bytes.size()-j]==255&&bytes[bytes.size()-j+1]==217){
                         bytes=bytes.first(bytes.size()-j+2);break;
                     }
+            }
+            // M11 counts reserved space after the entropy stream in its
+            // sector-aligned strip. The SOF3 reader must still consume all
+            // samples and encounter the EOI exactly at the trimmed end.
+            if(m11&&!tiled&&ny==1&&s.bayer&&s.depth==16&&bits==14&&frame[8]==2&&
+               bytes.size()>1024&&bytes.size()%512==0){
+                for(auto end=bytes.size()-1023;end<bytes.size();++end){
+                    if(bytes[end-1]==255&&bytes[end]==217){bytes=bytes.first(end+1);break;}
+                }
             }
             // The fp and fp L may include zero fill in the tile count.
             // Stop only at a real EOI after at most one KiB of padding.
@@ -1003,6 +1081,22 @@ bool has_dng_signature(B bytes) noexcept{
     return false;
 }
 DngInfo dng_info(B b){return Layout(b).info;}
+DngPreview dng_preview_index(TiffInput source,B prefix){
+    require(source.read&&prefix.size()>=8&&prefix.size()<=source.length&&
+            (prefix[0]=='M'||prefix[0]=='I')&&prefix[1]==prefix[0]&&Reader{prefix,prefix[0]=='I'}.get(2,2)==42);
+    IndexReads index{source,{}};
+    Layout layout(prefix,&index);
+    return {layout.info,index.offset,index.size};
+}
+Image gpr_stream_thumbnail(TiffInput source,B prefix,unsigned edge){
+    require(source.read&&edge&&edge<=1024&&prefix.size()>=8&&prefix.size()<=source.length&&has_dng_signature(prefix));
+    IndexReads index{source,{}};
+    Layout layout(prefix,&index);
+    require(layout.info.compression==9&&layout.segments()==1);
+    auto [at,size]=layout.extent(0,source.length);
+    vc5::unpack(layout.s,source,edge,at,size);
+    return raw::render_dng_thumbnail(layout.s,edge);
+}
 static raw::Sensor unpackLayout(Layout& layout){
     auto& s=layout.s;
     if(!layout.shift[0].empty()){
@@ -1055,6 +1149,8 @@ static raw::Sensor unpackLayout(Layout& layout){
     if(s.fix_constant&&std::find(s.samples.begin(),s.samples.end(),s.bad_sample)!=s.samples.end()){
         // Only measured neighbours of the same CFA colour contribute. Keep
         // repaired sites out of subsequent estimates in a defect cluster.
+        // In a monochrome plane the adjacent site measures the same band.
+        const unsigned step=s.bayer?2:1;
         std::vector<std::uint16_t> ring(3*s.width);
         auto row=[&](unsigned y){return ring.data()+(y%3)*s.width;};
         for(unsigned y=s.top;y<s.bottom;++y){
@@ -1064,10 +1160,10 @@ static raw::Sensor unpackLayout(Layout& layout){
                 if(dst[x]!=s.bad_sample)continue;
                 unsigned total=0,count=0;
                 auto add=[&](unsigned v){if(v!=s.bad_sample){total+=v;++count;}};
-                if(x>=s.left+2)add(row(y)[x-2]);
-                if(x+2<s.right)add(dst[x+2]);
-                if(y>=s.top+2)add(row(y-2)[x]);
-                if(y+2<s.bottom)add(dst[x+2*s.width]);
+                if(x>=s.left+step)add(row(y)[x-step]);
+                if(x+step<s.right)add(dst[x+step]);
+                if(y>=s.top+step)add(row(y-step)[x]);
+                if(y+step<s.bottom)add(dst[x+step*s.width]);
                 if(count)dst[x]=std::uint16_t((total+count/2)/count);
             }
         }
