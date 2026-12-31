@@ -800,15 +800,33 @@ void apply_avif_alpha(Image& image,std::span<const std::uint16_t> samples,unsign
     if(width!=image.width||height!=image.height||image.pixels.size()!=rgba_bytes(width,height)||
        samples.size()!=std::size_t(width)*height||(depth!=8&&depth!=10&&depth!=12))
         bad("AVIF alpha raster geometry/depth");
-    const unsigned maximum=(1u<<depth)-1;
-    if(std::any_of(samples.begin(),samples.end(),[&](auto value){return value>maximum;}))bad("AVIF alpha sample range");
-    for(std::size_t i=0;i<samples.size();++i)
-        image.pixels[4*i+3]=static_cast<std::uint8_t>((unsigned(samples[i])*255+maximum/2)/maximum);
-    if(associated)for(std::size_t i=0;i<samples.size();++i){
-        const unsigned a=samples[i];
-        auto dst=image.pixels.data()+4*i;
-        for(unsigned k=0;k<3;++k)dst[k]=a?std::uint8_t(std::min(255u,(dst[k]*maximum+a/2)/a)):0;
-    }
+    // Validate the whole plane before touching the destination. Each
+    // accepted maximum is a low-bit mask, so OR can check all samples
+    // without a branch per pixel. Constant divisors keep rounding exact.
+    unsigned mask=0;
+    for(auto v:samples)mask|=v;
+    if(mask>>depth)bad("AVIF alpha sample range");
+    auto apply=[&]<unsigned Maximum>(){
+        auto scale=[](unsigned a){return std::uint8_t((a*255+Maximum/2)/Maximum);};
+        if(!associated){
+            for(std::size_t i=0;i<samples.size();++i)image.pixels[4*i+3]=scale(samples[i]);
+            return;
+        }
+        auto dst=image.pixels.data();
+        for(unsigned a:samples){
+            dst[3]=scale(a);
+            if(a!=Maximum){
+                // Unassociate at source precision, including alpha values
+                // that round to zero or 255 only in the display plane.
+                for(unsigned k=0;k<3;++k)
+                    dst[k]=a?std::uint8_t(std::min(255u,(dst[k]*Maximum+a/2)/a)):0;
+            }
+            dst+=4;
+        }
+    };
+    if(depth==8)apply.template operator()<255>();
+    else if(depth==10)apply.template operator()<1023>();
+    else apply.template operator()<4095>();
 }
 void remove_avif_depth_references(Bytes bytes,HeifProperties& graph){
     std::set<std::uint32_t> depth,other;

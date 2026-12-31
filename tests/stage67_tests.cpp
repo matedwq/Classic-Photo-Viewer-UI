@@ -79,7 +79,7 @@ B sample(unsigned mode,unsigned y=128){
     }
     auto frame=w.finish(0x65);B payload;be(payload,frame.size());add(payload,frame);return payload;
 }
-B still(const B& data){
+B still(const B& data,const B& cfg=config(),unsigned w=16,unsigned h=16){
     B f=box("ftyp",{'a','v','c','i',0,0,0,0,'m','i','f','1'}),meta(4);
     add(meta,box("pitm",{0,0,0,0,0,1}));
     B i{0,0,0,0,0,1};
@@ -88,25 +88,26 @@ B still(const B& data){
     B loc{1,0,0,0,0x44,0,0,1,0,1,0,1,0,0,0,1};
     be(loc,0);be(loc,data.size());
     add(meta,box("iloc",loc));add(meta,box("idat",data));
-    B props=box("ispe",pack({0,16,16}));
-    add(props,box("avcC",config()));add(props,box("pixi",{0,0,0,0,3,8,8,8}));
+    B props=box("ispe",pack({0,w,h}));
+    add(props,box("avcC",cfg));add(props,box("pixi",{0,0,0,0,3,8,8,8}));
     B groups=box("ipco",props);
     add(groups,box("ipma",{0,0,0,0,0,0,0,1,0,1,3,129,130,3}));
     add(meta,box("iprp",groups));add(f,box("meta",meta));return f;
 }
-B sequence(){
+B sequence(const B& a=sample(25,16),const B& b=sample(25,235),const B& cfg=config(),
+           std::uint8_t w=16,std::uint8_t h=16,bool predictive=false){
     B f=box("ftyp",{'a','v','c','s',0,0,0,0,'m','s','f','1'});
-    auto a=sample(25,16),b=sample(25,235);
     unsigned offset=unsigned(f.size())+8;
     B data=a;add(data,b);add(f,box("mdat",data));
-    B entry(78);entry[7]=1;entry[25]=16;entry[27]=16;entry[41]=1;
-    add(entry,box("avcC",config()));
+    B entry(78);entry[7]=1;entry[25]=w;entry[27]=h;entry[41]=1;
+    add(entry,box("avcC",cfg));
     B desc=pack({0,1});add(desc,box("avc1",entry));
     B table=box("stsd",desc);
     add(table,box("stsz",pack({0,0,2,unsigned(a.size()),unsigned(b.size())})));
     add(table,box("stco",pack({0,1,offset})));
     add(table,box("stsc",pack({0,1,1,2,1})));
     add(table,box("stts",pack({0,2,1,100,1,125})));
+    if(predictive)add(table,box("stss",pack({0,1,1})));
     B media=box("mdhd",pack({0,0,0,1000,225}));
     add(media,box("hdlr",pack({0,0,0x70696374})));
     add(media,box("minf",box("stbl",table)));
@@ -114,7 +115,9 @@ B sequence(){
     add(movie,box("trak",box("mdia",media)));
     add(f,box("moov",movie));return f;
 }
+#include "stage78_avc.inc"
 void test(){
+    verify_predictions();
     auto cfg=config(),raw=sample(25,0);
     for(unsigned mode:{0,3,25}){
         auto frame=decode_avc_intra(cfg,sample(mode),16,16,256);

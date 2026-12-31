@@ -184,7 +184,7 @@ inline void vertical_sums(const std::uint8_t* src,std::size_t stride,unsigned wi
     }
 
 #ifdef __APPLE__
-    merge_vertical_run<3>(src,stride,width,end,top,scale);
+    if constexpr(Step==3)merge_vertical_run<3>(src,stride,width,end,top,scale);
 #endif
     auto load=[](const std::uint8_t* p){
         if constexpr(Step==3)return vld3_u8(p);

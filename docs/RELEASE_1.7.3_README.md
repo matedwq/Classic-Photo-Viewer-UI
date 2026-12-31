@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.7.3
 
-Native C++23 photo viewer by **matedwq**. [Download 1.7.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.7.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.7.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage77-1.7.3/docs/STAGE_77.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.7.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.7.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.7.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage78-1.7.3/docs/STAGE_78.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -60,7 +60,7 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 The viewer reads supported predictive lossless JPEG (SOF3) images and additional TIFF layouts, including legacy ZIP, planar YCbCr, straight RGBA JPEG strips and selected old-style JPEG scans. A damaged JPEG can display its intact rows. Unsupported layouts or missing image data can still prevent a full view.
 
-AVCI images and AVCS image sequences open with the native AVC decoder. The initial subset covers 8-bit 4:2:0, one independent IDR slice per picture, CAVLC and PCM, with square pixels and the default scaling matrices. The viewer applies the conformance crop, colour information and supported still-image transformations. CABAC, inter prediction, interlacing, and general video containers are outside this subset.
+AVCI images and AVCS image sequences open with the native AVC decoder. The viewer accepts progressive 8-bit 4:2:0 pictures with one or more ordered slices, CAVLC or CABAC, default scaling matrices and square pixels. AVCS supports forward prediction from the preceding picture, including subpixel motion. The viewer applies the conformance crop, colour information and supported still-image transformations. Interlacing, B pictures, multiple active references, custom weights, 8×8 transforms and general video containers remain outside this subset.
 
 AVIF playback supports reference pictures and hidden frames, including separate alpha tracks. The viewer can retain the last visible mask during a reference-only interval. JPEG 2000 supports component quantization tables, including large grayscale and RGB scans within the memory budget. A damaged standalone JPEG, WebP or JPEG 2000 file may display complete rows or a lower resolution with a partial-image label. Original files remain unchanged.
 
@@ -140,7 +140,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 77 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage77-1.7.3) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+The [stage 78 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage78-1.7.3) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 

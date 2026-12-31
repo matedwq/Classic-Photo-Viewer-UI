@@ -1,5 +1,6 @@
 #include "avc.hpp"
 #include "avc_codes.hpp"
+#include "avc_contexts.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -8,7 +9,7 @@
 namespace cpv::avc {
 namespace {
 using B=std::span<const std::uint8_t>;
-void need(bool ok){if(!ok)throw HeifUnsupported("AVC intra syntax or unsupported profile");}
+void need(bool ok){if(!ok)throw HeifUnsupported("AVC image syntax or unsupported profile");}
 unsigned take(B& b,unsigned n){
     need(n&&n<=4&&b.size()>=n);
     unsigned v=0;
@@ -25,7 +26,7 @@ B nal(B& b,unsigned length){
 struct Bits {
     std::vector<std::uint8_t> bytes;
     std::size_t pos{},end{};
-    Bits(B packet,unsigned type){
+    Bits(B packet,unsigned type,bool arithmetic=false){
         need(!packet.empty()&&(packet[0]&31)==type&&packet.size()<=(64u<<20));
         bytes.reserve(packet.size());
         unsigned run=0;
@@ -38,6 +39,8 @@ struct Bits {
             run=c?0:run+1;
             bytes.push_back(c);
         }
+        // A CABAC encoder may pad with complete cabac_zero_word pairs.
+        if(arithmetic)while(bytes.size()>2&&!bytes.back()&&!bytes[bytes.size()-2])bytes.resize(bytes.size()-2);
         need(!bytes.empty()&&bytes.back());
         end=bytes.size()*8-1-std::countr_zero(unsigned(bytes.back()));
     }
@@ -46,7 +49,7 @@ struct Bits {
         return (bytes[i>>3]>>(7-(i&7)))&1;
     }
     unsigned read(unsigned n){
-        need(n<=32&&n<=end-pos);
+        need(n<=32&&pos<=end&&n<=end-pos);
         unsigned v=0;
         while(n){auto k=std::min(n,8u-unsigned(pos&7));v=(v<<k)|((bytes[pos>>3]>>(8-(pos&7)-k))&((1u<<k)-1));pos+=k;n-=k;}
         return v;
@@ -128,6 +131,7 @@ int residual(Bits& b,int nc,int capacity,Block& out){
     }
     return count;
 }
+#include "avc_cabac.inc"
 void hrd(Bits& b){
     unsigned n=b.ue(31)+1;b.read(8);
     for(unsigned i=0;i<n;++i){b.ue(0x7ffffffe);b.ue(0x7ffffffe);b.bit();}
@@ -161,7 +165,8 @@ HevcVui vui(Bits& b){
 }
 struct Parameters {
     unsigned num{},poc{},order{},cols{},rows{},left{},top{},pid{};
-    bool bottom{},filter{},constant{},redundant{};
+    bool bottom{},filter{},constant{},redundant{},cabac{},weighted{},constrained{};
+    unsigned references{},active{};
     int start{},offset[2]{};
     std::optional<HevcVui> color;
     Parameters(B seq,B pic,unsigned w,unsigned h,std::uint64_t limit){
@@ -176,7 +181,7 @@ struct Parameters {
         if(poc==1){
             constant=b.bit();b.se();b.se();auto n=b.ue(255);while(n--)b.se();
         }
-        b.ue(16);b.bit();
+        references=b.ue(16);b.bit();
         cols=b.ue(2047)+1;rows=b.ue(2047)+1;
         need(b.bit()&&std::uint64_t(cols)*rows*256<=std::min(limit,std::uint64_t(32u<<20)));
         b.bit();
@@ -187,12 +192,12 @@ struct Parameters {
         if(b.bit())color=vui(b);
         need(b.pos==b.end);
         Bits p(pic,8);pid=p.ue(255);
-        need(p.ue(31)==id&&!p.bit());
+        need(p.ue(31)==id);cabac=p.bit();
         bottom=p.bit();need(!p.ue());
-        p.ue(31);p.ue(31);p.read(3);
+        active=p.ue(31)+1;p.ue(31);weighted=p.bit();need(p.read(2)<3);
         start=26+p.se(26);need(start<=51);
         p.se(26);offset[0]=offset[1]=p.se(12);
-        filter=p.bit();p.bit();redundant=p.bit();
+        filter=p.bit();constrained=p.bit();redundant=p.bit();
         if(p.pos<p.end){
             need(!p.bit()&&!p.bit());
             offset[1]=p.se(12);
@@ -216,7 +221,10 @@ void dc4(Block& v,int qp){
 void dc2(Block& v,int qp){
     const int a=v[0]+v[1],b=v[0]-v[1],c=v[2]+v[3],d=v[2]-v[3];
     v[0]=a+c;v[1]=b+d;v[2]=a-c;v[3]=b-d;
-    for(int i=0;i<4;++i)v[i]=(v[i]*(scale[qp%6][0]<<(qp/6)))>>1;
+    for(int i=0;i<4;++i){
+        auto value=(std::int64_t(v[i])*(scale[qp%6][0]<<(qp/6)))>>1;
+        need(value>=-67108864&&value<=67108864);v[i]=int(value);
+    }
 }
 int chromaQ(int q){
     constexpr int table[]={29,30,31,32,32,33,34,34,35,35,36,36,37,37,37,38,38,38,39,39,39,39};
@@ -247,15 +255,26 @@ struct Plane {
     std::vector<Byte> pixels,counts;
     Plane(int w,int h):pitch(w),pixels(w*h),counts(w*h/16){}
     int index(int x,int y)const{return (y/4)*(pitch/4)+x/4;}
-    int context(int x,int y)const{
-        int i=index(x,y),a=x?counts[i-1]:0,c=y?counts[i-pitch/4]:0;
-        return x&&y?(a+c+1)>>1:a+c;
+    // Availability is relative to a slice. The coordinates still name
+    // the whole picture, including neighbours used later by deblocking.
+    bool left{},above{},corner{},upperRight{};
+    int size{};
+    bool hasLeft(int x)const{return left||x%size;}
+    bool hasAbove(int y)const{return above||y%size;}
+    int context(int x,int y,bool flags=false,bool intra=true)const{
+        int i=index(x,y);
+        const bool l=hasLeft(x),t=hasAbove(y);
+        int a=l?counts[i-1]:0,c=t?counts[i-pitch/4]:0;
+        if(flags)return int(l?a>0:intra)+2*int(t?c>0:intra);
+        return l&&t?(a+c+1)>>1:a+c;
     }
     Byte* at(int x,int y){return pixels.data()+y*pitch+x;}
 
     void predict(int x,int y,int mode,bool chroma){
         const int n=chroma?8:16,h=n/2;
         Byte* p=at(x,y);
+        if(!left)x=0;
+        if(!above)y=0;
         if(chroma)mode=mode==2?0:mode==0?2:mode;
         if(!mode){
             need(y);for(int j=0;j<n;++j)std::copy_n(p-pitch,n,p+j*pitch);
@@ -274,7 +293,7 @@ struct Plane {
                 for(int k=0;k<side;++k)std::fill_n(p+(j+k)*pitch+i,side,count?(s+count/2)/count:128);
             }
         }else{
-            need(x&&y);
+            need(x&&y&&corner);
             int H=0,V=0;
             for(int i=1;i<=h;++i){
                 H+=i*(p[h-1+i-pitch]-p[h-1-i-pitch]);
@@ -288,6 +307,11 @@ struct Plane {
     }
     void predict4(int x,int y,int index4,int mode){
         Byte* p=at(x,y);
+        const bool extend=x+4==pitch||index4==3||index4==7||index4==11||index4==13||index4==15||
+                          (index4==5&&!upperRight);
+        if(!hasLeft(x))x=0;
+        if(!hasAbove(y))y=0;
+        if(index4==0&&mode>=4&&mode<=6)need(corner);
         need((x||mode==0||mode==2||mode==3||mode==7)&&(y||mode==1||mode==2||mode==8));
         int t[10]{},l[10]{},sum=0;
         if(x&&y)t[0]=l[0]=p[-pitch-1];
@@ -295,7 +319,6 @@ struct Plane {
             if(y)sum+=t[i]=p[i-1-pitch];
             if(x)sum+=l[i]=p[(i-1)*pitch-1];
         }
-        bool extend=x+4==pitch||index4==3||index4==7||index4==11||index4==13||index4==15;
         for(int i=5;i<=9;++i){
             t[i]=i==9?t[8]:y&&!extend?p[i-1-pitch]:t[4];l[i]=l[4];
         }
@@ -322,9 +345,8 @@ struct Plane {
             p[j*pitch+i]=Byte(v);
         }
     }
-    // ITU-T H.264 section 8.7. All neighbours of an intra macroblock
-    // have boundary strength 4 externally and 3 on the internal edges.
-    void edge(Byte* q,int step,int across,int n,int qp,int da,int db,bool strong,bool chroma){
+    // ITU-T H.264 section 8.7, one four-sample edge at a time.
+    void edge(Byte* q,int step,int across,int n,int qp,int da,int db,int strength,bool chroma){
         const int indexA=std::clamp(qp+da,0,51),alpha=alphaThreshold[indexA];
         const int beta=betaThreshold[std::clamp(qp+db,0,51)];
         if(!alpha||!beta)return;
@@ -334,7 +356,7 @@ struct Plane {
             if(std::abs(p0-q0)>=alpha||std::abs(p1-p0)>=beta||std::abs(q1-q0)>=beta)continue;
             int p2=q[-3*step],q2=q[2*step];
             const bool a=!chroma&&std::abs(p2-p0)<beta,b=!chroma&&std::abs(q2-q0)<beta;
-            if(strong){
+            if(strength==4){
                 bool close=std::abs(p0-q0)<(alpha/4+2);
                 if(a&&close){
                     q[-step]=Byte((p2+2*p1+2*p0+2*q0+q1+4)>>3);
@@ -347,7 +369,11 @@ struct Plane {
                     q[2*step]=Byte((2*q[3*step]+3*q2+q1+q0+p0+4)>>3);
                 }else q[0]=Byte((2*q1+q0+p1+2)>>2);
             }else{
-                int c=clip3[indexA],max=c+(chroma?1:int(a)+int(b));
+                constexpr int weak[2][52]={
+                    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,2,2,2,2,3,3,3,4,4,4,5,6,6,7,8,9,10,11,13},
+                    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,2,2,2,2,3,3,3,4,4,5,5,6,7,8,8,10,11,12,13,15,17}
+                };
+                int c=strength==3?clip3[indexA]:weak[strength-1][indexA],max=c+(chroma?1:int(a)+int(b));
                 int d=std::clamp((4*(q0-p0)+p1-q1+4)>>3,-max,max);
                 q[-step]=Byte(clip(p0+d));q[0]=Byte(clip(q0-d));
                 int mid=(p0+q0+1)>>1;
@@ -360,107 +386,12 @@ struct Plane {
 
 constexpr int dx(int i){return 4*((i&1)+((i>>1)&2));}
 constexpr int dy(int i){return 4*(((i>>1)&1)+((i>>2)&2));}
-HevcVisiblePicture picture(const Parameters& s,B packet,unsigned w,unsigned h){
-    Bits b(packet,5);
-    need((packet[0]&96)&&!b.ue()&&b.ue(9)%5==2&&b.ue(255)==s.pid&&!b.read(s.num));
-    b.ue();
-    if(!s.poc){b.read(s.order);if(s.bottom)b.se();}
-    if(s.poc==1&&!s.constant){b.se();if(s.bottom)b.se();}
-    if(s.redundant)need(!b.ue());
-    b.read(2);
-    int qp=s.start+b.se(51);
-    need(qp>=0&&qp<=51);
-    bool filter=!s.filter||b.ue(2)!=1;
-    int da=0,db=0;
-    if(s.filter&&filter){da=b.se(6)*2;db=b.se(6)*2;}
-    const int cols=int(s.cols),rows=int(s.rows);
-    Plane planes[]={{cols*16,rows*16},{cols*8,rows*8},{cols*8,rows*8}};
-    auto& luma=planes[0];
-    std::vector<Byte> modes(luma.counts.size(),2),quality(cols*rows);
-    for(int my=0;my<rows;++my)for(int mx=0;mx<cols;++mx){
-        const int x=mx*16,y=my*16;
-        const int type=int(b.ue(25));
-        if(type==25){
-            while(b.pos&7)need(!b.bit());
-            for(int c=0;c<3;++c){
-                auto& plane=planes[c];
-                int n=c?8:16;
-                for(int j=0;j<n;++j){
-                    auto dst=plane.at(mx*n,my*n+j);
-                    for(int i=0;i<n;++i)dst[i]=Byte(b.read(8));
-                    if(!(j&3))std::fill_n(&plane.counts[plane.index(mx*n,my*n+j)],n/4,16);
-                }
-            }
-            continue;
-        }
-        if(!type)for(int i=0;i<16;++i){
-            int u=x+dx(i),v=y+dy(i),k=luma.index(u,v);
-            int pred=u&&v?std::min(modes[k-1],modes[k-luma.pitch/4]):2;
-            if(b.bit())modes[k]=Byte(pred);
-            else {int rem=int(b.read(3));modes[k]=Byte(rem+(rem>=pred));}
-        }
-        int cm=int(b.ue(3));
-        int cbp=type?16*(((type-1)/4)%3)+(type>=13?15:0):intraCBP[b.ue(47)];
-        if(type||cbp){int change=b.se(26);need(change<=25);qp=(qp+change+52)%52;}
-        quality[my*cols+mx]=Byte(qp);
-        Block dc{};
-        if(type){
-            luma.predict(x,y,(type-1)&3,false);
-            residual(b,luma.context(x,y),16,dc);dc4(dc,qp);
-        }
-        for(int i=0;i<16;++i){
-            int u=x+dx(i),v=y+dy(i),k=luma.index(u,v);
-            if(!type)luma.predict4(u,v,i,modes[k]);
-            Block block{};
-            if(cbp&(1<<(i/4)))luma.counts[k]=Byte(residual(b,luma.context(u,v),type?15:16,block));
-            if(type)block[0]=dc[dy(i)+dx(i)/4];
-            if(luma.counts[k]||block[0])reconstruct(luma.at(u,v),luma.pitch,block,qp,type!=0);
-        }
-        Block uv[2]{};
-        if(cbp>=16)for(auto& planeDC:uv)residual(b,-1,4,planeDC);
-        for(int c=0;c<2;++c){
-            auto& plane=planes[1+c];
-            plane.predict(x/2,y/2,cm,true);
-            if(cbp<16)continue;
-            int q=chromaQ(qp+s.offset[c]);
-            dc2(uv[c],q);
-            for(int i=0;i<4;++i){
-                int u=x/2+dx(i),v=y/2+dy(i),k=plane.index(u,v);
-                Block block{};
-                if(cbp>=32)plane.counts[k]=Byte(residual(b,plane.context(u,v),15,block));
-                block[0]=uv[c][i];
-                if(block[0]||plane.counts[k])reconstruct(plane.at(u,v),plane.pitch,block,q,true);
-            }
-        }
-    }
-    need(b.pos==b.end);
-    HevcVisiblePicture pic;
-    pic.bit_depth=8;pic.chroma=1;pic.vui=s.color;
-    for(int c=0;c<3;++c){
-        auto& p=planes[c];int n=c?8:16;
-        auto q=[&](int k){return c?chromaQ(quality[k]+s.offset[c-1]):int(quality[k]);};
-        if(filter)for(int y=0;y<rows;++y)for(int x=0;x<cols;++x){
-            int k=y*cols+x,here=q(k);
-            for(int i=x?0:4;i<n;i+=4)
-                p.edge(p.at(x*n+i,y*n),1,p.pitch,n,i?here:(here+q(k-1)+1)/2,da,db,!i,c!=0);
-            for(int i=y?0:4;i<n;i+=4)
-                p.edge(p.at(x*n,y*n+i),p.pitch,1,n,i?here:(here+q(k-cols)+1)/2,da,db,!i,c!=0);
-        }
-        auto& out=pic.planes[c];
-        out.width=w>>(c!=0);out.height=h>>(c!=0);
-        out.samples.reserve(out.width*out.height);
-        for(unsigned y=0;y<out.height;++y){
-            auto row=p.at(int(s.left>>(c!=0)),int((s.top>>(c!=0))+y));
-            out.samples.insert(out.samples.end(),row,row+out.width);
-        }
-    }
-    return pic;
-}
+#include "avc_picture.inc"
 } // namespace
 } // namespace cpv::avc
 
 namespace cpv {
-HevcVisiblePicture decode_avc_intra(std::span<const std::uint8_t> config,
+HevcVisiblePicture decode_avc_picture(AvcReference* state,std::span<const std::uint8_t> config,
         std::span<const std::uint8_t> sample,unsigned width,unsigned height,std::uint64_t limit){
     using namespace avc;
     need(config.size()>=7&&config[0]==1&&(config[4]&252)==252&&config[5]==225);
@@ -473,18 +404,22 @@ HevcVisiblePicture decode_avc_intra(std::span<const std::uint8_t> config,
     if(!fields.empty())need(config[1]==100&&take(fields,4)==0xfdf8f800);
     need(fields.empty());
     Parameters s(seq,pic,width,height,limit);
-    B slice;
+    std::vector<B> slices;
     unsigned units=0;
     while(!sample.empty()){
         need(++units<=256);
         auto packet=nal(sample,length);
         switch(packet[0]&31){
-            case 5:need(slice.empty());slice=packet;break;
+            case 1:case 5:slices.push_back(packet);break;
             case 6:case 9:case 12:break; // SEI, access unit delimiter, filler
             default:need(false);
         }
     }
-    need(!slice.empty());
-    return picture(s,slice,width,height);
+    need(!slices.empty());
+    return picture(s,slices,width,height,state);
+}
+HevcVisiblePicture decode_avc_intra(std::span<const std::uint8_t> config,
+        std::span<const std::uint8_t> sample,unsigned width,unsigned height,std::uint64_t limit){
+    return decode_avc_picture(nullptr,config,sample,width,height,limit);
 }
 } // namespace cpv

@@ -337,6 +337,21 @@ void alpha_tests(){
         for(unsigned n=0;n<6;++n)exact=exact&&image.pixels[n*4]==17&&image.pixels[n*4+1]==99&&
             image.pixels[n*4+2]==201&&image.pixels[n*4+3]==expected[n];
         check(exact,"raw full-range alpha rounding and preserved straight RGB");
+        std::vector<std::uint16_t> plane(maximum+1);
+        cpv::Image strip{maximum+1,1,B(4*(maximum+1))};
+        for(unsigned a=0;a<=maximum;++a){
+            plane[a]=static_cast<std::uint16_t>(a);
+            for(unsigned k=0;k<3;++k)strip.pixels[a*4+k]=std::uint8_t(a*17+k*53);
+        }
+        const auto input=strip.pixels;
+        cpv::apply_avif_alpha(strip,plane,strip.width,1,depth,true);
+        for(unsigned a=0;a<=maximum;++a){
+            check(strip.pixels[4*a+3]==(a*255+maximum/2)/maximum,"AVIF associated display alpha");
+            for(unsigned k=0;k<3;++k){
+                const auto value=a?std::min(255u,(input[4*a+k]*maximum+a/2)/a):0;
+                check(strip.pixels[4*a+k]==value,"AVIF full precision unassociation");
+            }
+        }
     }
     cpv::Image image{2,1,{17,99,201,255,19,100,200,255}};
     const std::uint16_t nominal_limited[]{16,235};cpv::apply_avif_alpha(image,nominal_limited,2,1,8);

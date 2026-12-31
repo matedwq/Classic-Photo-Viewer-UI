@@ -134,6 +134,7 @@ void check_prediction(const HevcPicture& pic,std::vector<InterBlock>& changes,bo
 struct Timeline {
     Track track;
     B avcConfig;
+    AvcReference avcPrevious;
     HevcConfig config;
     std::optional<HeifColor> nclx,icc;
     unsigned width{},height{};
@@ -169,7 +170,12 @@ struct Timeline {
             const auto props=desc.subspan(94);
             if(avc){
                 avcConfig=child(props,"avcC");
-                require(!avcConfig.empty()&&!child(props,"hvcC").data()&&(!track.predictive||poster));
+                require(!avcConfig.empty()&&!child(props,"hvcC").data()&&(!track.reordered||poster));
+                if(track.predictive&&!poster){
+                    // The AVC subset references the preceding coded frame.
+                    // A reversed or trimmed edit would require preroll.
+                    for(unsigned i=0;i<track.order.size();++i)require(track.order[i]==i);
+                }
                 require(!child(props,"clap").data()&&!child(props,"pasp").data());
             }else{
                 auto hv=child(props,"hvcC");require(!hv.empty());
@@ -313,7 +319,8 @@ struct Timeline {
     std::optional<Cached> anchor,previous;
     Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers){
         if(!avcConfig.empty()){
-            auto pic=decode_avc_intra(avcConfig,track.samples.at(i),width,height,limit);
+            if(!i)avcPrevious={};
+            auto pic=decode_avc_picture(&avcPrevious,avcConfig,track.samples.at(i),width,height,limit);
             auto color=resolve_heif_color(pic.vui,nclx?&*nclx:nullptr);
             return render_heif_srgb(pic,color,b,icc?&*icc:nullptr,workers);
         }
@@ -426,7 +433,7 @@ HeifPlayback::HeifPlayback(B b):HeifPlayback(std::vector<std::uint8_t>(b.begin()
 HeifPlayback::HeifPlayback(std::vector<std::uint8_t>&& b):stream_(std::make_unique<Stream>(b)){
     const auto& t=stream_->timeline.track;
     if(t.order.size()<2)throw HeifUnsupported("HEIF poster only");
-    if(t.predictive)stream_->timeline.index_sources(b);
+    if(t.predictive&&stream_->timeline.avcConfig.empty())stream_->timeline.index_sources(b);
     // Keep the input available for the poster fallback until the first
     // frame succeeds. Swapping the vectors preserves the sample spans.
     current_=stream_->timeline.frame(b,t.order.front(),64u*1024*1024,4);

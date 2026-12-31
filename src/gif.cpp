@@ -88,39 +88,6 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
             bad();
         }
         const unsigned in=code();
-#if defined(__APPLE__) && defined(CPV_ARM64)
-        // A resolved dictionary entry is a byte interval in the completed
-        // prefix. Keep the common case out of the special-code path. A
-        // single load before any store also covers short overlapping tails.
-        if(in>eoi&&in<next&&expected-written>=128){
-            const auto item=phrases[in];
-            if(item.length<=128){
-                auto* target=out.data()+written;
-                const auto* source=out.data()+item.offset;
-                if(item.length<=16){
-                    vst1q_u8(target,vld1q_u8(source));
-                }else if(item.length<=32){
-                    const auto v=vld1q_u8_x2(source);
-                    vst1q_u8_x2(target,v);
-                }else if(item.length<=64){
-                    const auto v=vld1q_u8_x4(source);
-                    vst1q_u8_x4(target,v);
-                }else{
-                    const auto a=vld1q_u8_x4(source);
-                    const auto b=vld1q_u8_x4(source+item.length-64);
-                    vst1q_u8_x4(target,a);
-                    vst1q_u8_x4(target+item.length-64,b);
-                }
-                if(next<4096){
-                    phrases[next++]={previous.offset,previous.length+1};
-                    if(next==(1u<<width)&&width<12)++width;
-                }
-                previous={unsigned(written),item.length};
-                written+=item.length;
-                continue;
-            }
-        }
-#endif
         if(in==clear){next=eoi+1;width=minimum+1;previous={};continue;}
         if(in==eoi){if(written!=expected)bad();return out;}
         if(in>next||in>=4096||written==expected)bad();

@@ -307,6 +307,15 @@ void GifPlayback::present(std::size_t i){
                             auto diff=veorq_u8(a.val[0],b.val[0]);
                             for(unsigned k=1;k<4;++k)diff=vorrq_u8(diff,veorq_u8(a.val[k],b.val[k]));
                             if(!vmaxvq_u8(diff)){flush(x);continue;}
+                            // If even one lane differs in all four groups,
+                            // every group needs repainting. Keep a dense
+                            // replacement in one range without four branches.
+                            auto any=vceqq_u8(a.val[0],b.val[0]);
+                            for(unsigned k=1;k<4;++k)any=vorrq_u8(any,vceqq_u8(a.val[k],b.val[k]));
+                            if(vminvq_u8(any)==0){
+                                if(first==stop)first=x;
+                                continue;
+                            }
                             for(unsigned k=0;k<4;++k){
                                 if(vminvq_u8(vceqq_u8(a.val[k],b.val[k]))==255)flush(x+16*k);
                                 else if(first==stop)first=x+16*k;
@@ -336,8 +345,8 @@ void GifPlayback::present(std::size_t i){
         // Full opaque replacements have no read dependency on the previous
         // canvas. Share the existing dispatch pool without expanding the
         // retained frames or launching helper threads for small rectangles.
-        if(n>=1024u*1024u&&!decode_policy.scalar&&!decode_policy.serial){
-            const auto chunks=std::min<std::size_t>(8,(n+131071)/131072);
+        if(n>=256u*1024u&&!decode_policy.scalar&&!decode_policy.serial){
+            const auto chunks=std::min<std::size_t>(8,(n+65535)/65536);
             heif_parallel_for<true>(0,chunks,4,[&](std::size_t part){
                 const auto begin=n*part/chunks,end=n*(part+1)/chunks;
                 paint(begin,end);

@@ -39,7 +39,20 @@ inline unsigned indexed_overlay(const std::uint8_t* src,std::uint8_t* dst,unsign
     const auto skip=vdupq_n_u8(transparent);
     for(;x+16<=width;x+=16){
         const auto clear=vceqq_u8(vld1q_u8(src+x),skip);
-        if(vminvq_u8(clear))continue;
+        if(vminvq_u8(clear)){
+#ifdef __APPLE__
+            // A transparent rectangle often spans hundreds of unchanged
+            // pixels. Skip only complete, fully checked groups of indices.
+            while(x+80<=width){
+                auto v=vld1q_u8_x4(src+x+16);
+                auto diff=veorq_u8(v.val[0],skip);
+                for(unsigned j=1;j<4;++j)diff=vorrq_u8(diff,veorq_u8(v.val[j],skip));
+                if(vmaxvq_u8(diff))break;
+                x+=64;
+            }
+#endif
+            continue;
+        }
         if(!vmaxvq_u8(clear)){
             expand(src+x,dst+4*x,16,palette);
         }else{

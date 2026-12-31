@@ -10,7 +10,7 @@ def check(i):
  r=rows[i]
  try:
   assert r['url'].startswith('https://')
-  b=sp.check_output(['curl','--proto','=https','-fsSL','--retry','2','--max-time','120','--max-filesize',str(r['bytes']),r['url']])
+  b=sp.check_output(['curl','--proto','=https','-fsSL','--retry','5','--retry-all-errors','--retry-delay','2','--max-time','120','--max-filesize',str(r['bytes']),r['url']])
   assert len(b)==r['bytes'] and hashlib.sha256(b).hexdigest()==r['sha256'],'input digest'
   with gate:
    v=sp.check_output([root/'play'],input=b,timeout=360).split()
