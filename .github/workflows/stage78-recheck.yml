@@ -1,0 +1,67 @@
+# Verify GIF playback, native dispatch and the shipping builds.
+name: Stage 78 paired macOS CPV-2 and animation reproducibility
+on:
+  push:
+    branches: ['stage78-1.7.3']
+    paths: ['.github/workflows/stage78-recheck.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  apple:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
+    # A separate Apple qualification can retry capacity timeouts independently
+    # of the longer Windows CPV-2 comparison.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    steps:
+      - name: Configure Apple silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl machdep.cpu.brand_string
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" d27aada322e788ea74198a1170face19502aa543fdf04f9f1b565a7b9b42de9e
+          git checkout --detach FETCH_HEAD
+          sw_vers -productVersion > apple-version.txt
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 650cc425d490f6ddacf571b39c4edf09fe8c734e062354a0a6a15e8f0aaecf2d
+          git -C baseline checkout --detach FETCH_HEAD
+          for dir in base build; do
+            src=.
+            if test "$dir" = base; then src=baseline; fi
+            printf '\nadd_executable(interleave tools/stage70_interleave.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark)\nadd_executable(real_motion tools/stage77_motion.cpp)\ntarget_link_libraries(real_motion PRIVATE cpv_benchmark)\n' >> "$src/CMakeLists.txt"
+            cmake -S "$src" -B "$dir" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$dir" --parallel 4 --target interleave real_motion benchmark_tests
+          done
+      - name: Repeat four CPV-2 measurements per version in BAAB ABBA order
+        run: |
+          set -euo pipefail
+          mkdir measurements
+          for step in build1 base1 base2 build2 base3 build3 build4 base4; do
+            dir="${step%?}"
+            "$dir/benchmark_tests" "measurements/$step.json"
+          done
+          python3 tools/stage70_interleave.py base/interleave build/interleave
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repeat-${{ matrix.os }}
+          path: |
+            measurements
+            apple-version.txt
+            interleave.json
+          if-no-files-found: error
+      - name: Repeat the 72-file playback and poster comparison on this host
+        run: python3 tools/stage77_motion.py base/real_motion build/real_motion
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-${{ matrix.os }}
+          path: real-motion.json
+          if-no-files-found: error
