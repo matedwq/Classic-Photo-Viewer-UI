@@ -136,6 +136,10 @@ static Apng parse_animation(View b,bool* recovery,bool firstOnly=false,bool batc
     // Compressed data, retained bytes and the per-frame cap remain bounded.
 #ifdef __APPLE__
     const unsigned lanes=arm_decode_capacity();
+#elif defined(CPV_AMD64)
+    // The retained-frame budget is charged at enqueue time. Each worker
+    // borrows the checked payload and owns only its scanline history.
+    constexpr unsigned lanes=6;
 #else
     constexpr unsigned lanes=4;
 #endif

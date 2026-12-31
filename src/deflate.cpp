@@ -549,7 +549,19 @@ struct RowFlight {
     std::size_t begin{},end{};
     unsigned a=1,b=0;
     std::exception_ptr error;
-    RowFlight(const std::function<void(View)>& fn,std::size_t n):emit(fn),stride(n){}
+    bool* identical;
+    RowFlight(const std::function<void(View)>& fn,std::size_t n,bool* same):emit(fn),stride(n),identical(same){}
+    void rows(View block,std::size_t first,std::size_t last){
+        // Handoff preserves 32 KiB of history, including a complete prior
+        // scanline for the widths eligible for comparison. Only this
+        // ordered consumer touches the flag and the decoded row buffers.
+        update_adler(block.subspan(first,last-first),a,b);
+        for(auto p=first;p<last;p+=stride){
+            if(identical)*identical=p>=stride&&stride<=32768&&block[p]<=1&&
+                !std::memcmp(block.data()+p,block.data()+p-stride,stride);
+            emit(block.subspan(p,stride));
+        }
+    }
     ~RowFlight(){
         if(group){
             dispatch_group_wait(group,DISPATCH_TIME_FOREVER);
@@ -566,9 +578,7 @@ struct RowFlight {
         try{
             // One checksum over the complete slab, including filter
             // bytes. Preserve byte order and the 4 KiB overflow bound.
-            update_adler(View(r.slab).subspan(r.begin,r.end-r.begin),r.a,r.b);
-            for(auto p=r.begin;p<r.end;p+=r.stride)
-                r.emit(View(r.slab.data()+p,r.stride));
+            r.rows(r.slab,r.begin,r.end);
         }catch(...){r.error=std::current_exception();}
     }
     void handoff(Bytes& current,std::size_t first,std::size_t last){
@@ -602,7 +612,7 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             :emit(fn),stride(width),end(width),identical(same){
 #ifdef CPV_PNG_PIPELINE
             if(worker&&!decode_policy.scalar&&!decode_policy.serial&&total>=(8u<<20)&&width<=65536){
-                flight.emplace(fn,width);
+                flight.emplace(fn,width,same);
                 if(flight->group){
                     buffer.resize(32768+524288);
                     flight->slab.resize(buffer.size());
@@ -732,6 +742,15 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
             }
 #endif
 #elif defined(CPV_AMD64)
+            // DEFLATE uses length 258 for long row copies. Constant-size
+            // loads avoid a library call and read only committed history.
+            if(n==258&&distance>=258&&end-pos>=258&&!decode_policy.scalar){
+                auto* dst=buffer.data()+pos;
+                for(unsigned i=0;i<256;i+=64)std::memcpy(dst+i,dst+i-distance,64);
+                std::memcpy(dst+256,dst+256-distance,2);
+                advance(258);
+                return;
+            }
             // Keep short matches in registers. Every load ends before
             // the bytes it writes and the extra store stays inside the
             // current row, outside the committed prefix.
@@ -792,18 +811,14 @@ void inflate_zlib_rows(View input,std::size_t stride,std::size_t rows,const std:
                 flight->join();
                 if(pos>first){
                     // Finish the tail on this thread after the last batch.
-                    for(auto p=first;p<pos;p+=stride){
-                        View line(buffer.data()+p,stride);
-                        update_adler(line,flight->a,flight->b);
-                        emit(line);
-                    }
+                    flight->rows(buffer,first,pos);
                 }
                 a=flight->a;b=flight->b;
             }
 #endif
             return ((b%65521)<<16)|(a%65521);
         }
-    } sink{row,stride,stride*rows,allowWorker&&!identicalToPrevious,identicalToPrevious};
+    } sink{row,stride,stride*rows,allowWorker,identicalToPrevious};
     inflate_into(input,stride*rows,false,sink);
 }
 Bytes inflate_zlib(View input,std::size_t expected){return inflate(input,expected,false);}

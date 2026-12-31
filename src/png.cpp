@@ -419,14 +419,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
       // Only None/Sub are independent of the pixels on the previous row.
       bool repeated=false;
       const bool frameRows=!frame.empty()&&!native&&color==6;
-      // For an independent None/Sub scanline the native reducer can read
-      // the preceding unfiltered RGB(A) row again. Keep the Apple producer
-      // pipeline for large static rasters when it has a worker available.
-#if defined(CPV_ARM64) && defined(__APPLE__)
-      const bool directRows=native&&expected<(8u<<20);
-#else
-      const bool directRows=native;
-#endif
+      // The Apple consumer now proves equality across slab boundaries.
+      // Only complete, byte-identical independent rows bypass unfiltering.
+      const bool directRows=native||pipeline;
       const bool reuseRow=streaming&&(frameRows||directRows)&&!recover&&!edge&&!wide&&!interlace&&
                           depth==8&&row>=512&&row<32768&&!decode_policy.scalar;
 #if defined(CPV_PIXEL_OPS) && defined(CPV_ARM64)
@@ -441,8 +436,9 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             if(native)(*direct)(prev,channels);
             else if(sink)(*sink)(line);
             else{
-                auto dst=image.pixels.data()+row*y;
-                std::memcpy(dst,dst-row,row);
+                const size_t stride=4ull*w;
+                auto dst=image.pixels.data()+stride*y;
+                std::memcpy(dst,dst-stride,stride);
             }
             ++y;return;
         }

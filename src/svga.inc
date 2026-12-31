@@ -150,6 +150,7 @@ struct Frame {
     double alpha{},w{},h{};
     Str clip;
     std::shared_ptr<const Str> shapes;
+    bool operator==(const Frame&) const=default;
 };
 struct Sprite {
     Str key,matte;
@@ -211,6 +212,9 @@ struct Movie {
         }
         charge(frame.clip.size());
         if(!drawing.empty())frame.shapes=std::make_shared<Str>(std::move(drawing));
+        if(!layer.frames.empty()&&frame.shapes&&layer.frames.back().shapes&&
+           frame.shapes!=layer.frames.back().shapes&&*frame.shapes==*layer.frames.back().shapes)
+            frame.shapes=layer.frames.back().shapes;
         layer.frames.push_back(std::move(frame));
     }
     void binary(B b,layers::Archive* zip=nullptr){
@@ -368,10 +372,22 @@ Scene svga_movie(B b,layers::Archive* zip){
         return time(i+1)-time(i);
     };
     scene.draw=[movie](unsigned i,unsigned edge){return movie->raster(movie->render(i),edge);};
-    scene.present=[movie,last=Str{}](unsigned i,Image& out)mutable{
+    // Precompute unchanged boundaries once, including matte sprites and
+    // the transition after each shorter layer. No string hashing or raster
+    // allocation is needed for adjacent holds, even in large drawings.
+    std::vector<unsigned> run(movie->frames);
+    for(const auto& sprite:movie->sprites){
+        const auto& list=sprite.frames;
+        for(size_t j=1;j<list.size()&&j<run.size();++j)if(list[j]!=list[j-1])run[j]=unsigned(j);
+        if(list.size()<run.size())run[list.size()]=unsigned(list.size());
+    }
+    for(size_t j=1;j<run.size();++j)if(!run[j])run[j]=run[j-1];
+    scene.present=[movie,last=Str{},run=std::move(run),shown=~0u](unsigned i,Image& out)mutable{
+        if(!out.pixels.empty()&&shown==run.at(i))return false;
         auto commands=movie->render(i);
-        if(!out.pixels.empty()&&commands==last)return false;
+        if(!out.pixels.empty()&&commands==last){shown=run.at(i);return false;}
         out=movie->raster(commands,0);
+        shown=run.at(i);
         if(commands.size()<=256u*1024)last=std::move(commands);
         else last.clear();
         return true;

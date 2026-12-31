@@ -589,11 +589,27 @@ struct Decoder {
                 // Peek four ordinary bytes. Consume only complete codes
                 // and leave the cursor on the first unconsumed byte.
                 const auto* next=b.c.data.data()+b.c.p;
-                if(next[0]!=255&&next[1]!=255&&next[2]!=255&&next[3]!=255){
-                    const unsigned word=(unsigned(next[0])<<24)|(unsigned(next[1])<<16)|
-                                        (unsigned(next[2])<<8)|next[3];
-                    const auto buffer=(std::uint64_t(b.value)<<32)|word;
-                    unsigned remaining=32+b.left;
+                unsigned ahead=4;
+                std::uint64_t word=0;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                // A single unaligned load covers seven more entropy bytes
+                // plus the residual bits. A marker in any candidate byte
+                // returns to the bounded short lookahead.
+                if(b.c.data.size()-b.c.p>=8){
+                    std::uint64_t v;
+                    std::memcpy(&v,next,8);
+                    auto nonFF=~v;
+                    if(!((nonFF-0x0101010101010101ull)&v&0x8080808080808080ull)){
+                        word=std::byteswap(v)>>8;
+                        ahead=7;
+                    }
+                }
+#endif
+                if(ahead==7||(next[0]!=255&&next[1]!=255&&next[2]!=255&&next[3]!=255)){
+                    if(ahead==4)word=(unsigned(next[0])<<24)|(unsigned(next[1])<<16)|
+                                       (unsigned(next[2])<<8)|next[3];
+                    const auto buffer=(std::uint64_t(b.value)<<(8*ahead))|word;
+                    unsigned remaining=8*ahead+b.left;
                     bool done=false;
                     do{
                         const auto hit=table[(buffer>>(remaining-12))&4095];
@@ -608,7 +624,7 @@ struct Decoder {
                         }
                         ++k;
                     }while(remaining>=12&&k<64);
-                    const auto bytes=4-remaining/8;
+                    const auto bytes=ahead-remaining/8;
                     b.left=remaining&7;
                     if(bytes){b.c.p+=bytes;b.value=next[bytes-1];}
                     if(done||k==64)break;
@@ -1711,6 +1727,19 @@ Image decode_bmp_jpeg(View bytes,unsigned width,unsigned height){
     Decoder decoder(bytes);
     decoder.expectedWidth=width;decoder.expectedHeight=height;
     return decoder.run();
+}
+Image decode_jng_jpeg(View bytes,unsigned denominator,unsigned width,unsigned height,
+                      unsigned channels,unsigned depth){
+    if(bytes.size()<4||bytes.size()>budget||!width||!height||
+       !(denominator==1||denominator==2||denominator==4||denominator==8))fail("JNG JPEG extent");
+    Decoder decoder(bytes,denominator);
+    decoder.expectedWidth=width;decoder.expectedHeight=height;
+    auto image=decoder.run();
+    if(decoder.precision!=depth||decoder.ncomp!=channels)fail("JNG JPEG header");
+#ifdef CPV_PIXEL_OPS
+    manage_jpeg(image,bytes);
+#endif
+    return image;
 }
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator,JpegZeroBased layout){
     if(denominator!=1&&denominator!=2&&denominator!=4&&denominator!=8)

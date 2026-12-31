@@ -1742,11 +1742,38 @@ void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Su
         }else if(tag=="feComposite" || tag=="feBlend"){
             auto op=a.get("operator","over");
             auto mode=a.get("mode","normal");
-            need(mode=="normal"||mode=="multiply"||mode=="screen"||mode=="darken"||mode=="lighten"||
+            const bool polar=mode=="color"||mode=="luminosity"||mode=="hue"||mode=="saturation";
+            need(polar||mode=="normal"||mode=="multiply"||mode=="screen"||mode=="darken"||mode=="lighten"||
                  mode=="overlay"||mode=="hard-light"||mode=="soft-light"||mode=="difference"||
                  mode=="exclusion"||mode=="color-dodge"||mode=="color-burn");
             auto &second=input(a.get("in2","SourceGraphic"));
-            if(mode!="normal"){
+            if(polar){
+                // Non-separable CSS blend modes. Work on straight BGR, then
+                // use the same source-over compositor as the separable modes.
+                using Triplet=std::array<double,3>;
+                auto lum=[](Triplet v){return .11*v[0]+.59*v[1]+.30*v[2];};
+                auto sat=[](Triplet v){return std::max({v[0],v[1],v[2]})-std::min({v[0],v[1],v[2]});};
+                for(size_t j=0;j<size;j+=4){
+                    if(!result[j+3]||!second[j+3])continue;
+                    Triplet s{},b{};
+                    for(unsigned k=0;k<3;++k){s[k]=result[j+k];b[k]=second[j+k];}
+                    auto v=(mode=="color"||mode=="hue")?s:b;
+                    if(mode=="hue"||mode=="saturation"){
+                        auto level=sat(mode=="hue"?b:s);
+                        auto low=std::min({v[0],v[1],v[2]}),range=sat(v);
+                        for(auto& c:v)c=range?(c-low)*level/range:0.;
+                    }
+                    auto light=lum(mode=="luminosity"?s:b),shift=light-lum(v);
+                    for(auto& c:v)c+=shift;
+                    auto lo=std::min({v[0],v[1],v[2]}),hi=std::max({v[0],v[1],v[2]});
+                    for(unsigned k=0;k<3;++k){
+                        auto c=v[k];
+                        if(lo<0)c=light+(c-light)*light/(light-lo);
+                        if(hi>255)c=light+(c-light)*(255-light)/(hi-light);
+                        result[j+k]=Byte(std::clamp(std::lerp(s[k],c,second[j+3]/255.),0.,255.)+.5);
+                    }
+                }
+            }else if(mode!="normal"){
                 for(size_t j=0;j<size;j+=4){
                     unsigned alpha=second[j+3];
                     for(unsigned k=0;k<3;++k){
@@ -1827,6 +1854,7 @@ struct Effect {
     Matrix matrix;
     double opacity{};
     bool alpha{},inverse{};
+    unsigned maskOpacity=255;
     std::optional<Painted> parent;
     Attributes maskRegion;
     Region bounds{};
@@ -2481,12 +2509,19 @@ struct Timeline {
             auto iterations=a.get("animation-iteration-count");
             auto direction=a.get("animation-direction");
             auto delay=a.get("animation-delay");
+            auto timing=a.get("animation-timing-function");
+            auto fill=a.get("animation-fill-mode");
             while(!action.empty()){
                 auto token=action.substr(0,action.find_first_of(space));
+                if((token.starts_with("cubic-bezier(")||token.starts_with("steps("))&&action.find(')')!=S::npos)
+                    token=action.substr(0,action.find(')')+1);
                 action=clean(action.substr(token.size()));
                 if(token.empty())continue;
                 if(token=="reverse"||token=="alternate"||token=="alternate-reverse"||token=="normal")direction=token;
                 else if(token=="infinite")iterations=token;
+                else if(token=="linear"||token.starts_with("ease")||token.starts_with("steps(")||
+                        token.starts_with("cubic-bezier(")||token=="step-start"||token=="step-end")timing=token;
+                else if(token=="both"||token=="forwards"||token=="backwards"||token=="none")fill=token;
                 else if(S("0123456789.+-").find(token.front())!=S::npos){
                     if(token.ends_with("s"))(length.empty()?length:delay)=token;
                     else iterations=token;
@@ -2504,6 +2539,8 @@ struct Timeline {
                         double repeat=iterations=="infinite"?1e18:iterations.empty()?1:number(iterations);
                         need(repeat>=0);
                         active|=elapsed<repeat;
+                        if((elapsed<0&&fill!="both"&&fill!="backwards")||
+                           (elapsed>=repeat&&fill!="both"&&fill!="forwards"))block="}";
                         const double progress=std::clamp(elapsed,0.,repeat);
                         double turn=std::floor(progress);
                         if(progress>0&&progress==repeat&&turn==progress)--turn;
@@ -2517,19 +2554,54 @@ struct Timeline {
                             if(take(block,"}"))break;
                             need(n<128);
                             auto step=clean(until(block,"{")),values=clean(until(block,"}"));
-                            double point;
-                            if(step=="from")point=0;
-                            else if(step=="to")point=1;
-                            else if(step.ends_with("%")&&step.find(',')==S::npos)point=number(step)/100;
-                            else continue;
                             Attributes fields;
                             fields.add("style",values);fields.style();
-                            if(point<=t&&point>lo){first=fields;lo=point;}
-                            if(point>=t&&point<hi){last=fields;hi=point;}
+                            for(unsigned k=0;!step.empty();++k){
+                                need(k<128);
+                                auto comma=step.find(',');
+                                auto at=clean(step.substr(0,comma));
+                                step=comma==S::npos?S{}:clean(step.substr(comma+1));
+                                double point;
+                                if(at=="from")point=0;
+                                else if(at=="to")point=1;
+                                else if(at.ends_with("%"))point=number(at)/100;
+                                else continue;
+                                if(point>=0&&point<=1){
+                                    if(point<=t&&point>=lo){first=fields;lo=point;}
+                                    if(point>=t&&point<=hi){last=fields;hi=point;}
+                                }
+                            }
                         }
                         if(lo<0){first=last;lo=hi;}
                         if(hi>1){last=first;hi=lo;}
-                        const double f=hi>lo?(t-lo)/(hi-lo):0;
+                        double f=hi>lo?(t-lo)/(hi-lo):0;
+                        timing=first.get("animation-timing-function",timing);
+                        if(timing.starts_with("steps(")||timing=="step-start"||timing=="step-end"){
+                            double steps=1;
+                            bool jump=timing=="step-start";
+                            if(take(timing,"steps(")){
+                                steps=number(timing);
+                                need(steps>=1&&steps<=1000000&&steps==std::floor(steps));
+                                jump=timing.starts_with("start")||timing.starts_with("jump-start");
+                            }
+                            f=std::min(1.,(std::floor(f*steps)+jump)/steps);
+                        }else if(!timing.empty()&&timing!="linear"&&f>0&&f<1){
+                            double x1=.25,y1=.1,x2=.25,y2=1;
+                            if(timing=="ease-in"){x1=.42;y1=0;x2=1;}
+                            else if(timing=="ease-out"){x1=0;y1=0;x2=.58;}
+                            else if(timing=="ease-in-out"){x1=.42;y1=0;x2=.58;}
+                            else if(take(timing,"cubic-bezier(")){
+                                x1=number(timing);y1=number(timing);x2=number(timing);y2=number(timing);
+                                need(x1>=0&&x1<=1&&x2>=0&&x2<=1&&timing==")");
+                            }
+                            auto curve=[](double u,double a,double b){return u*(3*(1-u)*((1-u)*a+u*b)+u*u);};
+                            double l=0,r=1;
+                            for(int j=0;j<22;++j){
+                                double m=(l+r)*.5;
+                                if(curve(m,x1,x2)<f)l=m;else r=m;
+                            }
+                            f=curve((l+r)*.5,y1,y2);
+                        }
                         for(auto property:{"opacity","stroke-opacity","fill-opacity","stroke-width","stroke-dashoffset"})
                             if(!first.get(property).empty()&&!last.get(property).empty())
                                 a.numeric.emplace_back(property,std::lerp(first.value(property),last.value(property),f));
@@ -2815,6 +2887,19 @@ struct Timeline {
                 }
                 need(values.size()>=2);
                 auto [index,f]=interval(values.size());
+                if(anim.get("calcMode")=="paced"){
+                    double distance=0;
+                    for(size_t k=1;k<values.size();++k)distance+=std::abs(values[k]-values[k-1]);
+                    double left=distance*phase;
+                    for(size_t k=1;k<values.size();++k){
+                        double len=std::abs(values[k]-values[k-1]);
+                        if(len>0&&(left<=len||k+1==values.size())){
+                            index=k-1;f=std::clamp(left/len,0.,1.);break;
+                        }
+                        left-=len;
+                    }
+                    untilChange=0;
+                }
                 hold(discrete || values[index]==values[index+1]);
                 const double sample=std::lerp(values[index],values[index+1],f);
                 auto last=std::find_if(starts.begin(),starts.end(),[&](auto v){return v.first==key;});
@@ -2927,6 +3012,10 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 mask.matrix={double(b.w),0,0,double(b.h),double(b.x),double(b.y)};
             }else need(units=="userSpaceOnUse");
             mask.set(attr);
+            // The parent mask opacity attenuates the completed mask once.
+            // Multiplying every overlapping child would create bright seams.
+            fx->maskOpacity=unsigned(std::clamp(mask.opacity,0.,1.)*255+.5);
+            mask.opacity=1;
             if(!spare.empty())Surface{}.swap(spare);
             layerBytes+=bytes;
             fx->subject=std::move(im.pixels);
@@ -2943,7 +3032,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                 auto q=im.pixels.data()+i;
                 unsigned l=fx->alpha?255:(54*q[2]+183*q[1]+19*q[0]+128)/256;
                 auto &a=fx->subject[i+3];
-                const unsigned coverage=l*q[3];
+                const unsigned coverage=(l*q[3]*fx->maskOpacity+127)/255;
                 a=Byte((a*(fx->inverse?65025-coverage:coverage)+32512)/65025);
             }
             im.pixels.swap(fx->subject);

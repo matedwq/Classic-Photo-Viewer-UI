@@ -12,6 +12,7 @@
 #include <charconv>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <array>
 #include <cstring>
 #include <stdexcept>
@@ -191,9 +192,9 @@ static Image jng(B b, unsigned edge) {
     auto h = take(b).data;
     unsigned w = be(h, 0), height = be(h, 4);
     require(h.size() == 16 && (h[8] == 8 || h[8] == 10 || h[8] == 12 || h[8] == 14) &&
-            (h[9]==8||h[9]==20) && h[10]==8 && (h[11]==0||h[11]==8));
+            (h[9]==8||h[9]==12||h[9]==20) && h[10]==8 && (h[11]==0||h[11]==8));
     bool alpha = h[8] >= 12;
-    V image, mask;
+    V image, mask, wide;
     // Depth 20 includes a complete 8-bit JPEG before JSEP and a second
     // 12-bit stream. Chunk bounds and CRCs apply to both renditions.
     bool second=false,extra=false;
@@ -201,7 +202,10 @@ static Image jng(B b, unsigned edge) {
         auto c = take(b);
         if (c.tag == "JDAT"){
             if(!second)append(image,c.data);
-            else if(!c.data.empty())extra=true;
+            else if(!c.data.empty()){
+                extra=true;
+                if(!edge)append(wide,c.data);
+            }
         }else if(c.tag=="JSEP"){
             require(h[9]==20&&!second&&!image.empty()&&c.data.empty());
             second=true;
@@ -219,7 +223,15 @@ static Image jng(B b, unsigned edge) {
     if (edge && !alpha)
         while (d < 8 && std::max(w, height) / d >= 2ull * edge)
             d *= 2;
-    auto out = decode_jpeg_reduced(image, d);
+    // In a dual rendition the full view uses the extended stream when
+    // usable. Shell posters need only the required eight-bit rendition.
+    const auto components=(h[8]&2)?3u:1u;
+    Image out;
+    if(!wide.empty()){
+        try{out=decode_jng_jpeg(wide,1,w,height,components,12);}
+        catch(const std::runtime_error&){/* independent fallback below */}
+    }
+    if(!out.width)out=decode_jng_jpeg(image,d,w,height,components,h[9]==12?12:8);
     require(out.width == (w + d - 1) / d && out.height == (height + d - 1) / d);
     if (alpha) {
         Image a;
@@ -243,6 +255,38 @@ struct ObjectClip {
     int left,right,top,bottom;
     bool operator==(const ObjectClip&)const=default;
 };
+// Each immutable delta keeps a span of the original file. A later SHOW
+// or seek sees exactly the object revision that was current at that time.
+struct MngDelta {
+    B data;
+    unsigned op,w,h,x,y,depth;
+    std::shared_ptr<const MngDelta> prior;
+};
+using Revision=std::shared_ptr<const MngDelta>;
+static void applyDelta(Image& image,B base,const MngDelta& d){
+    V png(pngMagic.begin(),pngMagic.end()),ih;
+    const bool alpha=d.op==2||d.op==5;
+    const bool colour=d.op==3||d.op==6;
+    const unsigned type=alpha?0u:colour?(base[17]&2):base[17];
+    for(auto n:{d.w,d.h})for(int k=24;k>=0;k-=8)ih.push_back(uint8_t(n>>k));
+    ih.insert(ih.end(),{8,uint8_t(type),0,0,base[20]});
+    chunk(png,"IHDR",ih);
+    append(png,d.data);
+    auto block=decode_png(png);
+    if(!d.op){image=std::move(block);return;}
+    require(block.width==d.w&&block.height==d.h&&d.w<=image.width&&d.h<=image.height&&
+            d.x<=image.width-d.w&&d.y<=image.height-d.h);
+    for(unsigned y=0;y<d.h;++y){
+        auto dst=image.pixels.data()+4*(size_t(d.y+y)*image.width+d.x);
+        auto src=block.pixels.data()+4*size_t(y)*d.w;
+        for(unsigned x=0;x<d.w;++x,dst+=4,src+=4){
+            for(unsigned k=alpha?3:0;k<(colour||(!(type&4)&&!alpha)?3u:4u);++k){
+                auto v=src[alpha?0:k];
+                dst[k]=d.op<=3?uint8_t(dst[k]+v):v;
+            }
+        }
+    }
+}
 struct Frame {
     B stream;
     unsigned delay;
@@ -251,11 +295,11 @@ struct Frame {
     bool clear;
     std::array<uint8_t,4> background;
     ObjectClip clip;
+    Revision revision{};
 };
 static Scene mng(B b, bool single) {
     B rest = b.subspan(8);
     unsigned w = 0, h = 0, hz = 0, delay = 1, loops = 1;
-    int x = 0, y = 0;
     unsigned object = 0, defaultDelay = 1, mode = 1;
     // FRAM modes 2 and 4 present a group of layers as one timed frame.
     std::vector<unsigned> ends;
@@ -272,8 +316,25 @@ static Scene mng(B b, bool single) {
         hz = be(header.data, 8);
         dimensions(w, h);
     }
-    auto clip=ObjectClip{0,int(w),0,int(h)};
-    auto setClip=[&](B data,bool relative){
+    struct Object {
+        ObjectClip clip;
+        int x{},y{};
+        bool hidden{},concrete{},jpeg{},simple{};
+        unsigned w{},h{};
+        B stream{};
+        Revision revision{};
+    };
+    Object blank{{0,int(w),0,int(h)}};
+    std::map<unsigned,Object> objects;
+    auto id=[](B p,size_t off){return unsigned(p[off])*256+p[off+1];};
+    size_t visits=0;
+    auto range=[&](unsigned a,unsigned z,auto op){
+        for(auto i=objects.lower_bound(std::min(a,z));i!=objects.end()&&i->first<=std::max(a,z);++i){
+            require(++visits<=(1u<<20));
+            op(i->second);
+        }
+    };
+    auto setClip=[&](ObjectClip& clip,B data,bool relative){
         auto bound=[&](unsigned i,int old){
             auto v=int64_t(int32_t(be(data,i)))+(relative?old:0);
             require(v>=-16777216&&v<=16777216);
@@ -287,6 +348,27 @@ static Scene mng(B b, bool single) {
     // object positions, frame boundaries and the fractional timer intact.
     uint64_t revisited=0;
     std::vector<Frame> frames;
+    auto emit=[&](const Object& obj){
+        require(frames.size()<4096);
+        const bool group=mode==2||mode==4;
+        unsigned ms=0;
+        if(!group||firstLayer){
+            if(frames.empty())remainder=hz/2;
+            uint64_t ticks=uint64_t(delay)*1000+remainder;
+            ms=hz?unsigned(std::clamp<uint64_t>(ticks/hz,1,3600000)):100;
+            remainder=hz?ticks%hz:0;
+            duration.push_back(hz?std::clamp<std::uint64_t>((std::uint64_t(delay)*1000000000+hz/2)/hz,
+                                1000000,3600000000000ULL):100000000);
+            ends.push_back(unsigned(frames.size()));
+            delay=defaultDelay;
+        }else{
+            ms=frames.back().delay;
+            ends.back()=unsigned(frames.size());
+        }
+        frames.push_back({obj.stream,ms,obj.jpeg,obj.x,obj.y,
+                          mode==3||(mode==4&&firstLayer),background,obj.clip,obj.revision});
+        firstLayer=false;
+    };
     bool end = false;
     unsigned count = 0;
     while (!rest.empty()) {
@@ -339,11 +421,62 @@ static Scene mng(B b, bool single) {
                 if (p[k + 1] == 2)
                     defaultDelay = delay;
             }
-        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN" || c.tag=="SHOW" ||
-                    (c.tag=="DEFI" && p.size()>=3 && p[2]==1))){
-            // Stop before object manipulation we cannot represent. Retain
-            // only complete independent PNG/JNG layers. Check every chunk
-            // boundary and CRC through MEND, without treating it as a loop.
+        } else if (!single && c.tag=="DISC"){
+            require(!(p.size()&1));
+            if(p.empty())objects.clear();
+            for(size_t pos=0;pos<p.size();pos+=2)objects.erase(id(p,pos));
+            if(!objects.contains(object))object=0;
+        } else if(!single && c.tag=="SHOW"){
+            require(p.empty()||p.size()==2||p.size()==4||p.size()==5);
+            unsigned a=p.empty()?1:id(p,0),z=p.empty()?65535:p.size()==2?a:id(p,2);
+            unsigned show=p.empty()?2:p.size()==5?p[4]:0;
+            require(a&&z&&show<=7);
+            std::vector<Object*> targets;
+            range(a,z,[&](Object& obj){if(!obj.stream.empty())targets.push_back(&obj);});
+            if(a>z)std::reverse(targets.begin(),targets.end());
+            if(show>=6&&!targets.empty()){
+                auto cur=std::find_if(targets.begin(),targets.end(),[](auto ob){return !ob->hidden;});
+                auto next=cur==targets.end()||++cur==targets.end()?targets.begin():cur;
+                for(auto ob:targets)ob->hidden=ob!=*next;
+            }
+            bool displayed=false;
+            for(auto ob:targets){
+                if(show==0||show==3)ob->hidden=false;
+                if(show==1)ob->hidden=true;
+                if(show==4||show==5)ob->hidden=!ob->hidden;
+                if(!(show&1)&&!ob->hidden){emit(*ob);displayed=true;}
+            }
+            if(!(show&1)&&!displayed)emit(blank);
+        } else if(!single && c.tag=="DHDR" && p.size()>=4 && p[2]==1 && p[3]<=7 &&
+                  objects.contains(id(p,0)) && objects.at(id(p,0)).simple){
+            const auto key=id(p,0),op=unsigned(p[3]);
+            auto& obj=objects.at(key);
+            require(key&&obj.concrete&&p.size()==(op==7?4u:op?20u:12u));
+            auto body=rest;
+            bool data=false;
+            for(;;){
+                require(++count<=65536);
+                auto part=take(rest);
+                if(part.tag=="IEND"){require(part.data.empty());break;}
+                if(part.tag=="IDAT")data=true;
+                else require(part.tag[0]&32);
+            }
+            require(data==(op!=7));
+            if(data){
+                unsigned dw=be(p,4),dh=be(p,8),dx=op?be(p,12):0,dy=op?be(p,16):0;
+                dimensions(dw,dh);
+                if(op)require(dw<=obj.w&&dh<=obj.h&&dx<=obj.w-dw&&dy<=obj.h-dh);
+                if(op==2||op==5)require(obj.stream[17]&4);
+                auto prior=op?obj.revision:Revision{};
+                const unsigned depth=prior?prior->depth+1:1;
+                require(depth<=256);
+                obj.revision=std::make_shared<MngDelta>(MngDelta{body.first(body.size()-rest.size()),
+                                                  op,dw,dh,dx,dy,depth,std::move(prior)});
+                if(!op){obj.w=dw;obj.h=dh;}
+            }
+            if(!obj.hidden)emit(obj);
+        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN" || c.tag=="CLON")){
+            // Preserve the complete prefix for unsupported object operations.
             incomplete=true;
             while(!rest.empty()){
                 require(++count<=65536);
@@ -354,28 +487,29 @@ static Scene mng(B b, bool single) {
             }
             break;
         } else if (c.tag == "DEFI" && !single) {
-            require(p.size() >= 2 && (p.size() < 3 || !p[2]));
-            require(p.size()<=4||p.size()==12||p.size()==28);
-            clip={0,int(w),0,int(h)};
-            if(p.size()==28)setClip(p.subspan(12),false);
-            object = unsigned(p[0]) * 256 + p[1];
-            x = p.size() >= 12 ? int(be(p, 4)) : 0;
-            y = p.size() >= 12 ? int(be(p, 8)) : 0;
-            require(x>=-65536 && x<=65536 && y>=-65536 && y<=65536);
-        } else if (c.tag=="CLIP"&&!single){
-            require(p.size()==21&&p[4]<=1);
-            const unsigned first=be(p,0)>>16,last=be(p,0)&65535;
-            require(first<=last);
-            if(first<=object&&object<=last)setClip(p.subspan(5),p[4]!=0);
-        } else if (c.tag == "MOVE" && !single) {
-            require(p.size() == 13 && p[4] <= 1 && be(p, 0) == object * 65537);
-            auto move = [&](int origin, size_t off) {
-                auto a = int64_t(int32_t(be(p, off))) + (p[4] ? origin : 0);
-                require(a >= -65536 && a <= 65536);
-                return int(a);
-            };
-            x = move(x, 5);
-            y = move(y, 9);
+            require(p.size()>=2&&(p.size()<=4||p.size()==12||p.size()==28));
+            object=id(p,0);
+            auto& obj=objects.try_emplace(object,blank).first->second;
+            require(objects.size()<=4096);
+            if(p.size()>2){require(p[2]<=1);obj.hidden=p[2]!=0;}
+            if(p.size()>3){require(p[3]<=1);obj.concrete=p[3]!=0;}
+            if(p.size()==28)setClip(obj.clip,p.subspan(12),false);
+            if(p.size()>=12){
+                obj.x=int32_t(be(p,4));obj.y=int32_t(be(p,8));
+                require(obj.x>=-65536&&obj.x<=65536&&obj.y>=-65536&&obj.y<=65536);
+            }
+        } else if ((c.tag=="CLIP"||c.tag=="MOVE")&&!single){
+            const bool moving=c.tag=="MOVE";
+            require(p.size()==(moving?13:21)&&p[4]<=1);
+            range(id(p,0),id(p,2),[&](Object& obj){
+                if(!moving){setClip(obj.clip,p.subspan(5),p[4]!=0);return;}
+                auto move = [&](int origin, size_t off) {
+                    auto a = int64_t(int32_t(be(p, off))) + (p[4] ? origin : 0);
+                    require(a >= -65536 && a <= 65536);
+                    return int(a);
+                };
+                obj.x=move(obj.x,5);obj.y=move(obj.y,9);
+            });
         } else if (c.tag == "BACK" && !single) {
             require(p.size() >= 6);
             if (p.size() > 6 && (p[6] & 1))
@@ -386,36 +520,25 @@ static Scene mng(B b, bool single) {
             if (single) {
                 w = fw;
                 h = fh;
-                clip={0,int(w),0,int(h)};
+                blank.clip={0,int(w),0,int(h)};
             }
-            require(frames.size() < 4096);
+            bool simple=c.tag=="IHDR"&&p.size()==13&&p[8]==8&&
+                        (p[9]==0||p[9]==2||p[9]==4||p[9]==6);
             for (;;) {
                 require(++count <= 65536);
                 auto item = take(rest);
+                if (item.tag=="tRNS"||item.tag=="iCCP"||item.tag=="cICP")simple=false;
                 if (item.tag == "IEND") {
                     require(item.data.empty());
                     break;
                 }
                 require(item.tag != "IHDR" && item.tag != "JHDR" && item.tag != "MEND");
             }
-            const bool group=mode==2||mode==4;
-            unsigned ms=0;
-            if(!group||firstLayer){
-                if(frames.empty())remainder=hz/2;
-                uint64_t ticks=uint64_t(delay)*1000+remainder;
-                ms=hz?unsigned(std::clamp<uint64_t>(ticks/hz,1,3600000)):100;
-                remainder=hz?ticks%hz:0;
-                duration.push_back(hz?std::clamp<std::uint64_t>((std::uint64_t(delay)*1000000000+hz/2)/hz,
-                                    1000000,3600000000000ULL):100000000);
-                ends.push_back(unsigned(frames.size()));
-                delay=defaultDelay;
-            }else{
-                ms=frames.back().delay;
-                ends.back()=unsigned(frames.size());
-            }
-            frames.push_back({start.first(start.size()-rest.size()),ms,c.tag=="JHDR",x,y,
-                              mode==3||(mode==4&&firstLayer),background,clip});
-            firstLayer=false;
+            auto& obj=objects.try_emplace(object,blank).first->second;
+            obj.stream=start.first(start.size()-rest.size());
+            obj.jpeg=c.tag=="JHDR";
+            obj.w=fw;obj.h=fh;obj.simple=simple;obj.revision.reset();
+            if(!obj.hidden)emit(obj);
             if (single) {
                 end = true;
                 break;
@@ -430,12 +553,12 @@ static Scene mng(B b, bool single) {
     auto list = std::make_shared<std::vector<Frame>>(std::move(frames));
     s.delay = [list,ends](unsigned i) { return list->at(ends.at(i)).delay; };
     bool overlays = ends.size()!=list->size() || std::any_of(list->begin(), list->end(), [=](const Frame &f) {
-        return f.clip!=ObjectClip{0,int(w),0,int(h)} || (!f.clear && (f.x || f.y || be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
+        return f.stream.empty() || f.revision || f.clip!=ObjectClip{0,int(w),0,int(h)} || (!f.clear && (f.x || f.y || be(f.stream, 8) != w || be(f.stream, 12) != h || f.jpeg || f.stream.size() < 18 ||
                             f.stream[17] == 4 || f.stream[17] == 6 || f.stream[17] == 3));
     });
-    s.draw = [list, ends=std::move(ends), w, h, overlays, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
+    s.draw = [list, ends=std::move(ends), w, h, overlays, single, previous = Image{}, next = 0u](unsigned i, unsigned edge) mutable {
         i=ends.at(i);
-        const unsigned reduced=overlays?0:edge;
+        const unsigned reduced=overlays&&!single?0:edge;
         // Replay from the first layer only for a nonsequential seek.
         if (edge || !overlays || i < next) {
             previous = {};
@@ -448,9 +571,20 @@ static Scene mng(B b, bool single) {
             auto index = next;
             auto &f = list->at(index);
             auto background = f.background;
-            bool whole = f.clip==ObjectClip{0,int(w),0,int(h)} && !f.x && !f.y && be(f.stream, 8) == w && be(f.stream, 12) == h;
+            bool whole = !f.stream.empty() && !f.revision && f.clip==ObjectClip{0,int(w),0,int(h)} && !f.x && !f.y && be(f.stream, 8) == w && be(f.stream, 12) == h;
             Image im;
-            if (f.jpeg)
+            if(f.stream.empty())im={};
+            else if(f.revision){
+                std::vector<const MngDelta*> changes;
+                for(auto rev=f.revision.get();rev;rev=rev->prior.get())changes.push_back(rev);
+                if(changes.back()->op){
+                    V png(pngMagic.begin(),pngMagic.end());
+                    append(png,f.stream);
+                    im=decode_png(png);
+                }
+                for(auto it=changes.rbegin();it!=changes.rend();++it)applyDelta(im,f.stream,**it);
+            }
+            else if (f.jpeg)
                 im = jng(f.stream, whole ? reduced : 0);
             else {
                 V png(pngMagic.begin(), pngMagic.end());

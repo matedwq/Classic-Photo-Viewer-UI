@@ -79,6 +79,9 @@ JpegDisplay decode_jpeg_for_display(std::span<const std::uint8_t> bytes,unsigned
 enum class JpegZeroBased { YCbCr, RGB };
 Image decode_jpeg_reduced(std::span<const std::uint8_t> bytes,unsigned denominator,
                           JpegZeroBased layout=JpegZeroBased::YCbCr);
+// JNG declares its raster, component count and precision before JDAT.
+Image decode_jng_jpeg(std::span<const std::uint8_t> bytes,unsigned denominator,
+                      unsigned width,unsigned height,unsigned channels,unsigned depth);
 // TIFF baseline segment: explicit container color/sampling and independent global tables.
 struct CmykIcc;
 enum class TiffJpegMode { normal, interchange, rgba };

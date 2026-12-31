@@ -245,10 +245,12 @@ struct Tween {
     const Value &a, &b;
     double t;
     const Value* spatial{};
+    std::array<double,3> axes{};
+    unsigned independent{};
     double blend(double x, double y) const { return std::lerp(x, y, t); }
     double get(size_t i = 0, double fallback = 0) const {
         auto get = [&](const Value &v) { return v.list.empty() ? v.val(fallback) : v.at(i).val(fallback); };
-        return blend(get(a), get(b));
+        return std::lerp(get(a),get(b),i&&i<=independent?axes[i-1]:t);
     }
 };
 double cubic(double t, double a, double b) {
@@ -277,18 +279,30 @@ Tween sample(const Value &prop, double t) {
     if (!b.exists || !next.exists || key["h"].n || next["t"].n <= key["t"].n)
         return {a, a, 0};
     double f = std::clamp((t - key["t"].n) / (next["t"].n - key["t"].n), 0., 1.);
-    if (key["o"].exists && key["i"].exists && f > 0 && f < 1) {
-        double lo = 0, hi = 1;
-        for (int j = 0; j < 15; ++j) {
-            double x = (lo + hi) * .5;
-            if (cubic(x, key["o"]["x"].val(), key["i"]["x"].val()) < f)
-                lo = x;
-            else
-                hi = x;
+    Tween value{a,b,f,key["to"].exists&&key["ti"].exists?&key:nullptr};
+    if (key["o"].exists && key["i"].exists && f>0 && f<1) {
+        const auto &ox=key["o"]["x"],&oy=key["o"]["y"],&ix=key["i"]["x"],&iy=key["i"]["y"];
+        auto eased=[&](unsigned i){
+            auto at=[&](const Value& p){return i<p.list.size()?p.at(i).n:p.val();};
+            const double x1=at(ox),x2=at(ix),y1=at(oy),y2=at(iy);
+            if(i&&x1==ox.val()&&x2==ix.val()&&y1==oy.val()&&y2==iy.val())return value.t;
+            double lo=0,hi=1;
+            for(int j=0;j<15;++j){
+                double x=(lo+hi)*.5;
+                if(cubic(x,x1,x2)<f)lo=x;else hi=x;
+            }
+            return cubic((lo+hi)*.5,y1,y2);
+        };
+        value.t=eased(0);
+        // Non-spatial vectors may carry independent temporal handles for
+        // position, scale and colour. Spatial paths have one distance clock.
+        if(!value.spatial){
+            auto count=std::min({size_t(4),a.list.size(),b.list.size(),
+                std::max({ox.list.size(),oy.list.size(),ix.list.size(),iy.list.size()})});
+            for(unsigned i=1;i<count;++i)value.axes[value.independent++]=eased(i);
         }
-        f = cubic((lo + hi) * .5, key["o"]["y"].val(), key["i"]["y"].val());
     }
-    return {a, b, f, key["to"].exists&&key["ti"].exists?&key:nullptr};
+    return value;
 }
 struct Renderer {
     const Value &root;

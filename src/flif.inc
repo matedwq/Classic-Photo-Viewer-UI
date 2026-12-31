@@ -190,6 +190,8 @@ void read(B file, Output &o, Scene *movie = nullptr) {
             movie->info = o.info;
             movie->frames = frames;
             movie->plays = loops;
+            movie->durationNS.reserve(frames);
+            for(auto ms:delays)movie->durationNS.push_back(uint64_t(std::max(1u,ms))*1000000);
             movie->delay = [ms = std::move(delays)](unsigned i) { return ms.at(i); };
         }
     }
@@ -713,8 +715,12 @@ void read(B file, Output &o, Scene *movie = nullptr) {
             check(~crc == expected);
             checksum = false;
         }
-        if (movie)
-            images.push_back(std::move(out.im));
+        if(movie){
+            // Some encoders use a complete frame for a hold rather than a
+            // duplicate transform. Share only after an exact BGRA comparison.
+            if(f&&images[index[f-1]].pixels==out.im.pixels)index[f]=index[f-1];
+            else images.push_back(std::move(out.im));
+        }
     }
     if (movie) {
         auto surfaces = std::make_shared<const std::vector<Image>>(std::move(images));
