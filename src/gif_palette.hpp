@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 #include <span>
 #ifdef CPV_ARM64
 #include "arch/arm64/neon.hpp"
@@ -83,6 +84,25 @@ inline void expand(const std::uint8_t* src,std::uint8_t* dst,std::size_t n,
     }
     for(std::size_t i=0;i<n;++i)std::memcpy(dst+i*4,&p[src[i]],4);
 }
+
+#if defined(__APPLE__) && defined(CPV_ARM64)
+// Append a verified, display-order surface in a single pass. An unshared
+// new destination needs no full clear before every byte is overwritten.
+inline bool append_rows(std::span<const std::uint8_t> indices,std::vector<std::uint8_t>& pixels,
+                        std::size_t w,std::span<const Colour> colors){
+    if(w<128||w>4096||indices.size()<65536||indices.size()%w||
+       decode_policy.scalar||!pixels.empty())return false;
+    std::array<std::uint8_t,4*4096> line;
+    pixels.reserve(indices.size()*4);
+    for(std::size_t pos=0;pos<indices.size();pos+=w){
+        auto* src=indices.data()+pos;
+        if(!pos||std::memcmp(src-w,src,w))
+            expand(src,line.data(),w,colors);
+        pixels.insert(pixels.end(),line.data(),line.data()+4*w);
+    }
+    return true;
+}
+#endif
 
 // Repeated index rows have the same expansion under this frame's
 // palette. Compare the complete row before sharing its colour lookups.

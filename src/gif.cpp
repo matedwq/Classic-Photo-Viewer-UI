@@ -236,19 +236,8 @@ static void expand_gif(GifFrame& f,View compressed,unsigned min,unsigned flags,b
         for(;k<count;++k)high=std::max(high,indices[k]);
         checked=high<colors.size();
     }
-    // Append each expanded line once. Fully verified, non-interlaced
-    // frames need no prior clear of the whole BGRA destination. Reuse
-    // the line only when all indices match under this frame's palette.
-    if(!indexed&&!(flags&64)&&checked&&w>=128&&w<=4096&&count>=65536&&
-       !decode_policy.scalar&&f.image.pixels.empty()){
-        std::array<std::uint8_t,4*4096> line;
-        f.image.pixels.reserve(count*4);
-        for(std::size_t pos=0;pos<count;pos+=w){
-            auto* src=indices.data()+pos;
-            if(!pos||std::memcmp(src-w,src,w))
-                gif_detail::expand(src,line.data(),w,colors);
-            f.image.pixels.insert(f.image.pixels.end(),line.data(),line.data()+4*w);
-        }
+    if(!indexed&&!(flags&64)&&checked&&
+       gif_detail::append_rows(indices,f.image.pixels,w,colors)){
         if(f.transparent_index&&*f.transparent_index>=colors.size())f.transparent_index.reset();
         return;
     }
@@ -301,8 +290,8 @@ static void parse_gif(View bytes,Gif& g,bool batch=true,bool viewer=false,bool i
         // without allocating another BGRA image on each transition.
         bool expandAll=false;
 #if defined(__APPLE__) && defined(CPV_ARM64)
-        expandAll=final&&jobs.size()>=3&&jobs.size()==g.frames.size()&&
-            pendingPixels<=6u*1024*1024&&!decode_policy.scalar&&(viewer||pendingPixels>=1024*1024)&&
+        expandAll=viewer&&final&&jobs.size()>=3&&jobs.size()==g.frames.size()&&
+            pendingPixels<=6u*1024*1024&&!decode_policy.scalar&&
             std::all_of(g.frames.begin(),g.frames.end(),[&](const GifFrame& f){
                 return !f.x&&!f.y&&!f.transparent_index&&
                        f.image.width==g.width&&f.image.height==g.height;

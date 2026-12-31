@@ -179,14 +179,26 @@ void GifPlayback::present(std::size_t i){
             {
                 auto next=std::make_shared<Image>();
                 next->width=gif_.width;next->height=gif_.height;
-                next->pixels.resize(f.indices.size()*4);
+                bool painted=false;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                painted=gif_detail::append_rows(f.indices,next->pixels,gif_.width,f.palette);
+#endif
+                if(!painted)next->pixels.resize(f.indices.size()*4);
 #ifdef __APPLE__
                 if(repeated_.empty()&&next->pixels.size()<=reuseLimit){
                     spare_=std::move(expanded_);
                     spareSource_=source_;
                 }
 #endif
-                expanded_=std::move(next);source_=~std::size_t{};
+                expanded_=std::move(next);
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                if(painted){
+                    if(!repeated_.empty())repeated_[i]=expanded_;
+                    source_=index_=i;
+                    return;
+                }
+#endif
+                source_=~std::size_t{};
             }
         }
         const auto n=f.indices.size();
