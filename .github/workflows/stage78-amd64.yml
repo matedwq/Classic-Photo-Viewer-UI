@@ -1,0 +1,66 @@
+name: Stage 78 full AMD64 replay after interrupted WebP download
+on:
+  push:
+    branches: ['stage78-1.7.3']
+    paths: ['.github/workflows/stage78-amd64.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 105
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Compare all 41 former refusals, Apple PNGs and native TIFF crops
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py=python
+            loc=build/Release
+            export CL=-MP3
+          else
+            py=python3
+            loc=build
+          fi
+          for pair in stage77_raster:raster stage77_regions:regions stage48_playback:play stage42_replay:replay; do
+            printf '\nadd_executable(%s tools/%s.cpp)\ntarget_link_libraries(%s PRIVATE cpv_thumbnail_core)\n' "${pair#*:}" "${pair%:*}" "${pair#*:}" >> CMakeLists.txt
+          done
+          cmake -S . -B build -A x64 -T v143
+          cmake --build build --target raster regions play replay --config Release --parallel 4
+          "$py" tools/stage77_focus.py "$loc/raster.exe" "$loc/regions.exe" > regions.txt
+          test "$(wc -l < regions.txt)" -eq 43
+      - name: Verify every frame and five sizes on this architecture
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py=python
+            cp build/Release/{play,replay}.exe build/
+          else
+            py=python3
+          fi
+          "$py" tools/stage68_loops.py 0 1 > loops.txt
+          test "$(wc -l < loops.txt)" -eq 1864
+          ! grep -q ' ERR ' loops.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.os }}
+          path: |
+            regions.txt
+            loops.txt
+          if-no-files-found: error

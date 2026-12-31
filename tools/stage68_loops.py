@@ -1,5 +1,6 @@
 """Replay verified animations, including loop timing and five shell sizes."""
 from pathlib import Path
+import time
 import hashlib,concurrent.futures as cf,subprocess as sp,json,random,sys,threading
 root=Path('build')
 rows=[r for f in ['motion','additional']for r in map(json.loads,open('docs/stage48-'+f+'.jsonl')) if r.get('url') and r['format']in('gif','apng','webp')]
@@ -10,7 +11,16 @@ def check(i):
  r=rows[i]
  try:
   assert r['url'].startswith('https://')
-  b=sp.check_output(['curl','--proto','=https','-fsSL','--retry','5','--retry-all-errors','--retry-delay','2','--max-time','120','--max-filesize',str(r['bytes']),r['url']])
+  # Discard a partial pipe on transport failure. Never concatenate
+  # two curl attempts in the byte stream sent to the decoder.
+  for delay in (0,1,2,4,8,16,30):
+   if delay:time.sleep(delay)
+   try:
+    b=sp.check_output(['curl','--proto','=https','-fsSL','--max-time','120',
+                       '--max-filesize',str(r['bytes']),r['url']])
+    break
+   except sp.CalledProcessError:
+    if delay==30:raise
   assert len(b)==r['bytes'] and hashlib.sha256(b).hexdigest()==r['sha256'],'input digest'
   with gate:
    v=sp.check_output([root/'play'],input=b,timeout=360).split()
