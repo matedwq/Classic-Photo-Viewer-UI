@@ -47,9 +47,12 @@ static void dimensions(unsigned w, unsigned h) {
     require(w && h && w <= 65536 && h <= 65536 && uint64_t(w) * h <= 32 * 1024 * 1024);
 }
 Scene vector_page(S kind,unsigned w,unsigned h,std::string xml){
-    Scene scene{{kind,w,h}};
     auto page=std::make_shared<SvgPage>();
     page->markup=std::move(xml);
+    return vector_page(kind,w,h,std::move(page));
+}
+Scene vector_page(S kind,unsigned w,unsigned h,std::shared_ptr<SvgPage> page){
+    Scene scene{{kind,w,h}};
     scene.prepare=[page](unsigned,unsigned edge,std::shared_ptr<SvgPage>* selected){
         auto im=page->draw(edge);
         if(selected)*selected=page;

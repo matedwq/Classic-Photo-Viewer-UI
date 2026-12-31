@@ -393,7 +393,7 @@ struct Plane {
         return ((256 - v.t) * line(v.a) + v.t * line(v.b) + 32768) >> 16;
     }
 };
-// One book-local immutable library. Page-local symbols remain separate,
+// Book-local immutable libraries. Page-local symbols remain separate,
 // so adjacent pages never copy or mutate a previously decoded dictionary.
 struct Dictionary {
     struct Data {
@@ -402,13 +402,24 @@ struct Dictionary {
         size_t cost{};
     };
     std::mutex lock;
-    std::shared_ptr<const Data> recent;
+    struct Entry {std::shared_ptr<const Data> data;size_t bytes;};
+    std::vector<Entry> recent;
+    size_t retained=0;
+    std::shared_ptr<const Data> find(B bytes){
+        for(auto it=recent.begin();it!=recent.end();++it){
+            const auto src=it->data->bytes;
+            if(src.data()!=bytes.data()||src.size()!=bytes.size())continue;
+            std::rotate(it,it+1,recent.end());
+            return recent.back().data;
+        }
+        return {};
+    }
     std::shared_ptr<const Data> get(B bytes,size_t& work){
         {
             std::lock_guard guard(lock);
-            if(recent&&recent->bytes.data()==bytes.data()&&recent->bytes.size()==bytes.size()){
-                charge(work,recent->cost);
-                return recent;
+            if(auto hit=find(bytes)){
+                charge(work,hit->cost);
+                return hit;
             }
         }
         auto data=std::make_shared<Data>();
@@ -421,7 +432,13 @@ struct Dictionary {
         for(auto& symbol:data->symbols)memory+=symbol.mask.capacity();
         if(memory<=(8u<<20)){
             std::lock_guard guard(lock);
-            recent=data;
+            if(auto existing=find(bytes))return existing;
+            while(!recent.empty()&&(recent.size()>=4||retained+memory>(8u<<20))){
+                retained-=recent.front().bytes;
+                recent.erase(recent.begin());
+            }
+            recent.push_back({data,memory});
+            retained+=memory;
         }
         return data;
     }
@@ -578,6 +595,23 @@ static Scene djvu(B b) {
     std::vector<Layer> list;
     B dict;
     std::map<S,B> dictionaries;
+    std::map<S,S> includes,aliases;
+    auto component=[](B payload){
+        S id=view(payload);
+        while(!id.empty()&&(id.back()==0||id.back()=='\n'||id.back()=='\r'))id.remove_suffix(1);
+        return id.size()<=4096?id:S{};
+    };
+    auto library=[&](S name){
+        // Component IDs take precedence over optional DIRM filenames.
+        // An INCL chain is confined to this bundle, even if it cycles.
+        for(unsigned i=0;i<16&&!name.empty();++i){
+            if(auto d=dictionaries.find(name);d!=dictionaries.end())return d->second;
+            if(auto a=includes.find(name);a!=includes.end())name=a->second;
+            else if(auto alias=aliases.find(name);alias!=aliases.end())name=alias->second;
+            else break;
+        }
+        return B{};
+    };
     auto add = [&](B page) {
         Layer l;
         check(list.size() < 4096);
@@ -594,8 +628,10 @@ static Scene djvu(B b) {
                 l.palette = p;
             if (tag == "Djbz")
                 l.dict = p;
-            if (tag == "INCL" && l.dict.empty())
-                l.dict = dictionaries.contains(view(p)) ? dictionaries.at(view(p)) : dict;
+            if(tag=="INCL"&&l.dict.empty()){
+                l.dict=library(component(p));
+                if(l.dict.empty()&&dictionaries.empty())l.dict=dict;
+            }
             if (tag == "BGjp")
                 l.jpeg = p;
             if (tag == "FGjp")
@@ -650,7 +686,7 @@ static Scene djvu(B b) {
             for (U i=0;i<n;++i) {
                 auto flags=table[3*n+i];
                 auto name=field();
-                if (flags&128) field();
+                auto filename=(flags&128)?field():S{};
                 if (flags&64) field();
                 auto it=offsets.find(be(directory,3+4*i));
                 // Type 1 is a logical page. DIRM order need not match the
@@ -668,10 +704,14 @@ static Scene djvu(B b) {
                 if (it==offsets.end() || it->second.size()<4 || view(it->second.first(4))!="DJVI") continue;
                 auto page=it->second.subspan(4);
                 offsets.erase(it);
-                chunks(page,[&](S tag,B payload){ if (tag=="Djbz") dictionaries[name]=payload; });
+                if(!filename.empty()&&filename!=name)aliases.emplace(filename,name);
+                chunks(page,[&](S tag,B payload){
+                    if(tag=="Djbz")dictionaries[name]=payload;
+                    else if(tag=="INCL")includes.try_emplace(name,component(payload));
+                });
             }
         } catch (const std::runtime_error &) {
-            dictionaries.clear();
+            dictionaries.clear();includes.clear();aliases.clear();
             ordered.clear();
         }
         // An incomplete index cannot supersede intact physical pages.

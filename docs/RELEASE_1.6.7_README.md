@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.6.7
 
-Native C++23 photo viewer by **matedwq**. [Download 1.6.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.6.7) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.6.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage71-1.6.7/docs/STAGE_72.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.6.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.6.7) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.6.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage72-1.6.7/docs/STAGE_72.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -16,7 +16,9 @@ The macOS installer places ClassicPhotoViewer.app and its Quick Look extension i
 
 ## Documents and animations
 
-Use Page Up and Page Down for pages and the arrow buttons for neighbouring files. On supported pages the viewer keeps the current image visible during zoom while it renders detail from the page description. PDFs that allow reading with an empty user password support the Standard R3 and AES-256 R6 handlers. The reader can render indexed CalRGB and CalGray scans. PDF rendering supports selected embedded fonts, text opacities and stitched axial and nested radial gradients. PostScript and EPS support inline shading dictionaries. XPS paths support solid and gradient brushes, nested package dictionaries and solid opacity masks. The viewer recognises explicit Windows Cyrillic text encodings in print files and metafiles. DjVu pages can reuse a shared symbol dictionary. Drawing previews support dashed DXF hatch patterns, compound WMF polygons and EMF triangle gradients. Complex scripts, some masks and advanced print features may differ from the original.
+The print readers recognise explicit CP866, Windows and Mac Cyrillic and KOI8-R/U encodings. XPS supports named transforms, clips and gradient path masks. Drawing preview features include DXF transparency and mixed bitmap and vector content in EMF and WMF.
+
+Use Page Up and Page Down for pages and the arrow buttons for neighbouring files. On supported pages the viewer keeps the current image visible during zoom while it renders detail from the page description. PDFs that allow reading with an empty user password support the Standard R3 and AES-256 R6 handlers. The reader can render indexed CalRGB and CalGray scans. PDF rendering supports shared images, alpha and luminosity soft masks, selected embedded fonts, text opacities and stitched axial and nested radial gradients. PostScript and EPS support inline shading dictionaries. XPS paths support solid and gradient brushes, nested package dictionaries and solid opacity masks. The viewer recognises explicit Windows Cyrillic text encodings in print files and metafiles. DjVu pages can reuse a shared symbol dictionary. Drawing previews support dashed DXF hatch patterns, compound WMF polygons and EMF triangle gradients. Complex scripts, some masks and advanced print features may differ from the original.
 
 Long GIF, APNG and animated WebP files can play from compressed frames. The viewer decodes later frames on demand and preserves the last picture if a damaged frame stops playback. Individual image, file and frame-count limits still apply. On macOS a dedicated timer wakes the AppKit run loop for playback. The viewer prepares up to three upcoming frames when there is room. It suspends playback while the window is hidden. Short Lottie and TGS animations can reuse a complete loop.
 
@@ -136,7 +138,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 70 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage71-1.6.7) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+The [stage 72 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage72-1.6.7) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 

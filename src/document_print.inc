@@ -625,7 +625,7 @@ struct State {
     double ca = 1, CA = 1, charSpace = 0, wordSpace = 0, textScale = 1, rise = 0;
     U mode = 0;
     S fontKey;
-    U clipDepth = 0;
+    U clipDepth = 0, mask = 0;
     Str dash;
     U spot = 0, strokeSpot = 0;
 };
@@ -642,7 +642,47 @@ struct Paint {
     std::map<U, Bytes> tints;
     std::map<U, Bytes> gidMaps;
     std::map<U, U> stencils;
-    U gradients{};
+    U gradients{}, masks{};
+    // A PDF image may use a colour-space name local to a Form. Only
+    // share the decoded pixels for placements with the same resources.
+    std::map<std::pair<U,S>,U> images;
+    void beginMask(U id){
+        if(id)page.add("<g mask=\"url(#pdfMask"+std::to_string(id)+")\">");
+    }
+    void endMask(U id){if(id)page.add("</g>");}
+    U softMask(S params,S resources,const State& parent,U depth){
+        if(!page.detailed||depth>=8||masks>=64)return 0;
+        auto kind=fieldOf(params,"/S");
+        if(kind!="/Alpha"&&kind!="/Luminosity")return 0;
+        auto key=ref(fieldOf(params,"/G"));
+        auto it=file->objects.find(key);
+        if(!key||it==file->objects.end())return 0;
+        const auto& form=it->second;
+        if(form.stream.empty()||fieldOf(form.dict,"/Subtype")!="/Form")return 0;
+        auto box=values(array(file->get(fieldOf(form.dict,"/BBox"))));
+        if(box.size()!=4||box[0]>=box[2]||box[1]>=box[3])return 0;
+        auto transfer=file->get(fieldOf(params,"/TR"));
+        if(!transfer.empty()&&transfer!="/Identity")return 0;
+        auto mat=file->get(fieldOf(form.dict,"/Matrix"));
+        State state{};
+        state.m=parent.m;
+        if(!mat.empty())state.m=state.m*matrix(array(mat));
+        auto child=file->get(fieldOf(form.dict,"/Resources"));
+        auto data=File::data(form,budget);
+        auto id=++masks;
+        auto rect="M"+fmt(box[0])+" "+fmt(box[1])+"H"+fmt(box[2])+"V"+fmt(box[3])+"H"+fmt(box[0])+"Z";
+        // Store the mask in the coordinate system at gs, even if later
+        // marks change the CTM. An empty mask is not a page painting.
+        bool painted=page.painted;
+        auto clip=page.clip(rect,state.m,false);
+        page.add("<defs><mask id=\"pdfMask"+std::to_string(id)+"\" mask-type=\""+
+                 (kind=="/Alpha"?"alpha":"luminance")+"\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\""+
+                 fmt(page.w)+"\" height=\""+fmt(page.h)+"\">"+clip);
+        paint(view(data),child.empty()?resources:child,state,depth+1);
+        page.add("</g></mask></defs>");
+        page.painted=painted;
+        return id;
+    }
     struct Widths {
         double fallback = 1;
         std::map<U, double> entries;
@@ -748,8 +788,8 @@ struct Paint {
                 e.mac=enc=="/MacRomanEncoding" || fieldOf(enc,"/BaseEncoding")=="/MacRomanEncoding";
                 e.win=enc=="/WinAnsiEncoding" || fieldOf(enc,"/BaseEncoding")=="/WinAnsiEncoding";
                 auto baseEncoding=enc.starts_with('/')?enc:fieldOf(enc,"/BaseEncoding");
-                e.cyrillic=baseEncoding=="/WinCyrillicEncoding"||baseEncoding=="/CP1251"||
-                    baseEncoding=="/Win1251Encoding"||baseEncoding=="/Windows-1251";
+                e.cyrillic=cyrillic_encoding(file->get(baseEncoding));
+                if(enc.empty())e.cyrillic=cyrillic_encoding(fieldOf(font,"/BaseFont"),true);
                 auto d=array(file->get(fieldOf(enc,"/Differences")));
                 charge(budget,d.size());
                 U index=0;
@@ -1262,6 +1302,12 @@ struct Paint {
             paint(view(decoded), child.empty() ? res : child, st, depth + 1);
             for(U j=0;j<close;++j)page.add("</g>");
         } else if (type == "/Image") {
+            // Stencils still take the nonstroking colour at each Do.
+            const auto identity=std::pair{key,res};
+            if(auto found=images.find(identity);found!=images.end()){
+                page.placeImage(found->second,st.m*Matrix{1,0,0,-1,0,1},st.ca);
+                return;
+            }
             auto w = integer(file->get(fieldOf(obj.dict, "/Width"))), h = integer(file->get(fieldOf(obj.dict, "/Height")));
             dimensions(w, h);
             auto filter = fieldOf(obj.dict, "/Filter");
@@ -1618,7 +1664,9 @@ struct Paint {
                     } catch (const std::runtime_error &) {}
                 }
             }
-            page.image(std::move(im), st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
+            auto id=page.storeImage(std::move(im));
+            images.emplace(identity,id);
+            page.placeImage(id,st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
         }
     }
     void paint(S input, S resources, State st, U depth = 0);
@@ -1665,15 +1713,19 @@ void Paint::paint(S input, S resources, State st, U depth) {
         }
     };
     Str path;
+    SvgPage::TextRun bounds;
     double x = 0, y = 0;
     auto v = [&](size_t i) { return i <= args.size() ? num(args[args.size() - i]) : 0.; };
     auto point = [&](S code, double u, double t) {
         x = u;
         y = t;
+        if(path.empty())bounds={};
+        bounds.left=std::min(x,bounds.left);bounds.right=std::max(x,bounds.right);
+        bounds.top=std::min(y,bounds.top);bounds.bottom=std::max(y,bounds.bottom);
         path += Str(code) + fmt(x) + " " + fmt(y) + " ";
     };
     std::optional<S> fontGroup;
-    auto show = [&](S s) {
+    auto drawText = [&](S s) {
         auto text = textString(s);
         if (text.empty())
             return;
@@ -1685,13 +1737,18 @@ void Paint::paint(S input, S resources, State st, U depth) {
             // Keep a complete Unicode fallback if outline rendering failed.
         }
         if (readable.empty()) {
-            const bool cyrillic=!file&&(st.fontKey.ends_with("-CP1251")||st.fontKey.ends_with("-Win1251"));
-            for (unsigned char c:text) CharacterMap::append(readable,cyrillic?windows_cyrillic(c):c);
+            auto encoding=file?Cyrillic::none:cyrillic_encoding(st.fontKey,true);
+            for(unsigned char c:text)CharacterMap::append(readable,cyrillic_byte(encoding,c));
         }
         auto m = st.m * st.text * Matrix{st.textScale, 0, 0, -1, 0, st.rise};
         if (st.mode!=3 && st.mode!=7) page.add("<text fill=\"" + st.fill + "\" font-size=\"" + fmt(std::abs(st.font)) + "\" opacity=\"" + fmt(st.ca) +
                  "\"" + m.svg() + ">" + escaped(readable) + "</text>");
         st.text = st.text * Matrix{1, 0, 0, 1, (.55 * st.font + st.charSpace) * count * st.textScale, 0};
+    };
+    auto show=[&](S s){
+        auto mask=std::exchange(st.mask,0u);
+        beginMask(mask);drawText(s);endMask(mask);
+        st.mask=mask;
     };
     bool ps = file == nullptr;
     while (true) {
@@ -1739,6 +1796,8 @@ void Paint::paint(S input, S resources, State st, U depth) {
             charge(budget, params.size());
             st.ca = std::clamp(num(file->get(fieldOf(params, "/ca")), st.ca), 0., 1.);
             st.CA = std::clamp(num(file->get(fieldOf(params, "/CA")), st.CA), 0., 1.);
+            auto mask=fieldOf(params,"/SMask");
+            if(!mask.empty())st.mask=softMask(file->get(mask),resources,st,depth);
         } else if (page.detailed && (op == "W" || op == "W*" || op == "clip" || op == "eoclip") &&
                    path.find_first_of("LCHV") != Str::npos) {
             check(st.clipDepth < 32);
@@ -1761,8 +1820,11 @@ void Paint::paint(S input, S resources, State st, U depth) {
             st.m = st.m * Matrix{cos(a), sin(a), -sin(a), cos(a)};
         } else if (op == "concat" && !args.empty())
             st.m = st.m * matrix(array(args.back()));
-        else if (op == "sh" && file && page.detailed && !args.empty())
+        else if (op == "sh" && file && page.detailed && !args.empty()){
+            beginMask(st.mask);
             shading(args.back(),resources,st);
+            endMask(st.mask);
+        }
         else if ((op == "d" || op == "setdash") && args.size()>=2) {
             st.dash.clear();
             auto pattern=array(args[args.size()-2]);
@@ -1862,8 +1924,13 @@ void Paint::paint(S input, S resources, State st, U depth) {
                 else
                     st.text = st.text * Matrix{1, 0, 0, 1, -num(item) * st.font * st.textScale / 1000, 0};
             }
-        } else if (op == "Do" && file && !args.empty())
-            object(args.back(), resources, st, depth);
+        } else if (op == "Do" && file && !args.empty()){
+            auto child=st;
+            child.mask=0;
+            beginMask(st.mask);
+            object(args.back(), resources, child, depth);
+            endMask(st.mask);
+        }
         else if (op == "BI")
             break;
         else if (ps && (op == "arc" || op == "arcn") && args.size() >= 5) {
@@ -1902,10 +1969,27 @@ void Paint::paint(S input, S resources, State st, U depth) {
             if ((fill || stroke) && !path.empty()) {
                 if (op == "s" || op == "b" || op == "b*")
                     path += 'Z';
-                page.add("<path d=\"" + path + "\" fill=\"" + (fill ? st.fill : "none") + "\" fill-rule=\"" +
+                // The control hull contains the full cubic path. Only
+                // cull fills. Stroke joins and caps can protrude beyond it.
+                beginMask(st.mask);
+                auto tag="<path d=\"" + path + "\" fill=\"" + (fill ? st.fill : "none") + "\" fill-rule=\"" +
                          ((op.ends_with('*') || op == "eofill") ? "evenodd" : "nonzero") + "\" stroke=\"" +
                          (stroke ? st.stroke : "none") + "\" stroke-width=\"" + fmt(st.width) + "\" fill-opacity=\"" +
-                         fmt(st.ca) + "\" stroke-opacity=\"" + fmt(st.CA) + "\"" + (stroke ? st.dash : Str{}) + st.m.svg() + "/>");
+                         fmt(st.ca) + "\" stroke-opacity=\"" + fmt(st.CA) + "\"" + (stroke ? st.dash : Str{}) + st.m.svg() + "/>";
+                if(stroke||bounds.left>bounds.right)page.add(std::move(tag));
+                else{
+                    SvgPage::TextRun run;
+                    const auto& m=st.m;
+                    for(double a:{bounds.left,bounds.right})for(double b:{bounds.top,bounds.bottom}){
+                        auto u=m.a*a+m.c*b+m.e,v=m.b*a+m.d*b+m.f;
+                        auto dx=1e-7*(1+std::abs(m.a*a)+std::abs(m.c*b)+std::abs(m.e));
+                        auto dy=1e-7*(1+std::abs(m.b*a)+std::abs(m.d*b)+std::abs(m.f));
+                        run.left=std::min(run.left,u-dx);run.right=std::max(run.right,u+dx);
+                        run.top=std::min(run.top,v-dy);run.bottom=std::max(run.bottom,v+dy);
+                    }
+                    page.addText(std::move(tag),run);
+                }
+                endMask(st.mask);
                 path.clear();
             }
         }
