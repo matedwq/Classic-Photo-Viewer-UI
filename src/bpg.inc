@@ -46,7 +46,7 @@ HevcPicture bpgHeader(Cursor &r, U w, U h, U depth, U chroma) {
     pic.ctb_height = (s.height + ctb - 1) / ctb;
     return pic;
 }
-void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr) {
+void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr,bool materialize=true) {
     Cursor r{b, 4};
     U flags = r.word(1), options = r.word(1), format = flags >> 5, depth = 8 + (flags & 15), color = options >> 4;
     bool alpha = (flags & 16) || (options & 4);
@@ -89,8 +89,8 @@ void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr) {
         } else if (n.type <= 31) {
             if (!pic.slices.empty() && (options & 1) && !n.rbsp.empty() && (n.rbsp[0] & 128))
                 break;
-            check(pps[k] && (n.type == 19 || n.type == 20 || (history && n.type<=1)) && !pic.pps.tiles);
-            auto sliceHeader = parse_hevc_idr_slice(n, pic.sps.core, pic.pps,history!=nullptr);
+            check(pps[k] && (n.type == 19 || n.type == 20 || n.type==21 || (history && n.type<=1)) && !pic.pps.tiles);
+            auto sliceHeader = parse_hevc_idr_slice(n, pic.sps.core, pic.pps,history!=nullptr||n.type==21);
             U start = sliceHeader.address;
             check(start < pic.ctb_width * pic.ctb_height &&
                   (pic.slices.empty() ? start == 0 : start > pic.slices.back().first_ctb_ts));
@@ -109,6 +109,10 @@ void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr) {
     std::array<HevcPrevious,2> first;
     auto& references=history?*history:first;
     references[0].decode(layers[0]);
+    if(alpha)references[1].decode(layers[1]);
+    // Intermediate references during random access never need display
+    // conversion. Keep reconstructed colour and alpha at source precision.
+    if(!materialize)return;
     o.im=hevc_to_bgra(references[0].image,cfg,o.edge?2:4);
     if (w != o.im.width || h != o.im.height) {
         for (U y = 1; y < h; ++y)
@@ -119,7 +123,6 @@ void bpg(B b, Output &o, std::array<HevcPrevious,2>* history=nullptr) {
         o.im.height = h;
     }
     if (alpha) {
-        references[1].decode(layers[1]);
         auto &a=references[1].image.planes[0];
         for (U y = 0; y < h; ++y)
             for (U x = 0; x < w; ++x) {
@@ -178,6 +181,7 @@ Scene bpgSequence(B b) {
         unsigned started{},periods=1;
         bool predicted=false;
         unsigned nonReference{};
+        std::array<unsigned,2> types{255,255};
     };
     auto frames = std::make_shared<std::vector<Picture>>();
     std::array<B, 2> pps{};
@@ -225,7 +229,7 @@ Scene bpgSequence(B b) {
             pps[layer] = nal;
         if (type > 31)
             continue;
-        if ((type != 19 && type != 20 && type>1) || nal.size() < 3 || pps[layer].empty())
+        if ((type != 19 && type != 20 && type != 21 && type>1) || nal.size() < 3 || pps[layer].empty())
             return poster;
         U bit = 1u << layer;
         if (nal[2] & 128) {
@@ -245,6 +249,11 @@ Scene bpgSequence(B b) {
         }
         if (frames->empty() || !(frames->back().started & bit))
             return poster;
+        // CRA is a clean random access point for the supported low-delay
+        // stream. Leading pictures and mixed NAL types are not accepted.
+        auto& previousType=frames->back().types[layer];
+        if(previousType!=255 && previousType!=type)return poster;
+        previousType=type;
         // TRAIL_N may predict from the preceding reference just like
         // TRAIL_R, but cannot itself seed another predictive access unit.
         if(type<=1){
@@ -269,14 +278,14 @@ Scene bpgSequence(B b) {
     }
     scene.delay=[delays=std::move(delays)](unsigned i){return delays.at(i);};
     // References contain filtered samples before colour conversion,
-    // display cropping or alpha compositing. Seeking restarts at an IDR.
+    // display cropping or alpha compositing. Seeking restarts at the nearest IDR or CRA.
     struct Chain {
         std::array<HevcPrevious,2> layers;
         std::vector<byte> packet;
         unsigned next{};
     };
     auto ref=std::make_shared<Chain>();
-    auto decode=[b,dims,sps](const Picture& pic,Chain& state) {
+    auto decode=[b,dims,sps](const Picture& pic,Chain& state,bool materialize) {
 
         size_t capacity=dims+1+sps.size()+pic.pps[0].size()+pic.pps[1].size()+6;
         for(auto nal:pic.slices)capacity+=nal.size()+3;
@@ -302,7 +311,7 @@ Scene bpgSequence(B b) {
         for (auto nal : pic.slices)
             push(nal);
         Output out{{},{},true,0};
-        bpg(file,out,&state.layers);
+        bpg(file,out,&state.layers,materialize);
         if(file.capacity()>(2u<<20))std::vector<byte>().swap(file);
         return std::move(out.im);
     };
@@ -317,7 +326,7 @@ Scene bpgSequence(B b) {
         Image im;
         try{
             do{
-                im=decode(frames->at(state.next),state);
+                im=decode(frames->at(state.next),state,state.next==i);
             }while(++state.next<=i);
         }catch(...){
             state={};

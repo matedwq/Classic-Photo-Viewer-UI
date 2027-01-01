@@ -238,7 +238,7 @@ struct Movie {
                     if(f.id==1)name=key(f.message());
                     if(f.id==2)bytes=f.message();
                 }
-                if(zip&&bytes.size()<=512)asset(*zip,name,Str(text(bytes)));
+                if(zip&&bytes.size()<=1024&&package_path(text(bytes)))asset(*zip,name,Str(text(bytes)));
                 else resource(name,bytes);
             }else if(field.id==4){
                 require(sprites.size()<4096);
@@ -255,9 +255,18 @@ struct Movie {
         }
     }
     void asset(layers::Archive& zip,const Str& name,const Str& file){
-        require(file.size()<=1024&&name.size()<=1024);
-        for(auto ext:{"",".png",".jpg",".webp"}){
-            auto item=file+ext;
+        require(name.size()<=1024);
+        if(file.starts_with("data:image/")){
+            require(images.size()<2048&&file.size()<=8u<<20);
+            charge(file.size());
+            unsigned id=unsigned(assets.encoded.size());
+            images[name]=id;
+            assets.encoded.emplace(id,file);
+            return;
+        }
+        if(!package_path(file))return;
+        for(auto dir:{"","images/"})for(auto ext:{"",".png",".jpg",".jpeg",".webp"}){
+            auto item=dir+file+ext;
             if(zip.entries.contains(item)){
                 resource(name,zip.get(item,16u<<20));return;
             }

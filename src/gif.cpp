@@ -103,11 +103,17 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
             if(std::max(i,j)<next&&(i^clear)>1&&(j^clear)>1){
                 const auto a=i<clear?Phrase{0,1}:phrases[i];
                 const auto b=j<clear?Phrase{0,1}:phrases[j];
-                if(std::max(a.length,b.length)<=16){
+                const auto length=std::max(a.length,b.length);
+                if(length<=16||(length<=32&&expected-written>=64)){
+                    // Longer phrases from flat areas can share the same
+                    // bit window. Both source phrases are already complete.
                     const auto first=i<clear?vdupq_n_u8(std::uint8_t(i)):vld1q_u8(out.data()+a.offset);
                     const auto second=j<clear?vdupq_n_u8(std::uint8_t(j)):vld1q_u8(out.data()+b.offset);
-                    vst1q_u8(out.data()+written,first);
-                    vst1q_u8(out.data()+written+a.length,second);
+                    auto* dst=out.data()+written;
+                    if(a.length>16)vst1q_u8(dst+16,vld1q_u8(out.data()+a.offset+16));
+                    vst1q_u8(dst,first);
+                    vst1q_u8(dst+a.length,second);
+                    if(b.length>16)vst1q_u8(dst+a.length+16,vld1q_u8(out.data()+b.offset+16));
                     phrases[next++]={previous.offset,previous.length+1};
                     phrases[next++]={unsigned(written),a.length+1};
                     previous={unsigned(written)+a.length,b.length};

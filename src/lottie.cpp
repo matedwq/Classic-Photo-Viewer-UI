@@ -161,6 +161,18 @@ Str image_uri(B data) {
     }
     return out;
 }
+// Only exact members of the current in-memory package are eligible.
+bool package_path(S path) {
+    if(path.empty() || path.size()>1024 || path.find_first_of("\\:?#")!=S::npos ||
+       path.find('\0')!=S::npos)return false;
+    for(;;){
+        auto slash=path.find('/');
+        auto part=path.substr(0,slash);
+        if(part.empty()||part=="."||part=="..")return false;
+        if(slash==S::npos)return true;
+        path.remove_prefix(slash+1);
+    }
+}
 Value unpack(B b, unsigned& plays) {
     require(b.size() >= 22);
     auto pos = text(b).rfind("PK\5\6");
@@ -211,13 +223,16 @@ Value unpack(B b, unsigned& plays) {
     if (root.fields.contains("assets"))
         for (auto &asset : root.fields.at("assets").list) {
             auto &filename = asset["p"].str;
-            if (filename.empty() || filename.size() > 512 || filename.find_first_of("/\\:") != Str::npos)
-                continue;
-            Str path = (index.contains("i/" + filename) ? "i/" : "images/") + filename;
-            if (index.contains(path)) {
+            if(!package_path(filename))continue;
+            auto& dir=asset["u"].str;
+            if(dir.size()>1024)continue;
+            for(const auto& prefix:{dir, Str("i/"), Str("images/"), Str()}){
+                auto path=prefix+filename;
+                if(!package_path(path)||!index.contains(path))continue;
                 auto data = read(path, available);
                 available -= unsigned(data.size());
                 asset.fields.at("p").str = image_uri(data);
+                break;
             }
         }
     return root;
@@ -587,6 +602,23 @@ struct Renderer {
                         "' flood-color='"+hex(c.get(),c.get(1),c.get(2))+"' flood-opacity='"+
                         num(std::clamp(param(1).get()/255.,0.,1.))+"' stdDeviation='"+
                         num(std::clamp(param(4).get()*.5,0.,64.))+"'/>";
+                }else if(effect["ty"].n==23||effect["mn"].str=="ADBE Tritone"){
+                    const auto high=param(0),mid=param(1),low=param(2);
+                    const double blend=std::clamp(param(3).get()/100.,0.,1.);
+                    if(blend==1)continue;
+                    const Str original="tritone"+num(primitives);
+                    if(blend>0){
+                        filters+="<feColorMatrix type='saturate' values='1' result='"+original+"'/>";
+                        primitives+=2;
+                    }
+                    filters+="<feColorMatrix type='saturate' values='0'/><feComponentTransfer>";
+                    for(unsigned k=0;k<3;++k)
+                        filters+=Str("<feFunc")+"RGB"[k]+" type='table' tableValues='"+num(low.get(k))+
+                            " "+num(mid.get(k))+" "+num(high.get(k))+"'/>";
+                    filters+="</feComponentTransfer>";
+                    if(blend>0)filters+="<feComposite in2='"+original+"' operator='arithmetic' k2='"+
+                        num(1-blend)+"' k3='"+num(blend)+"'/>";
+                    ++primitives;
                 }else if(effect["ty"].n==20||effect["mn"].str=="ADBE Tint"){
                     // Map Rec.709 luminance to the two selected colours.
                     // The effect amount interpolates with the input RGB.

@@ -457,6 +457,8 @@ struct Style {
     S fontWeight,fontStyle,fontFamily,anchor,markerStart,markerEnd,markerMid;
     double fontSize=16,tracking=0,wordGap=0,baselineShift=0;
     S baselineMode,textCase,decoration;
+    double stretch=1;
+    bool smallCaps=false;
     S nodeId,classes;
     bool even = false, hidden = false, normalized = false, undisplayed = false;
     std::optional<Color> contextStroke,contextFill;
@@ -482,6 +484,15 @@ struct Style {
             if(val.ends_with("em")||val.ends_with("ex"))return length(val)*fontSize/16;
             return length(val);
         };
+        if(auto width=a.get("font-stretch");!width.empty()&&width!="inherit"){
+            static constexpr S names[]={"ultra-condensed","extra-condensed","condensed","semi-condensed",
+                "normal","semi-expanded","expanded","extra-expanded","ultra-expanded"};
+            constexpr double values[]={.5,.625,.75,.875,1,1.125,1.25,1.5,2};
+            if(width.ends_with("%"))stretch=std::clamp(Gradient::fraction(width),.01,10.);
+            else for(unsigned i=0;i<9;++i)if(width==names[i])stretch=values[i];
+        }
+        auto caps=a.get("font-variant-caps",a.get("font-variant"));
+        if(!caps.empty()&&caps!="inherit")smallCaps=caps=="small-caps";
         tracking=distance(a.get("letter-spacing"),tracking);
         wordGap=distance(a.get("word-spacing"),wordGap);
         baselineMode=a.get("alignment-baseline",a.get("dominant-baseline",baselineMode));
@@ -1099,6 +1110,22 @@ bool motion_tag(S tag){
     return tag=="animate"||tag=="animateTransform"||tag=="animateMotion"||tag=="animateColor"||tag=="set";
 }
 bool container_tag(S tag){return tag=="g"||tag=="svg"||tag=="a";}
+// Motion paths are fragment references into the current XML document.
+// Parse the same content when indexing group motion and visiting its tag.
+S motionBody(S& input,S kind){
+    trim(input);
+    S ref;
+    if(kind=="animateMotion"&&take(input,"<mpath")){
+        bool leaf{};
+        auto path=attributes(input,leaf);
+        ref=path.get("href",path.get("xlink:href"));
+        need(ref.starts_with("#"));
+        trim(input);
+        if(!leaf){need(take(input,"</mpath>"));trim(input);}
+    }
+    need(take(input,"</")&&name(input)==kind&&take(input,">"));
+    return ref;
+}
 struct Definitions {
     std::map<S, S> nodes;
     struct Cue{S begin,dur,repeat;};
@@ -1250,7 +1277,11 @@ void composite(std::span<Byte> dst,std::span<const Byte> src,double opacity=1.) 
 }
 S local_effect(Canvas &canvas,const Definitions &defs,S ref,S tag,Attributes &a){
     need(take(ref,"url(") && ref.ends_with(")"));
-    auto xml=defs.find(clean(ref.substr(0,ref.size()-1)));
+    auto id=clean(ref.substr(0,ref.size()-1));
+    if(id.size()>1&&(id.front()==39||id.front()==34)&&id.back()==id.front())
+        id=id.substr(1,id.size()-2);
+    need(id.starts_with("#"));
+    auto xml=defs.find(id);
     canvas.charge(xml.size());
     need(take(xml,"<") && name(xml)==tag);
     bool leaf=false;
@@ -1415,7 +1446,62 @@ void blur_axis(Surface &pixels,unsigned w,Region area,bool vertical,double sigma
         }
     }
 }
+// CSS filter functions operate on the previous result in declaration order.
+// Blur uses the same alpha-aware passes as the SVG filter primitive.
+void css_filters(Canvas &canvas,S ref,Matrix m){
+    auto& im=canvas.im;
+    auto& p=im.pixels;
+    need(p.size()<=64u*1024*1024);
+    for(unsigned n=0;!ref.empty();++n){
+        need(n<16);
+        auto op=clean(until(ref,"("));
+        auto arg=clean(until(ref,")"));
+        trim(ref);
+        if(op=="blur"){
+            const auto r=length(arg,0);
+            need(r>=0);
+            Region all{0,0,int(im.width),int(im.height)};
+            canvas.charge(6ull*all.w*all.h);
+            blur_axis(p,im.width,all,false,r*std::hypot(m.a,m.c));
+            blur_axis(p,im.width,all,true,r*std::hypot(m.b,m.d));
+            continue;
+        }
+        double v=arg.empty()?1:number(arg);
+        if(take(arg,"%"))v*=.01;
+        need(v>=0&&arg.empty());
+        canvas.charge(p.size()/4);
+        auto rounded=[](double c){return Byte(std::clamp(c,0.,255.)+.5);};
+        if(op=="grayscale"||op=="saturate"||op=="sepia"){
+            if(op!="saturate")v=std::min(1.,v);
+            for(size_t j=0;j<p.size();j+=4){
+                double b=p[j],g=p[j+1],r=p[j+2];
+                if(op=="sepia"){
+                    p[j]=rounded(b+v*(.272*r+.534*g+.131*b-b));
+                    p[j+1]=rounded(g+v*(.349*r+.686*g+.168*b-g));
+                    p[j+2]=rounded(r+v*(.393*r+.769*g+.189*b-r));
+                }else{
+                    const double y=.2126*r+.7152*g+.0722*b;
+                    const double a=op=="grayscale"?v:1-v;
+                    for(unsigned k=0;k<3;++k)p[j+k]=rounded(p[j+k]+a*(y-p[j+k]));
+                }
+            }
+            continue;
+        }
+        const bool alpha=op=="opacity";
+        need(alpha||op=="invert"||op=="brightness"||op=="contrast");
+        if(alpha||op=="invert")v=std::min(v,1.);
+        double mul=op=="invert"?1-2*v:v;
+        double bias=op=="invert"?255*v:op=="contrast"?127.5*(1-v):0;
+        std::array<Byte,256> lut{};
+        for(unsigned i=0;i<256;++i)lut[i]=rounded(i*mul+bias);
+        for(size_t j=0;j<p.size();j+=4){
+            if(alpha)p[j+3]=lut[p[j+3]];
+            else for(unsigned k=0;k<3;++k)p[j+k]=lut[p[j+k]];
+        }
+    }
+}
 void filter_layer(Canvas &canvas,const Definitions &defs,S ref,Matrix m,const Surface& background,bool lottie) {
+    if(!ref.starts_with("url("))return css_filters(canvas,ref,m);
     Attributes root;
     auto xml=local_effect(canvas,defs,ref,"filter",root);
     Image &im=canvas.im;
@@ -1853,7 +1939,7 @@ struct Effect {
     Surface background,subject;
     Matrix matrix;
     double opacity{};
-    bool alpha{},inverse{};
+    bool alpha{},inverse{},linear{};
     unsigned maskOpacity=255;
     std::optional<Painted> parent;
     Attributes maskRegion;
@@ -2186,7 +2272,7 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
     double size=style.fontSize,x=pen+a.value("dx"),y=baseline+a.value("dy");
     need(size>=0&&size<=4096&&str.size()<=8192);
     auto anchor=style.anchor;
-    double dx=size/10,dy=size/9;
+    double dx=size/10*style.stretch,dy=size/9;
     bool heavy=style.fontWeight=="bold"||style.fontWeight=="700"||style.fontWeight=="800"||style.fontWeight=="900";
     bool italic=style.fontStyle=="italic"||style.fontStyle=="oblique";
     const TextMetrics metrics(str);
@@ -2215,7 +2301,7 @@ double lettering(Geometry& g,S str,const Attributes& a,const Style& style,double
         if(style.textCase=="uppercase")lower=false;
         if(style.textCase=="lowercase"&&((ch>='A'&&ch<='Z')||(ch>=1040&&ch<=1071)||ch==1025))lower=true;
         if(bits)for(unsigned row=0;row<7;++row){
-            double h=lower?dy*.8:dy;
+            double h=lower?dy*(style.smallCaps?.86:.8):dy;
             const auto &ink=runs[bits[row]];
             for(unsigned i=0;i<ink.n;++i){
                 double u=x+ink.start[i]*dx+(italic?(7-row)*h*.18:0),v=y-(7-row)*h;
@@ -2264,7 +2350,7 @@ void text_on_path(Canvas &canvas,const Definitions& defs,S text,const Attributes
         }
         need(!level);text=plain;
     }
-    auto advance=run.fontSize*(run.fontFamily=="monospace"?.625:.6)+run.tracking;
+    auto advance=run.fontSize*run.stretch*(run.fontFamily=="monospace"?.625:.6)+run.tracking;
     const TextMetrics metrics(text);
     offset-=(run.anchor=="middle"?.5:run.anchor=="end"?1.:0.)*(metrics.count*advance+metrics.spaces*run.wordGap);
     run.anchor={};
@@ -2366,6 +2452,40 @@ void cascade(Attributes &a,S tag,S css,S parent={},const Style* inherited=nullpt
                 continue;
             }
             unsigned ancestor=0;
+            // Attribute selectors match only attributes of the current
+            // element. No URL lookup, namespace expansion or code execution.
+            bool selected=true;
+            while(sel.ends_with("]")){
+                const auto at=sel.rfind('[');
+                if(at==S::npos){selected=false;break;}
+                need(++checked<=512);
+                auto expr=clean(sel.substr(at+1,sel.size()-at-2));
+                auto eq=expr.find('=');
+                auto key=clean(expr.substr(0,eq));
+                char op=0;
+                if(eq!=S::npos&&!key.empty()&&S("~^$*|").find(key.back())!=S::npos){
+                    op=key.back();key=clean(key.substr(0,key.size()-1));
+                }
+                auto value=a.get(key);
+                if(key.empty()||!value.data()){selected=false;break;}
+                if(eq!=S::npos){
+                    auto token=clean(expr.substr(eq+1));
+                    if(token.size()>=2&&(token.front()=='"'||token.front()==39)&&token.back()==token.front())
+                        token=token.substr(1,token.size()-2);
+                    if(!op)selected=value==token;
+                    else if(token.empty())selected=false;
+                    else if(op=='~')selected=hasClass(value,token);
+                    else if(op=='^')selected=value.starts_with(token);
+                    else if(op=='$')selected=value.ends_with(token);
+                    else if(op=='*')selected=value.find(token)!=S::npos;
+                    else selected=value==token||(value.starts_with(token)&&value[token.size()]=='-');
+                    if(!selected)break;
+                }
+                ancestor+=64;
+                sel=sel.substr(0,at);
+                if(sel.empty())sel="*";
+            }
+            if(!selected)continue;
             auto cut=sel.find_last_of(" >");
             if(cut!=S::npos&&inherited){
                 auto prefix=clean(sel.substr(0,cut));
@@ -2374,7 +2494,7 @@ void cascade(Attributes &a,S tag,S css,S parent={},const Style* inherited=nullpt
                 auto name=prefix.substr(0,prefix.find_first_of(".#"));
                 if(!name.empty() && name!="*" && name!=parent)continue;
                 prefix.remove_prefix(name.size());
-                ancestor=name.empty()||name=="*"?0:1;
+                ancestor+=name.empty()||name=="*"?0:1;
                 bool match=true;
                 while(!prefix.empty()){
                     bool id=prefix.front()=='#';
@@ -2640,7 +2760,7 @@ struct Timeline {
             auto kind=name(input);
             bool empty=false;
             auto anim=attributes(input,empty);
-            if(!empty){trim(input);need(take(input,"</") && name(input)==kind && take(input,">"));}
+            auto motionRef=empty?S{}:motionBody(input,kind);
             auto begin=anim.get("begin","0s");
             auto when=startTime(begin,defs);
             if(!when)continue;
@@ -2781,7 +2901,28 @@ struct Timeline {
             }else if(kind=="animateMotion"){
                 hold(false);
                 Geometry route{{},{},vertices};
-                route.path(anim.get("path"));
+                auto path=anim.get("path");
+                if(!motionRef.empty()){
+                    S target=defs.find(motionRef);
+                    need(take(target,"<")&&name(target)=="path");
+                    bool leaf{};
+                    auto shape=attributes(target,leaf);
+                    route.matrix.transform(shape.get("transform"));
+                    path=shape.get("d");
+                }
+                route.path(path);
+                if(auto keys=anim.get("keyPoints");!keys.empty()){
+                    std::vector<double> points;
+                    for(;;){
+                        const double v=number(keys);
+                        need(v>=0&&v<=1&&points.size()<256);
+                        points.push_back(v);
+                        if(keys.empty())break;
+                        need(take(keys,";"));
+                    }
+                    auto [segment,f]=interval(points.size());
+                    phase=std::lerp(points[segment],points[segment+1],f);
+                }
                 need(route.paths.size()==1&&!route.paths.front().empty());
                 const auto& line=route.paths.front();
                 double total=0;
@@ -2925,6 +3066,7 @@ bool has_svg_signature(std::span<const std::uint8_t> bytes) noexcept {
 }
 ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge, std::uint64_t elapsed, bool* animated,SvgAssets* assets,const SvgViewport* region) {
     Timeline timeline{double(elapsed),{},false};
+    std::string joinedStyles;
     need(bytes.size() <= 8 * 1024 * 1024);
     std::vector<Byte> xml;
     if(bytes.size()>=2&&bytes[0]==31&&bytes[1]==139){
@@ -2999,6 +3141,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             if(mode.empty()||mode=="match-source")mode=attr.get("mask-type","luminance");
             need(mode=="alpha"||mode=="luminance");
             fx->alpha=mode=="alpha";
+            fx->linear=!fx->alpha&&attr.get("color-interpolation")=="linearRGB";
             fx->inverse=assets&&assets->lottie&&attr.get("data-invert")=="1";
             fx->bounds=Region::bounds(im);
             fx->maskRegion=attr;
@@ -3031,6 +3174,17 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             for(size_t i=0;i<bytes;i+=4){
                 auto q=im.pixels.data()+i;
                 unsigned l=fx->alpha?255:(54*q[2]+183*q[1]+19*q[0]+128)/256;
+                if(fx->linear){
+                    static const auto linear=[]{
+                        std::array<double,256> lut{};
+                        for(size_t j=0;j<lut.size();++j){
+                            double v=j/255.;
+                            lut[j]=255*(v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4));
+                        }
+                        return lut;
+                    }();
+                    l=unsigned(.2126*linear[q[2]]+.7152*linear[q[1]]+.0722*linear[q[0]]+.5);
+                }
                 auto &a=fx->subject[i+3];
                 const unsigned coverage=(l*q[3]*fx->maskOpacity+127)/255;
                 a=Byte((a*(fx->inverse?65025-coverage:coverage)+32512)/65025);
@@ -3086,7 +3240,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         Attributes a=attributes(input,leaf);
         if(motion_tag(tag)&&!stack.empty()&&container_tag(stack.back().tag)){
             // Already evaluated from the container's indexed child list.
-            if(!leaf){trim(input);need(take(input,"</")&&name(input)==tag&&take(input,">"));}
+            if(!leaf)motionBody(input,tag);
             continue;
         }
         if(tag=="inkscape:grid"||tag=="sodipodi:guide"||tag=="inkscape:perspective"){
@@ -3127,12 +3281,22 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         }
         if(tag=="style"){
             need(!stack.empty()&&!leaf);
-            timeline.css=clean(until(input,"</style>"));
-            if (take(timeline.css, "<![CDATA[")) {
-                need(timeline.css.ends_with("]]>"));
-                timeline.css.remove_suffix(3);
+            auto sheet=clean(until(input,"</style>"));
+            if(take(sheet,"<![CDATA[")){
+                need(sheet.ends_with("]]>"));
+                sheet.remove_suffix(3);
             }
-            need(timeline.css.size() <= 32768);
+            need(sheet.size()<=32768);
+            if(timeline.css.empty())timeline.css=sheet;
+            else if(!sheet.empty()){
+                // Styles borrow declaration views. Never relocate earlier
+                // declarations when a later style element is encountered.
+                need(timeline.css.size()+1+sheet.size()<=32768);
+                if(joinedStyles.empty()){joinedStyles.reserve(32768);joinedStyles=timeline.css;}
+                joinedStyles+='\n';
+                joinedStyles+=sheet;
+                timeline.css=joinedStyles;
+            }
             if(timeline.css.find("background-color")!=S::npos || timeline.css.find("--")!=S::npos){
                 auto rule=rootSelector;
                 cascade(rule,"svg",timeline.css);
@@ -3142,6 +3306,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             }
             for (auto refs = timeline.css; refs.find("url(") != S::npos;) {
                 until(refs, "url(");
+                trim(refs);
+                if(!refs.empty()&&(refs.front()==39||refs.front()==34))refs.remove_prefix(1);
                 need(refs.starts_with("#"));
             }
             continue;
@@ -3304,7 +3470,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             clip(canvas, style, ref, defs, vertices, assets && assets->document);
         std::unique_ptr<Effect> effect;
         auto filter=a.get("filter","none"), mask=a.get("mask-image",a.get("mask","none"));
-        if(mask.starts_with("url(#")){
+        if(mask.starts_with("url(")){
             auto close=mask.find(')');
             if(close!=S::npos){
                 auto mode=clean(mask.substr(close+1));

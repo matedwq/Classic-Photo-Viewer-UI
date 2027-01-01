@@ -390,9 +390,18 @@ void read(B file, Output &o, Scene *movie = nullptr) {
     int invisibleMode = progressive && skip && lim[3].low == 0 ? d.uniform(2) : 0;
     const size_t area = size_t(w) * h;
     std::array<Tree, 5> trees;
+    // A scanline duplicate has no entropy and cannot introduce a new
+    // predictor value. Map each logical frame to its original slot. The
+    // progressive stream has independent seed samples, so keep those slots.
+    std::vector<size_t> baseOf(frames);
+    size_t words=0;
+    for(U f=0;f<frames;++f){
+        if(!progressive&&f&&duplicate[f]>=0)baseOf[f]=baseOf[unsigned(duplicate[f])];
+        else {baseOf[f]=words;words+=area;}
+    }
     std::array<std::vector<int>, 5> planes;
     for (U c = 0; c < count; ++c)
-        planes[c].assign(area * frames, lim[c].low);
+        planes[c].assign(words, lim[c].low);
     auto readTrees = [&] {
         for (U c = 0; c < count; ++c) {
             auto delta = [&](U k) {
@@ -436,7 +445,8 @@ void read(B file, Output &o, Scene *movie = nullptr) {
         size_t up = size_t(w) * dy;
         for (U y = progressive && !vertical ? dy : 0; y < h; y += dy * (1 + (progressive && !vertical)))
             for (U f = 0; f < frames; ++f) {
-                size_t base = f * area + y * w;
+                if(!progressive&&f&&duplicate[f]>=0)continue;
+                size_t base = baseOf[f] + y * w;
                 U start = 0, stop = w;
                 if (f && !changed.empty()) {
                     auto span = changed[f * h + y];
@@ -455,13 +465,13 @@ void read(B file, Output &o, Scene *movie = nullptr) {
                     if (!invisible) {
                         if (x < start || x >= stop) {
                             if (c != 4)
-                                p[i] = p[i - area];
+                                p[i] = p[baseOf[f-1]+size_t(y)*w+x];
                             continue;
                         }
                         if (count == 5 && c < 4 && planes[4][i]) {
                             U distance = U(planes[4][i]);
                             check(distance <= f);
-                            p[i] = p[i - area * distance];
+                            p[i] = p[baseOf[f-distance]+size_t(y)*w+x];
                             continue;
                         }
                     }
@@ -623,6 +633,9 @@ void read(B file, Output &o, Scene *movie = nullptr) {
     auto feed = [&](byte v) { crc = (crc >> 8) ^ lut[(crc ^ v) & 255]; };
     // Keep only the first frame for thumbnail conversion. Reuse
     // the consumed predictor planes for the planar checksum pass.
+    // FrameLookback is consumed before conversion. Its plane can be
+    // returned before allocating the first display surface.
+    std::vector<int>().swap(planes[4]);
     std::vector<Image> images;
     std::vector<unsigned> index;
     if (movie){
@@ -637,7 +650,7 @@ void read(B file, Output &o, Scene *movie = nullptr) {
             continue;
         }
         if(movie)index.push_back(unsigned(images.size()));
-        const auto base = size_t(f) * w * h;
+        const auto base = baseOf[f];
         Output temp{o.info, {}, true, o.edge};
         auto &out = f ? temp : o;
         OpaqueRows rows(out);

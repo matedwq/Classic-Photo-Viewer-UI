@@ -238,14 +238,28 @@ static Image jng(B b, unsigned edge) {
     require(out.width == (w + d - 1) / d && out.height == (height + d - 1) / d);
     if (alpha) {
         Image a;
-        if (h[13] == 8)
-            a = decode_jpeg(mask);
+        if (h[13] == 8){
+            require(h[12]==8);
+            a=decode_jng_jpeg(mask,1,w,height,1,8);
+        }
         else {
             V png(pngMagic.begin(), pngMagic.end()), ih(h.begin(), h.begin() + 8);
             ih.insert(ih.end(), {h[12], 0, 0, h[14], h[15]});
             chunk(png, "IHDR", ih);
             chunk(png, "IDAT", mask);
             chunk(png, "IEND", {});
+            // Non-interlaced alpha can be written directly to the colour
+            // surface. Keep PNG's full precision until rounding the sample.
+            if(!h[15]){
+                unsigned y=0;
+                png_rows(png,[&](B row){
+                    require(y<height&&row.size()==size_t(w)*4);
+                    auto* dst=out.pixels.data()+size_t(y++)*w*4;
+                    for(unsigned x=0;x<w;++x)dst[4*x+3]=row[4*x];
+                });
+                require(y==height);
+                return out;
+            }
             a = decode_png(png);
         }
         require(a.width == w && a.height == height);
@@ -319,13 +333,17 @@ static Scene mng(B b, bool single) {
         hz = be(header.data, 8);
         dimensions(w, h);
     }
-    struct Object {
-        ObjectClip clip;
-        int x{},y{};
-        bool hidden{},concrete{},jpeg{},simple{};
+    struct Buffer {
+        bool jpeg{},simple{};
         unsigned w{},h{};
         B stream{};
         Revision revision{};
+    };
+    struct Object {
+        ObjectClip clip;
+        int x{},y{};
+        bool hidden{},concrete{};
+        std::shared_ptr<Buffer> buffer;
     };
     Object blank{{0,int(w),0,int(h)}};
     std::map<unsigned,Object> objects;
@@ -351,6 +369,7 @@ static Scene mng(B b, bool single) {
     // object positions, frame boundaries and the fractional timer intact.
     uint64_t revisited=0;
     std::vector<Frame> frames;
+    const Buffer emptyBuffer{};
     auto emit=[&](const Object& obj){
         require(frames.size()<4096);
         const bool group=mode==2||mode==4;
@@ -368,8 +387,11 @@ static Scene mng(B b, bool single) {
             ms=frames.back().delay;
             ends.back()=unsigned(frames.size());
         }
-        frames.push_back({obj.stream,ms,obj.jpeg,obj.x,obj.y,
-                          mode==3||(mode==4&&firstLayer),background,obj.clip,obj.revision});
+        // Snapshot the revision, not the shared mutable buffer. A future
+        // change via a partial clone must not alter a past frame on seek.
+        const auto& data=obj.buffer?*obj.buffer:emptyBuffer;
+        frames.push_back({data.stream,ms,data.jpeg,obj.x,obj.y,
+                          mode==3||(mode==4&&firstLayer),background,obj.clip,data.revision});
         firstLayer=false;
     };
     bool end = false;
@@ -429,13 +451,42 @@ static Scene mng(B b, bool single) {
             if(p.empty())objects.clear();
             for(size_t pos=0;pos<p.size();pos+=2)objects.erase(id(p,pos));
             if(!objects.contains(object))object=0;
+        } else if(!single && c.tag=="CLON"){
+            require((p.size()>=4&&p.size()<=7)||p.size()==16);
+            const auto parent=id(p,0),key=id(p,2);
+            const unsigned kind=p.size()>=5?p[4]:0;
+            require(parent&&key&&kind<=2&&objects.contains(parent)&&!objects.contains(key));
+            auto clone=objects.at(parent);
+            if(!kind&&clone.buffer)clone.buffer=std::make_shared<Buffer>(*clone.buffer);
+            if(p.size()>=6){require(p[5]<=1);clone.hidden=p[5]!=0;}
+            if(p.size()>=7){
+                require(p[6]<=1&&(!kind||!p[6]));
+                if(p[6])clone.concrete=false;
+            }
+            if(p.size()==16){
+                require(p[7]<=1);
+                auto locate=[&](unsigned offset,int old){
+                    auto v=int64_t(int32_t(be(p,offset)))+(p[7]?old:0);
+                    require(v>=-65536&&v<=65536);
+                    return int(v);
+                };
+                clone.x=locate(8,clone.x);
+                clone.y=locate(12,clone.y);
+            }
+            if(kind==2){
+                objects.erase(parent);
+                if(object==parent)object=key;
+            }
+            require(objects.size()<4096);
+            objects.emplace(key,clone);
+            if(clone.buffer&&!clone.hidden)emit(clone);
         } else if(!single && c.tag=="SHOW"){
             require(p.empty()||p.size()==2||p.size()==4||p.size()==5);
             unsigned a=p.empty()?1:id(p,0),z=p.empty()?65535:p.size()==2?a:id(p,2);
             unsigned show=p.empty()?2:p.size()==5?p[4]:0;
             require(a&&z&&show<=7);
             std::vector<Object*> targets;
-            range(a,z,[&](Object& obj){if(!obj.stream.empty())targets.push_back(&obj);});
+            range(a,z,[&](Object& obj){if(obj.buffer)targets.push_back(&obj);});
             if(a>z)std::reverse(targets.begin(),targets.end());
             if(show>=6&&!targets.empty()){
                 auto cur=std::find_if(targets.begin(),targets.end(),[](auto ob){return !ob->hidden;});
@@ -450,11 +501,17 @@ static Scene mng(B b, bool single) {
                 if(!(show&1)&&!ob->hidden){emit(*ob);displayed=true;}
             }
             if(!(show&1)&&!displayed)emit(blank);
-        } else if(!single && c.tag=="DHDR" && p.size()>=4 && p[2]==1 && p[3]<=7 &&
-                  objects.contains(id(p,0)) && objects.at(id(p,0)).simple){
+        } else if(!single && c.tag=="DHDR" && p.size()>=4 && p[2]<=1 && p[3]<=7 &&
+                  objects.contains(id(p,0)) && objects.at(id(p,0)).buffer && objects.at(id(p,0)).buffer->simple){
             const auto key=id(p,0),op=unsigned(p[3]);
             auto& obj=objects.at(key);
             require(key&&obj.concrete&&p.size()==(op==7?4u:op?20u:12u));
+            auto& buffer=*obj.buffer;
+            // An explicit IPNG chooses the inherited PNG parameters even
+            // when the DHDR image type is zero. It is not part of IDAT.
+            if(rest.size()>=12&&text(rest.subspan(4,4))=="IPNG"){
+                require(++count<=65536&&take(rest).data.empty());
+            }else require(p[2]==1);
             auto body=rest;
             bool data=false;
             for(;;){
@@ -468,17 +525,17 @@ static Scene mng(B b, bool single) {
             if(data){
                 unsigned dw=be(p,4),dh=be(p,8),dx=op?be(p,12):0,dy=op?be(p,16):0;
                 dimensions(dw,dh);
-                if(op)require(dw<=obj.w&&dh<=obj.h&&dx<=obj.w-dw&&dy<=obj.h-dh);
-                if(op==2||op==5)require(obj.stream[17]&4);
-                auto prior=op?obj.revision:Revision{};
+                if(op)require(dw<=buffer.w&&dh<=buffer.h&&dx<=buffer.w-dw&&dy<=buffer.h-dh);
+                if(op==2||op==5)require(buffer.stream[17]&4);
+                auto prior=op?buffer.revision:Revision{};
                 const unsigned depth=prior?prior->depth+1:1;
                 require(depth<=256);
-                obj.revision=std::make_shared<MngDelta>(MngDelta{body.first(body.size()-rest.size()),
+                buffer.revision=std::make_shared<MngDelta>(MngDelta{body.first(body.size()-rest.size()),
                                                   op,dw,dh,dx,dy,depth,std::move(prior)});
-                if(!op){obj.w=dw;obj.h=dh;}
+                if(!op){buffer.w=dw;buffer.h=dh;}
             }
             if(!obj.hidden)emit(obj);
-        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN" || c.tag=="CLON")){
+        } else if(!single && !frames.empty() && (c.tag=="DHDR" || c.tag=="MAGN")){
             // Preserve the complete prefix for unsupported object operations.
             incomplete=true;
             while(!rest.empty()){
@@ -538,9 +595,8 @@ static Scene mng(B b, bool single) {
                 require(item.tag != "IHDR" && item.tag != "JHDR" && item.tag != "MEND");
             }
             auto& obj=objects.try_emplace(object,blank).first->second;
-            obj.stream=start.first(start.size()-rest.size());
-            obj.jpeg=c.tag=="JHDR";
-            obj.w=fw;obj.h=fh;obj.simple=simple;obj.revision.reset();
+            if(!obj.buffer)obj.buffer=std::make_shared<Buffer>();
+            *obj.buffer=Buffer{c.tag=="JHDR",simple,fw,fh,start.first(start.size()-rest.size()),{}};
             if(!obj.hidden)emit(obj);
             if (single) {
                 end = true;

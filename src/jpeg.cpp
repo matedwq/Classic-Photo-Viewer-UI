@@ -328,6 +328,7 @@ struct Component {
     int predictor=0;
     unsigned sw=0,sh=0,fullw=0,fullh=0;
     std::vector<Byte> plane;
+    std::vector<std::uint16_t> widePlane;
     bool sharedRow=false;
     unsigned bw=0,bh=0;
     std::vector<Progressive> coefficients;
@@ -472,6 +473,7 @@ struct Decoder {
     unsigned outputWidth() const{return (width+denominator-1)/denominator;}
     unsigned outputHeight() const{return (height+denominator-1)/denominator;}
     JpegResidual* residual{};
+    bool jng12=false,wideColour=false;
     std::vector<std::uint16_t> sensor;
     Samples idct(const Block& block,std::uint16_t* output=nullptr,unsigned stride=0) const{
         if(precision==8)return jpeg_idct::reduced(block,denominator);
@@ -490,9 +492,42 @@ struct Decoder {
             for(unsigned v=0;v<8;++v)sum+=temp[v][x]*weights[v][y];
             auto v=std::uint16_t(std::clamp(2048.5+sum*0.25,0.0,4095.0));
             if(output)output[y*stride+x]=v;
-            else result[y*side+x]=Byte(v>>4);
+            else result[y*side+x]=jng12?Byte((unsigned(v)*255+2047)/4095):Byte(v>>4);
         }
         return result;
+    }
+    void storeWide(Component& p,const Block& block,unsigned bx,unsigned by) const{
+        const unsigned side=8/denominator,x=bx*side,y=by*side;
+        if(x>=p.sw||y>=p.sh)return;
+        std::uint16_t codes[64];
+        idct(block,codes,side);
+        for(unsigned j=0;j<side&&y+j<p.sh;++j)
+            std::copy_n(codes+j*side,std::min(side,p.sw-x),p.widePlane.data()+std::size_t(y+j)*p.sw+x);
+    }
+    // Keep 12-bit JNG samples through centred chroma interpolation and
+    // colour conversion. Only the final straight BGRA surface is eight bit.
+    Image renderWide(bool rgb)const{
+        const auto w=outputWidth(),h=outputHeight();
+        Image out{w,h,std::vector<Byte>(std::size_t(w)*h*4)};
+        raw::rows(h,w,[&](unsigned first,unsigned last){
+            auto scale=[](double v){return Byte(std::clamp(v,0.,4095.)*(255./4095.)+.5);};
+            for(unsigned y=first;y<last;++y)for(unsigned x=0;x<w;++x){
+                auto value=[&](const Component& p)->double{
+                    auto at=[&](unsigned u,unsigned v){return unsigned(p.widePlane[std::size_t(v)*p.sw+u]);};
+                    if(p.h==maxh&&p.v==maxv)return at(x,y);
+                    const auto u=axis(x,p.h,maxh,p.sw),v=axis(y,p.v,maxv,p.sh);
+                    auto row=[&](unsigned j){return at(u.a,j)*(u.den-u.weight)+at(u.b,j)*u.weight;};
+                    return double(row(v.a)*(v.den-v.weight)+row(v.b)*v.weight)/(u.den*v.den);
+                };
+                auto* dst=out.pixels.data()+4*(std::size_t(y)*w+x);
+                const double l=value(comp[0]),a=value(comp[1]),b=value(comp[2]);
+                dst[0]=scale(rgb?b:l+1.772*(a-2048));
+                dst[1]=scale(rgb?a:l-.344136*(a-2048)-.714136*(b-2048));
+                dst[2]=scale(rgb?l:l+1.402*(b-2048));
+                dst[3]=255;
+            }
+        });
+        return out;
     }
     void planeSize(Component& p){
         p.fullw=(width*p.h+maxh-1)/maxh;p.fullh=(height*p.v+maxv-1)/maxv;
@@ -585,7 +620,10 @@ struct Decoder {
         // codes. A marker, short input or missing entry stays with Bits.
         const auto& dcTable=dc[p.dc].fast;
         const auto& acTable=ac[p.ac].fast;
-        if(direct&&denominator==1&&!dcTable.empty()&&!acTable.empty()&&b.c.data.size()-b.c.p>=8){
+        // A RAW preview usually requests one sample per DCT block. Walk
+        // its AC symbols with the same lookahead and run checks, but never
+        // clear, dequantize or store AC values which cannot affect DC.
+        if(precision==8&&!decode_policy.scalar&&!dcTable.empty()&&!acTable.empty()&&b.c.data.size()-b.c.p>=8){
             const auto* src=b.c.data.data()+b.c.p;
             std::uint64_t word;
             std::memcpy(&word,src,8);
@@ -600,15 +638,19 @@ struct Decoder {
                     const auto& q=quant[p.q];
                     block[0]=p.predictor*int(q[0]);
                     auto hit=acTable[(bits>>(left-12))&4095];
-                    if(hit.value||!hit.bits)std::fill(block.begin()+1,block.end(),0);
+                    const bool dcSample=denominator==8;
+                    if(!dcSample&&(!direct||hit.value||!hit.bits))std::fill(block.begin()+1,block.end(),0);
                     bool end=false;
                     while(hit.bits){
                         left-=hit.bits;
                         if(!hit.value){end=true;break;}
                         k+=hit.run;
                         if(k>=64)throw ScanDamage("JPEG invalid AC run");
-                        auto pos=zigzag[k++];
-                        block[pos]=int(hit.value)*int(q[pos]);
+                        if(!dcSample){
+                            auto pos=zigzag[k];
+                            block[pos]=int(hit.value)*int(q[pos]);
+                        }
+                        ++k;
                         if(left<12||k==64)break;
                         hit=acTable[(bits>>(left-12))&4095];
                     }
@@ -751,6 +793,7 @@ struct Decoder {
         // plane is allocated. The output follows the last such release.
         const auto raster=[&]{return planes+std::uint64_t(outputWidth())*outputHeight()*4;};
         const bool simple=display&&!arithmetic&&precision==8&&ncomp<=3;
+        wideColour=jng12&&precision==12&&ncomp==3&&coefficients+2*planes<=budget&&raster()+planes<=budget;
         const bool oversized=coefficients+largest>budget||raster()>budget;
         if(oversized&&!simple)fail("JPEG progressive combined budget");
         if(oversized){
@@ -960,7 +1003,8 @@ struct Decoder {
             if(!source&&(p.approximation[0]<0||!p.quantLocked))fail("JPEG missing progressive DC");
             if(p.packed)p.packed->flush(packedBudget);
             const auto& coded=source?source->coded[i]:p;
-            p.plane.resize(std::size_t(p.sw)*p.sh);
+            if(wideColour)p.widePlane.resize(std::size_t(p.sw)*p.sh);
+            else p.plane.resize(std::size_t(p.sw)*p.sh);
             raw::rows((p.fullh+7)/8,p.fullw*8,[&](unsigned first,unsigned last){
             for(unsigned by=first;by<last;++by)for(unsigned bx=0;bx<(p.fullw+7)/8;++bx){
                 if(!bx&&stop.stop_requested())fail("JPEG detail cancelled");
@@ -985,7 +1029,8 @@ struct Decoder {
                 }
                 Block dequant;
                 for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*static_cast<int>(p.progressiveQuant[k]);
-                store(p,idct(dequant),bx,by);
+                if(wideColour)storeWide(p,dequant,bx,by);
+                else store(p,idct(dequant),bx,by);
             }
             });
             if(!retainScans){
@@ -1027,7 +1072,9 @@ struct Decoder {
         // start of each output row. Expand in reverse chunks after all scans.
         // This saves one byte per pixel without changing the working limit.
         auto& first=comp[0];
-        const bool share=sensor.empty()&&ncomp==3&&first.h==maxh&&first.v==maxv&&
+        wideColour=jng12&&precision==12&&ncomp==3&&
+            2*total-std::uint64_t(outputWidth())*outputHeight()*4<=budget;
+        const bool share=!wideColour&&sensor.empty()&&ncomp==3&&first.h==maxh&&first.v==maxv&&
             std::uint64_t(first.sw)*first.sh>=4*1024*1024;
         if(share)total-=std::uint64_t(first.sw)*first.sh;
         // A 72 MP 2:1 INSP needs about 410 MiB for 4:2:2 and BGRA.
@@ -1045,7 +1092,8 @@ struct Decoder {
         first.sharedRow=share;
         if(sensor.empty()&&!residual)for(unsigned i=0;i<ncomp;++i){
             auto& p=comp[i];
-            p.plane.resize(std::size_t(p.sw)*p.sh*(p.sharedRow?4:1));
+            if(wideColour)p.widePlane.resize(std::size_t(p.sw)*p.sh);
+            else p.plane.resize(std::size_t(p.sw)*p.sh*(p.sharedRow?4:1));
         }
     }
 #if defined(__APPLE__) && defined(CPV_PIXEL_OPS) && !defined(CPV_JPEG_FORCE_SCALAR)
@@ -1263,6 +1311,7 @@ struct Decoder {
                         arithmeticBlock(*engine,order[i],raw,0,63,0,0);
                         Block dequant;
                         for(unsigned k=0;k<64;++k)dequant[k]=int(raw[k])*int(quant[p.q][k]);
+                        if(wideColour){storeWide(p,dequant,mx*h+bx,my*v+by);continue;}
                         block=idct(dequant);
                     }else if(mcu<resume)block.fill(128);
                     else try{
@@ -1278,6 +1327,7 @@ struct Decoder {
                         // Consume the entropy prefix for DC prediction but
                         // never transform or allocate off-screen blocks.
                         if(mx<x0)continue;
+                        if(wideColour){storeWide(p,values,mx*h+bx,my*v+by);continue;}
                         if(residual){
                             std::uint16_t wide[64];
                             if(precision==12)idct(values,wide,8);
@@ -1303,6 +1353,13 @@ struct Decoder {
                         // At 1/2 and 1/4 preserve the averaged basis and its
                         // exact rounding, including negative half-way values.
 #ifndef CPV_JPEG_FORCE_SCALAR
+                        if(denominator==8&&direct){
+                            const auto x=(mx-x0)*h+bx, y=(my-y0)*v+by;
+                            if(x<p.sw&&y<p.sh)
+                                p.plane[std::size_t(y)*p.sw*(p.sharedRow?4:1)+x]=
+                                    Byte((std::clamp(values[0],-1024,1016)+1028)>>3);
+                            continue;
+                        }
                         if(dcOnly&&direct)
                             block.fill(Byte((std::clamp(values[0],-1024,1016)+1028)>>3));
                         else
@@ -1358,6 +1415,7 @@ struct Decoder {
     }
     Image render(){
         const bool rgb=rgbColor();
+        if(wideColour)return renderWide(rgb);
         if(blp&&(ncomp!=4||width!=tiffWidth||height!=tiffHeight))fail("BLP JPEG layout");
         if(ncomp==4&&!tiff&&!blp){
             const bool named=comp[0].id=='C'&&comp[1].id=='M'&&comp[2].id=='Y'&&comp[3].id=='K';
@@ -1807,6 +1865,7 @@ Image decode_jng_jpeg(View bytes,unsigned denominator,unsigned width,unsigned he
        !(denominator==1||denominator==2||denominator==4||denominator==8))fail("JNG JPEG extent");
     Decoder decoder(bytes,denominator);
     decoder.expectedWidth=width;decoder.expectedHeight=height;
+    decoder.jng12=depth==12;
     auto image=decoder.run();
     if(decoder.precision!=depth||decoder.ncomp!=channels)fail("JNG JPEG header");
 #ifdef CPV_PIXEL_OPS
