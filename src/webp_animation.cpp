@@ -1,6 +1,7 @@
 #include "webp_animation.hpp"
 #include <stdexcept>
 #include <utility>
+#include <numeric>
 #include "heif_parallel.hpp"
 namespace cpv {
 static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,std::vector<std::uint8_t>* owned=nullptr,bool compact=false){
@@ -82,12 +83,36 @@ static WebpAnimation prepare(std::span<const std::uint8_t> bytes,bool streaming,
     // Keep large rectangles serial. At most 32 MiB of simultaneous
     // output within the existing 128 MiB retained-frame budget.
     for(const auto& f:parsed.frames)if(std::uint64_t(f.width)*f.height>2*1024*1024)workers=1;
+    std::vector<std::size_t> order;
     try{
-        heif_parallel_for<true>(0,parsed.frames.size(),workers,decode);
+        // Start the largest independent rectangles first on heterogeneous
+        // cores. Keep the poster first and keep all writes in timeline slots.
+        // Missing data still cuts the result at the first undecoded slot.
+#if defined(__APPLE__) && defined(CPV_ARM64)
+        if(workers>1&&!decode_policy.serial&&!decode_policy.scalar&&parsed.frames.size()>workers){
+            auto area=[&](std::size_t i){
+                const auto& f=parsed.frames[i];
+                return std::uint64_t(f.width)*f.height;
+            };
+            order.resize(parsed.frames.size());
+            std::iota(order.begin(),order.end(),std::size_t(0));
+            std::stable_sort(order.begin()+1,order.end(),[&](auto a,auto b){return area(a)>area(b);});
+        }
+#endif
+        heif_parallel_for<true>(0,parsed.frames.size(),workers,[&](std::size_t i){
+            decode(order.empty()?i:order[i]);
+        });
     }catch(const std::runtime_error&){
         // A valid RIFF directory does not guarantee valid entropy. Workers
-        // join before the exception escapes. A missing rectangle terminates
-        // the sequence even if a later worker has already produced pixels.
+        // join before the exception escapes. When large frames ran ahead,
+        // recover any unstarted earlier rectangles up to the damaged one.
+        if(streaming&&!order.empty()){
+            for(std::size_t i=0;i<out.frames.size();++i){
+                const auto& f=out.frames[i];
+                if(!f.image.pixels.empty()||f.rows.matches(f.image))continue;
+                try{decode(i);}catch(const std::runtime_error&){break;}
+            }
+        }
 #ifdef CPV_ARM64
         const auto& first=out.frames.front();
         if(!streaming||(first.image.pixels.empty()&&!first.rows.matches(first.image)))throw;

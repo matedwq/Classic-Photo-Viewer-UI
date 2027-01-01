@@ -76,11 +76,20 @@ Samples reduced(const Block& c,unsigned denominator){
     // This lets the compiler vectorize adjacent samples without FMA.
     auto project=[&]<unsigned extent>(){
         std::array<std::array<double,extent>,8> tmp{};
-        for(unsigned v=0;v<8;++v)for(unsigned x=0;x<extent;++x)
-            for(unsigned u=0;u<8;++u)tmp[v][x]+=a[u][x]*c[v*8+u];
+        // The averaged basis is identically zero at nonzero multiples
+        // of the output extent. Keep the remaining terms in scalar order.
+        // Accumulate adjacent output samples together for SSE2 / NEON.
+        for(unsigned v=0;v<8;++v){
+            if(v&&v%extent==0)continue;
+            for(unsigned u=0;u<8;++u){
+                if(u&&u%extent==0)continue;
+                double value=c[v*8+u];
+                for(unsigned x=0;x<extent;++x)tmp[v][x]+=a[u][x]*value;
+            }
+        }
         Samples result{};
         for(unsigned y=0;y<extent;++y)for(unsigned x=0;x<extent;++x){
-            double sum=0;for(unsigned v=0;v<8;++v)sum+=a[v][y]*tmp[v][x];
+            double sum=0;for(unsigned v=0;v<8;++v)if(!v||v%extent)sum+=a[v][y]*tmp[v][x];
             result[y*extent+x]=sample(128.0+sum*0.25);
         }
         return result;

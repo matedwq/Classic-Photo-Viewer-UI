@@ -39,6 +39,7 @@ class AnimationRows {
             while(r-l>=step&&!std::memcmp(a+l,b+l,step))l+=step;
             while(r-l>=step&&!std::memcmp(a+r-step,b+r-step,step))r-=step;
         }
+        if(l<r&&!std::memcmp(a+l,b+l,r-l))l=r;
         return std::pair{l,r};
     }
 public:
@@ -163,20 +164,15 @@ public:
                     while(previous->ends_[prior]<=y)++prior;
                     stop=std::min(stop,previous->ends_[prior]);
                     const auto* old=previous->data_.data()+stride*prior;
-                    if(!std::memcmp(row,old,stride)){
-                        y=stop;
-                        continue;
-                    }
-                    // Reuse the unmodified edges of an entire band. Every
-                    // destination row in this intersection contains old.
-                    // Compare whole pixels, including RGB under zero alpha.
+                    // Compare the edges once, including hidden RGB. One
+                    // pair of bounds is valid throughout this whole band.
                     if(stop-y>=2&&stride>=512){
                         auto [left,right]=changed(row,old,stride);
-                        if(left||right<stride){
-                            for(;y<stop;++y)std::memcpy(dst.pixels.data()+stride*y+left,row+left,right-left);
-                            continue;
-                        }
+                        if(left==right){y=stop;continue;}
+                        for(;y<stop;++y)std::memcpy(dst.pixels.data()+stride*y+left,row+left,right-left);
+                        continue;
                     }
+                    if(!std::memcmp(row,old,stride)){y=stop;continue;}
                 }
                 for(;y<stop;++y){
                     if(append)dst.pixels.insert(dst.pixels.end(),row,row+stride);
@@ -215,8 +211,8 @@ public:
             while(y<end&&y<*it){
                 const auto stop=std::min({end,*it,*prev});
                 auto* before=dst+stride*y;
-                if(std::memcmp(before,line.data(),stride)){
-                    auto [l,r]=changed(before,line.data(),stride);
+                auto [l,r]=changed(before,line.data(),stride);
+                if(l!=r){
                     for(auto j=y;j<stop;++j)
                         std::memcpy(dst+stride*j+l,line.data()+l,r-l);
                 }
