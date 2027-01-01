@@ -1,0 +1,72 @@
+name: Stage 87 public JPEG XL on macOS 26
+on:
+  push:
+    branches: ['stage87-1.8.2']
+    paths: ['.github/workflows/stage87-jxl.yml','tools/stage87_jxl.cpp']
+permissions:
+  contents: read
+jobs:
+  jxl:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Build from both pinned releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion > system.txt
+          sysctl machdep.cpu.brand_string >> system.txt
+          prev=e40071b0dfacd5832a02e7dcfdffcc7bb5ba021d464018e5fd251ff28ff845cb
+          current=ced5c160ac0a55091347d8379027d1df370c6844ab6872c24ca5f4f61e84dfd3
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA" "$prev" "$current"
+          git checkout --detach "$GITHUB_SHA"
+          git diff --quiet "$current" HEAD -- src ports CMakeLists.txt tests tools/port_sources.py
+          for tree in previous current; do
+            sha=$prev
+            if [[ "$tree" == current ]]; then sha=$current; fi
+            mkdir "$tree"
+            git archive "$sha" | tar -x -C "$tree"
+            cp tools/stage87_jxl.cpp "$tree/tools/"
+            printf '\nadd_executable(stage87_jxl tools/stage87_jxl.cpp)\ntarget_link_libraries(stage87_jxl PRIVATE cpv_thumbnail_core)\n' >> "$tree/CMakeLists.txt"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --target stage87_jxl --parallel 4
+          done
+      - name: Compare 100 complete and incomplete JPEG XL inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 - <<'PY' > jxl.jsonl
+          import stage84_photos as driver
+          from concurrent.futures import ThreadPoolExecutor
+          import json,tempfile
+          files=[dict(r,fmt='jxl') for r in map(json.loads,open('tests/compatibility_corpus.jsonl')) if r['group']=='jxl']
+          assert len(files)==len({x['sha256'] for x in files})==100
+          assert all(x['url'].startswith('https://') and 0<x['bytes']<=256<<20 for x in files)
+          driver.files=files
+          workers=['previous/out/stage87_jxl','current/out/stage87_jxl']
+          with tempfile.TemporaryDirectory(dir='.') as root:
+              driver.root=root
+              with ThreadPoolExecutor(4) as pool:
+                  paths=list(pool.map(driver.measure,range(len(files))))
+              for path,out in paths:
+                  control,_=driver.sample(workers[1],path,True)
+                  out['control']=control
+                  for i in range(8):
+                      pair=[None,None]
+                      for j in (i%2,1-i%2):
+                          image,pair[j]=driver.sample(workers[j],path)
+                          assert image==control,(path,j,image,control)
+                      if control is None:break
+                      out['pairs'].append(pair)
+                  print(json.dumps(out),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-jxl-mac26
+          path: |
+            system.txt
+            jxl.jsonl
+          if-no-files-found: error
