@@ -273,8 +273,10 @@ inline constexpr std::array<RegisteredFormat,259> registered_formats{{
     {L".avci",L"image/avci",L"AVC image",true},
     {L".avcs",L"image/avcs",L"AVC image sequence",true},
 }};
-inline bool registered_extension(std::wstring_view extension) noexcept {
-    constexpr auto bucket=[](std::wstring_view ext){
+// Read the ASCII suffix directly from either platform's native filename.
+template<class Char>
+inline bool registered_suffix(std::basic_string_view<Char> extension) noexcept {
+    constexpr auto bucket=[](auto ext){
         unsigned key=0;
         for(auto c:ext)key=key*31+(c>=L'A'&&c<=L'Z'?c+32:c);
         return key&511;
@@ -301,6 +303,9 @@ inline bool registered_extension(std::wstring_view extension) noexcept {
         if(i==extension.size())return true;
     }
     return false;
+}
+inline bool registered_extension(std::wstring_view extension) noexcept {
+    return registered_suffix(extension);
 }
 inline std::wstring registered_patterns() {
     std::wstring result;

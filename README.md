@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.1/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.1/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.1/ClassicPhotoViewer-1.8.1-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -22,7 +22,7 @@ Choose the installer for your operating system and processor. On Windows, use De
 - **Inspect camera images.** View supported sensor data, HEIC photos with depth or portrait masks, embedded previews, exposure settings and other available metadata. The viewer applies orientation and supported colour profiles and maps selected HDR images to SDR.
 - **Read documents.** Turn pages independently of folder navigation. For supported PDF and XPS content, zooming redraws visible detail from the page description. A scan retains the resolution of its source pixels. Supported PDF features include embedded Cyrillic text, simple Type 3 vector glyphs, CalGray and CalRGB colours, indexed palettes and AES-256 revision 6 files that permit opening with an empty user password.
 - **Check a file.** Open Properties or Checksums from the context menu. Calculate CRC32, MD5, SHA-1, SHA-256 and SHA-512 on demand. Viewing, rotating the view and inspecting a file leave the original unchanged.
-- **Diagnose compatibility.** Use **File → Diagnostic** to test opening and thumbnail generation separately. Classic Photo Diagnostic 2 can also check the pages of supported documents or a full animation cycle. Its text report includes format details, timings and process peak memory. It excludes file paths, names, embedded metadata and image contents. On Windows, select an individual file to identify known ECW v2/v3 and MrSID MG2/MG3 headers. Diagnostic reports these as unsupported. The viewer cannot display them or generate thumbnails.
+- **Diagnose compatibility.** Use **File → Diagnostic** to test opening and thumbnail generation separately. Classic Photo Diagnostic 2 can also check the pages of supported documents or a full animation cycle. Its text report includes format details, thumbnail dimensions and source category, reduced JPEG scale when applicable, separate input and decoding timings, and process peak memory. It excludes file paths, names, embedded metadata and image contents. On Windows, select an individual file to identify known ECW v2/v3 and MrSID MG2/MG3 headers. Diagnostic reports these as unsupported. The viewer cannot display them or generate thumbnails.
 - **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
 ## Controls
@@ -219,4 +219,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.0_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage85-1.8.0/docs/STAGE_85.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.1_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage86-1.8.1/docs/STAGE_86.md) · [License](LICENSE)

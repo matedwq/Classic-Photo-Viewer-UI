@@ -296,8 +296,16 @@ struct Huffman {
         fast.assign(4096,AcCode{});
         for(unsigned n=1;n<=12;++n)for(unsigned j=0;j<count[n];++j){
             const unsigned symbol=symbols[offset[n]+j],bits=symbol&15;
-            if(bits>10||n+bits>12||(!bits&&symbol))continue;
+            if(bits>10||(!bits&&symbol))continue;
             const unsigned base=(first[n]+j)<<(12-n);
+            if(n+bits>12){
+                // The code fits but the amplitude extends past the prefix.
+                // Record its width in the otherwise unused zero-length entry.
+                // Short and progressive readers still see a miss.
+                std::fill_n(fast.begin()+base,1u<<(12-n),
+                            AcCode{0,Byte(symbol>>4),std::int16_t((n<<4)|bits)});
+                continue;
+            }
             for(unsigned i=0;i<(1u<<(12-n));++i){
                 int v=int(i>>(12-n-bits));
                 if(bits&&v<(1<<(bits-1)))v-=(1<<bits)-1;
@@ -788,8 +796,17 @@ struct Decoder {
                     unsigned remaining=8*ahead+b.left;
                     bool done=false;
                     do{
-                        const auto hit=table[(buffer>>(remaining-12))&4095];
-                        if(!hit.bits)break;
+                        auto hit=table[(buffer>>(remaining-12))&4095];
+                        if(!hit.bits){
+                            if(!hit.value)break;
+                            const auto size=unsigned(hit.value)&15;
+                            const auto used=(unsigned(hit.value)>>4)+size;
+                            if(used>remaining)break;
+                            const int mask=(1<<size)-1;
+                            const int v=int(buffer>>(remaining-used))&mask;
+                            hit.value=std::int16_t(v<(1<<(size-1))?v-mask:v);
+                            hit.bits=Byte(used);
+                        }
                         remaining-=hit.bits;
                         if(!hit.value){done=true;break;}
                         k+=hit.run;
@@ -1151,14 +1168,14 @@ struct Decoder {
             planeSize(p);
             total+=std::uint64_t(p.sw)*p.sh;
         }
-        // For large interleaved or planar sequential JPEGs put Y at the
+        // For medium and large interleaved or planar JPEGs put Y at the
         // start of each output row. Expand in reverse chunks after all scans.
         // This saves one byte per pixel without changing the working limit.
         auto& first=comp[0];
         wideColour=jng12&&precision==12&&ncomp==3&&
             2*total-std::uint64_t(outputWidth())*outputHeight()*4<=budget;
         const bool share=!wideColour&&sensor.empty()&&ncomp==3&&first.h==maxh&&first.v==maxv&&
-            std::uint64_t(first.sw)*first.sh>=4*1024*1024;
+            std::uint64_t(first.sw)*first.sh>=1024*1024;
         if(share)total-=std::uint64_t(first.sw)*first.sh;
         // A 72 MP 2:1 INSP needs about 410 MiB for 4:2:2 and BGRA.
         // Only the standalone full-size camera view gets this allowance.

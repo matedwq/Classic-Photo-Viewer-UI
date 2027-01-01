@@ -314,14 +314,7 @@ inline bool supported(const fs::path& path){
     const std::string_view name=path.native();
     const auto dot=name.rfind('.');
     if(dot==name.npos||!dot||name[dot-1]=='/'||name.size()-dot>32)return false;
-    wchar_t ext[32];
-    for(std::size_t i=dot;i<name.size();++i){
-        const auto c=static_cast<unsigned char>(name[i]);
-        if(c>=128||c=='/')return false;
-        ext[i-dot]=wchar_t(c);
-    }
-    auto suffix=std::wstring_view(ext,name.size()-dot);
-    if(registered_extension(suffix))return true;
+    if(registered_suffix(name.substr(dot)))return true;
     if(dot<=4||name[dot-5]=='/')return false;
     auto ends=[&](std::string_view tail){
         auto value=name.substr(dot-4);
@@ -408,14 +401,17 @@ inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=null
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
         const auto& name=entry.path();
         if(!supported(name))continue;
+        bool regular=false;
 #ifdef __APPLE__
         if(list){
             if(entry.is_symlink(ec)||ec)list.reset();
             else if(entry.is_regular_file(ec)){
-                const auto leaf=name.filename();
-                list->bytes+=leaf.native().size();
+                regular=true;
+                const std::string_view path=name.native();
+                const auto leaf=path.substr(path.rfind('/')+1);
+                list->bytes+=leaf.size();
                 if(list->names.size()>=32768||list->bytes>1024*1024)list.reset();
-                else list->names.emplace_back(leaf.native());
+                else list->names.emplace_back(leaf);
             }else if(ec)list.reset();
             else continue;
         }
@@ -424,7 +420,7 @@ inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=null
         const bool lead=earlier(name,first);
         if(!lead&&(!following||!earlier(name,second)))continue;
         // Only candidates for the two closest positions need a stat.
-        if(!entry.is_regular_file(ec))continue;
+        if(!regular&&!entry.is_regular_file(ec))continue;
         if(lead){second=std::move(first);first=name;}
         else second=name;
     }
