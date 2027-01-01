@@ -1,0 +1,11 @@
+sensor,target,channel values,1.7.4 squared error,1.7.5 squared error,change percent
+Bayer,vertical,118272,8003968,0,-100.0
+Bayer,horizontal,118272,11005456,0,-100.0
+Bayer,ramp,118272,672,672,0.0
+Bayer,diagonal,118272,14569044,13287498,-8.7964
+Bayer,texture,118272,186950,185494,-0.7788
+X-Trans,vertical,1064448,75151104,35254912,-53.088
+X-Trans,horizontal,1064448,103332768,48475504,-53.088
+X-Trans,ramp,1064448,177724,177724,0.0
+X-Trans,diagonal,1064448,167479144,141598576,-15.453
+X-Trans,texture,1064448,4417056,4417056,0.0
