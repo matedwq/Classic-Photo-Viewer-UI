@@ -1,6 +1,7 @@
 #include "neon.hpp"
 #include "jpeg_color.hpp"
 #include "jpeg_idct.hpp"
+#include <cmath>
 #include <cstring>
 
 // Process independent lanes in the scalar evaluation order. Keep the two
@@ -40,6 +41,74 @@ static Samples project(const Block& c,const Basis& a){
     }
     return out;
 }
+#if defined(__APPLE__)
+// Fold the two reflected halves of the cosine matrix. Check the actual
+// platform's FP64 constants once, before using the symmetry.
+static bool mirrorBasis(const Basis& a){
+    for(int u=0;u<8;++u)for(int x=0;x<4;++x){
+        const double l=a[u][x],r=a[u][7-x];
+        if(!(std::abs(l)<=1 && std::abs(r)<=1 &&
+             std::abs(l-((u&1)?-r:r))<=0x1p-46))return false;
+    }
+    return true;
+}
+
+static Samples folded(const Block& c,const Basis& a){
+    static const bool mirrors=mirrorBasis(basis());
+    if(!mirrors||&a!=&basis())return project<8>(c,a);
+    float64x2_t tmp[8][4];
+    auto magnitude=vdupq_n_u32(0);
+    for(int v=0;v<8;++v){
+        const auto* row=c.data()+8*v;
+        auto lo=vld1q_s32(row),hi=vld1q_s32(row+4);
+        magnitude=vmaxq_u32(magnitude,vmaxq_u32(vreinterpretq_u32_s32(vabsq_s32(lo)),
+                                                 vreinterpretq_u32_s32(vabsq_s32(hi))));
+        auto reverse=[](float64x2_t q){return vextq_f64(q,q,1);};
+        for(int j=0;j<2;++j){
+            auto even=vmulq_n_f64(vld1q_f64(&a[0][2*j]),double(row[0]));
+            auto odd=vmulq_n_f64(vld1q_f64(&a[1][2*j]),double(row[1]));
+            for(int u=2;u<8;u+=2){
+                even=vfmaq_n_f64(even,vld1q_f64(&a[u][2*j]),double(row[u]));
+                odd=vfmaq_n_f64(odd,vld1q_f64(&a[u+1][2*j]),double(row[u+1]));
+            }
+            tmp[v][j]=vaddq_f64(even,odd);
+            tmp[v][3-j]=reverse(vsubq_f64(even,odd));
+        }
+    }
+    if(vmaxvq_u32(magnitude)>1u<<22)return project<8>(c,a);
+    Samples out;
+    auto distance=vdupq_n_f64(0.);
+    for(int y=0;y<4;++y){
+        int32x2_t top[4],bottom[4];
+        for(int j=0;j<4;++j){
+            auto even=vmulq_n_f64(tmp[0][j],a[0][y]);
+            auto odd=vmulq_n_f64(tmp[1][j],a[1][y]);
+            for(int v=2;v<8;v+=2){
+                even=vfmaq_n_f64(even,tmp[v][j],a[v][y]);
+                odd=vfmaq_n_f64(odd,tmp[v+1][j],a[v+1][y]);
+            }
+            auto convert=[&](float64x2_t s){
+                auto z=vfmaq_n_f64(vdupq_n_f64(128.),s,0.25);
+                distance=vmaxq_f64(distance,vabdq_f64(z,vrndnq_f64(z)));
+                return rounded(z);
+            };
+            top[j]=convert(vaddq_f64(even,odd));
+            bottom[j]=convert(vsubq_f64(even,odd));
+        }
+        auto emit=[&](int row,const int32x2_t* p){
+            vst1_u8(out.data()+8*row,pack(vcombine_s32(p[0],p[1]),vcombine_s32(p[2],p[3])));
+        };
+        emit(y,top);
+        emit(7-y,bottom);
+    }
+    // Absolute difference from the ordered transform: each of 64 terms
+    // has at most two 2^-46 basis changes and fewer than 64 FP64 roundings
+    // across the two paths. 64 * 2^22 / 4 * (2^-44 + 2^-46) < 2^-16.
+    // Recompute any block whose output might straddle a rounding boundary.
+    if(vmaxvq_f64(distance)>=0.5-0x1p-16)return project<8>(c,a);
+    return out;
+}
+#endif
 Samples neon_kernel(const Block& c,const Basis& a){
     // Detect blocks constant along an axis. Use the same ordered FP64
     // products as project<8>, omitting only zero coefficients. Horizontal
@@ -78,7 +147,13 @@ Samples neon_kernel(const Block& c,const Basis& a){
         }else for(unsigned y=0;y<8;++y)vst1_u8(result.data()+8*y,line);
         return result;
     }
-    if(vmaxvq_u32(vorrq_u32(high,upper)))return project<8>(c,a);
+    if(vmaxvq_u32(vorrq_u32(high,upper))){
+#if defined(__APPLE__)
+        return folded(c,a);
+#else
+        return project<8>(c,a);
+#endif
+    }
     // Sparse low-frequency blocks are common in chroma planes. Remove
     // only zero products, keeping every remaining FP64 operation in order.
     auto mid=vorrq_s32(vld1q_s32(c.data()+16),vld1q_s32(c.data()+24));
