@@ -12,8 +12,8 @@ struct ZP {
     B input;
     size_t bit = 0;
     U a = 0, c = 0;
-    explicit ZP(B b) : input(b) {
-        check(!b.empty());
+    explicit ZP(B b,bool allowEmptyRefinement=false) : input(b) {
+        check(!b.empty()||allowEmptyRefinement);
         for (int i = 0; i < 16; i++)
             c = c * 2 + next();
     }
@@ -348,6 +348,7 @@ struct JB2 {
 struct Layer {
     B mask, dict, jpeg, fax, front, palette;
     uint8_t turns = 0;
+    bool blank = false;
     std::vector<B> color, ink;
     U w = 0, h = 0;
 };
@@ -444,6 +445,11 @@ struct Dictionary {
     }
 };
 static Image render(const Layer &l, U edge,Dictionary& dictionary) {
+    if(l.blank){
+        U scale=edge?std::max(1u,std::max(l.w,l.h)/edge):1;
+        U w=(l.w+scale-1)/scale,h=(l.h+scale-1)/scale;
+        return {w,h,Bytes(size_t(w)*h*4,255)};
+    }
     if (l.mask.empty() && l.fax.empty()) {
         auto paper = background(l, edge);
         if ((paper.width == l.w && paper.height == l.h) || (edge && std::max(paper.width, paper.height) >= edge))
@@ -628,6 +634,9 @@ static Scene djvu(B b) {
         check(list.size() < 4096);
         chunks(page.subspan(4), [&](S tag, B p) {
             if (tag == "INFO") {
+                // A bound volume may deliberately contain a blank leaf.
+                // Only an exact, complete INFO-only page qualifies.
+                l.blank=form=="DJVM"&&page.size()==22&&p.size()==10;
                 l.w = be(p, 0, 2);
                 l.h = be(p, 2, 2);
                 U flags = p.size() >= 10 ? p[9] & 7 : 1;

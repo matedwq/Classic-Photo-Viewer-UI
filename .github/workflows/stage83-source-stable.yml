@@ -1,7 +1,4 @@
-# Verify the candidate with separate Affinity shape and curve fill boundaries.
-# Rebuild both exported kits for the expanded DNG preview range.
-# Verify GIF playback, native dispatch and the shipping builds.
-# Build the final kits with their versioned offline instructions.
+# Requalify the release with progressive DjVu refinement and blank-leaf handling.
 name: Stable Check standalone 1.7.8 source packages · documents, cameras and colour
 on:
   push:

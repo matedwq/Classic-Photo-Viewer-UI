@@ -1,5 +1,4 @@
-# Verify the candidate with separate Affinity shape and curve fill boundaries.
-# Public release qualification for Windows and portable C++23 targets.
+# Requalify the release with progressive DjVu refinement and blank-leaf handling.
 name: Stage 83 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · documents, cameras and colour
 on:
   push:

@@ -1,5 +1,4 @@
-# Verify the candidate with separate Affinity shape and curve fill boundaries.
-# Public release qualification for Windows and portable C++23 targets.
+# Requalify the release with progressive DjVu refinement and blank-leaf handling.
 name: Stable Stage 83 native release qualification · documents, cameras and colour
 on:
   push:

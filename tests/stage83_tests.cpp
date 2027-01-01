@@ -195,6 +195,35 @@ endobj
         check(decode_thumbnail(page,64).bitmap.pixels==decode_thumbnail(zipPage,64).bitmap.pixels);
     }
 }
+void djvu(){
+    auto chunk=[](Bytes& dest,std::string_view id,const Bytes& payload){
+        add(dest,bytes(id));be(dest,unsigned(payload.size()));add(dest,payload);
+        if(payload.size()&1)dest.push_back(0);
+    };
+    auto book=[&](bool padded,bool last){
+        auto blank=bytes("DJVU");
+        chunk(blank,"INFO",{0,16,0,10,24,0,44,1,22,1});
+        auto image=blank;
+        chunk(image,"BG44",{0,10,129,2,0,8,0,5,0,255});
+        chunk(image,"BG44",padded?Bytes{1,4,255}:Bytes{1,4});
+        if(!last)chunk(image,"BG44",{2,1,255});
+        auto volume=bytes("DJVM");
+        chunk(volume,"FORM",image);chunk(volume,"FORM",blank);
+        auto data=bytes("AT&T");
+        chunk(data,"FORM",volume);return data;
+    };
+    auto data=book(false,false),reference=book(true,false);
+    auto s=parse_scene(data);
+    check(s.pages==2);
+    for(unsigned edge:{0,8}){
+        auto a=s.draw(0,edge),b=s.draw(1,edge);
+        check(a.pixels==parse_scene(reference).draw(0,edge).pixels);
+        check(a.pixels!=b.pixels&&b.pixels==Bytes(edge?160:640,255));
+        check(a.pixels==s.draw(0,edge).pixels);
+    }
+    auto broken=book(false,true);
+    reject([&]{parse_scene(broken).draw(0,8);});
+}
 void cad(){
     auto dxf=[](std::string s){
         auto data=bytes("0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n100\n21\n0\n"
@@ -234,6 +263,6 @@ void colour(){
 }
 }
 int main(){
-    try{rawTests();pages();cad();colour();}
+    try{rawTests();pages();djvu();cad();colour();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

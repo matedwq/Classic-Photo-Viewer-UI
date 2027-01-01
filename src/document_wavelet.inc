@@ -130,8 +130,13 @@ static Image background(const Layer &l, U edge) {
         U p = serial++ ? 2 : 9;
         if (!part[1])
             continue;
-        check(p < part.size());
-        ZP code(part.subspan(p));
+        // An intermediate refinement can finish without emitting a byte.
+        // The ZP termination bits still advance all slice contexts. Bound
+        // them with the normal reader and require a following serial chunk.
+        bool refinement=serial>1&&serial<l.color.size()&&p==part.size()&&
+                        l.color[serial].size()>2&&l.color[serial][0]==serial;
+        check(p<part.size()||refinement);
+        ZP code(part.subspan(p),refinement);
         for (U i = 0; i < part[1]; ++i, ++step) {
             channels[0].decode(code);
             if (color && step >= delay) {

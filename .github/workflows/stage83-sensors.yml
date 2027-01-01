@@ -1,3 +1,4 @@
+# Requalify the release with progressive DjVu refinement and blank-leaf handling.
 name: Stage 83 · compare 230 additional camera records
 on:
   push:

@@ -1,5 +1,4 @@
-# Verify the candidate with separate Affinity shape and curve fill boundaries.
-# Verify GIF playback, native dispatch and the shipping builds.
+# Requalify the release with progressive DjVu refinement and blank-leaf handling.
 name: Stable Stage 83 complete GIF, animated WebP and APNG loops · documents, cameras and colour
 on:
   push:
