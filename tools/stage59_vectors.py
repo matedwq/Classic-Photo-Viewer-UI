@@ -35,7 +35,20 @@ def compare(index):
                 assert output == entry['rejection']
             else:
                 assert 'x'.join(output[:2]) == entry['dimensions']
-                if index == 111:
+                if index == 405:
+                    # W3C aria-list.svg. Check the old pixels without the
+                    # attribute rules, then spell out the styling directly.
+                    assert entry['sha256'] == '47ed0426a11d44b586eb83568daccdaa730ea2f48a7dc3f273679c8fd9fb385d'
+                    plain = data[:data.index(b'    [role="heading"]')] + data[data.index(b'  </style>'):]
+                    before = probe('stage51_replay', payload=plain)
+                    assert before[:2] == output[:2] and list(map(int, before[2:])) == entry['crc32']
+                    inline = plain.replace(b'<text role="heading"',
+                                           b'<text style="font-size:40px;font-weight:bold;fill:green"')
+                    inline = inline.replace(b'id="fruit"', b'id="fruit" stroke-width="3px"')
+                    assert output == probe('stage51_replay', payload=inline)
+                    assert list(map(int, output[2:])) == [2521773263, 3675320354, 3219784020,
+                                                        2903844669, 2120199623, 2120199623]
+                elif index == 111:
                     # Preserve the original reference. Reproduce it using
                     # the legacy shared clock, then check each independent
                     # component against separately baked integer samples.
