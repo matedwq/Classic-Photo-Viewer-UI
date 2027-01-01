@@ -6,7 +6,7 @@ The baseline is [1.8.0](STAGE_85.md). Each stage has one version and its own bra
 
 | Stage | Version | Work and acceptance |
 | --- | --- | --- |
-| 86 | 1.8.1 | Reduce first photo and thumbnail latency, navigation delays and working memory. Start with the ordinary JPEG slowdown on macOS 26. Retain the large thumbnail gains. Expand privacy-preserving diagnostic coverage and verify pixel identity against the reference. |
+| 86 | 1.8.1 | Reduce first photo and thumbnail latency, navigation delays and working memory. Start with the ordinary JPEG slowdown on macOS 26. Retain the large thumbnail gains. Expand privacy-preserving diagnostic coverage and verify pixel identity against the reference. [Report and timings](STAGE_86.md) · [First display](stage86-open.csv) · [Camera JPEGs](stage86-apple-jpeg.csv). |
 | 87 | 1.8.2 | HEIC, HEIF, AVIF, AV1 and JPEG XL sequences, dependencies, layers, alpha and progressive images. Expand AVCI and AVCS prediction and transforms. Start an independent VVC still-picture reader for HEIF with verified bitstreams. |
 | 88 | 1.8.3 | Prioritise real sensor development across camera modes. Cover Canon CR3 and C-RAW, Nikon NEF HE and HE★, Sony ARW and Pixel Shift, Fujifilm X-Trans and GFX, Panasonic, Olympus, Leica, Hasselblad, DJI and GoPro. Separate sensor output from saved previews. |
 | 89 | 1.8.4 | RAW colour, mobile DNG including Apple ProRAW and Samsung Expert RAW, Sigma Foveon and Kodak. Verify ICC and HDR, PQ and HLG, ISO gain maps, Ultra HDR and JPEG XT with independent colour references and SDR fallback checks. |
