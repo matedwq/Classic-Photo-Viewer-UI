@@ -94,9 +94,20 @@ struct PixelmatorStack {
             require(b.size()>52&&match(b,"PT_IMAGEDATA")&&le(b,12)==1&&
                     le(b,24)==unsigned(p.w)&&le(b,28)==unsigned(p.h)&&le(b,36)==266760);
             Size pitch=le(b,32),size=le(b,40);
-            require(pitch>=4u*p.w&&pitch<=4u*p.w+4096&&pitch*p.h==size&&
-                    size<=(128u<<20)&&le(b,44)==b.size()-48&&le(b,48)==size);
-            auto raw=deflate::inflate_zlib(b.subspan(52),size);
+            require(pitch>=4u*p.w&&pitch<=4u*p.w+4096&&pitch*p.h==size&&size<=(128u<<20));
+            // PT_IMAGEDATA splits large surfaces into independent zlib
+            // members. The 4 MiB boundary can fall in the middle of a row.
+            Reader stream{b.subspan(44)};
+            Bytes raw;
+            for(unsigned pieces=0;!stream.data.empty();++pieces){
+                require(pieces<128);
+                Size stored=stream.u32(true),count=stream.u32(true);
+                require(stored>4&&count&&count<=size-raw.size());
+                auto block=deflate::inflate_zlib(stream.take(stored-4),count);
+                require(block.size()==count);
+                if(raw.empty()){raw=std::move(block);raw.reserve(size);}
+                else raw.insert(raw.end(),block.begin(),block.end());
+            }
             require(raw.size()==size);
             canvas.visit(p.x,int(height)-p.h-p.y,p.w,p.h,[&](Byte* dst,unsigned x,unsigned y){
                 auto s=raw.data()+y*pitch+4*x;

@@ -37,14 +37,13 @@ struct AffinityShapes {
             require(v>=0&&v<=1);
             return v;
         };
-        // One spread, rectangle and ellipse layers. A missing
+        // One spread, rectangles, ellipses and local cubic curves. A missing
         // reference, extra child type or active effect requires a preview.
         auto bounds=find(tree,"&BrpS");
         require(tree.find("&BrpS",bounds)==Str::npos);
         double width=real(tree,bounds+16),height=real(tree,bounds+24);
-        require(!real(tree,bounds)&&!real(tree,bounds+8) && width>0 && height>0 &&
-                width<=16384 && height<=16384 && std::floor(width)==width && std::floor(height)==height);
-        w=unsigned(width);h=unsigned(height);
+        require(!real(tree,bounds)&&!real(tree,bounds+8)&&width>0&&height>0&&width<=16384&&height<=16384);
+        w=unsigned(std::ceil(width));h=unsigned(std::ceil(height));
         geometry(w,h);
         require(Size(w)*h<=16u*1024*1024);
         Str branch=tree.substr(0,bounds);
@@ -58,7 +57,19 @@ struct AffinityShapes {
         unsigned count=children(branch);
         require(count && count<=2048);
         auto opacity=[&](Str s){
-            require(le(bytes(s),find(s,"\xb1""fEiF"))==0 && !le(bytes(s),find(s,"*TiLC")));
+            auto count=le(bytes(s),find(s,"\xb1""fEiF"));
+            require(count<=64&&!le(bytes(s),find(s,"*TiLC")));
+            // Disabled effect descriptors are common on exported icons.
+            // Account for every descriptor before treating them as inert.
+            if(count){
+                auto effects=s.substr(find(s,"\xb1""fEiF")+4);
+                effects=effects.substr(0,effects.find("*TiLC"));
+                for(unsigned k=0;k<count;++k){
+                    auto flag=find(effects,")banE");
+                    require(flag<effects.size()&&!effects[flag]);
+                    effects.remove_prefix(flag+1);
+                }
+            }
             auto visible=part(bytes(s),find(s,")isiV"),1)[0];
             return visible?unitValue(s,find(s,"\tcapO"))*unitValue(s,find(s,"\tcpOF")):0.f;
         };
@@ -149,18 +160,51 @@ struct AffinityShapes {
             svg+=def+"</"+tag+"></defs>";
             return "url(#"+name+")";
         };
+        // A local path stores each knot and its two handles as three
+        // ordered records. Consume complete contours only. Unknown point
+        // layouts, open paths and stroked paths still require a saved proof.
+        unsigned points=65536;
+        auto curve=[&](Str node){
+            auto style=find(node,"ytSL");
+            auto line=find(node.substr(style),",ataD")+style;
+            require(le(bytes(node),line)==12&&!le(bytes(node),line+4)&&!real(node,find(node,"\nthgW")));
+            auto path=node.substr(find(node,"svrC"));
+            require(path.starts_with(Str("\1DvCP\1\0""0ataD\1\0\3",15)));
+            unsigned contours=le(bytes(path),15);
+            require(contours&&contours<=1024);
+            path.remove_prefix(19);
+            std::string d;
+            for(unsigned c=0;c<contours;++c){
+                require(path.starts_with(Str(")\1\xac",3)));
+                auto n=le(bytes(path),3);
+                require(n>=4&&n<=points&&(n-1)%3==0&&word(bytes(path),7,true)==18);
+                points-=n;
+                path.remove_prefix(9);
+                require(n<=path.size()/18);
+                for(unsigned j=0;j<n;++j){
+                    require(unsigned(Byte(path[17]))==j%3);
+                    if(!j)d+="M";
+                    else if(j%3==1)d+="C";
+                    d+=std::to_string(real(path,0))+" "+std::to_string(real(path,8))+" ";
+                    path.remove_prefix(18);
+                }
+                d+="Z";
+            }
+            return "<path fill-rule='evenodd' d='"+d;
+        };
         unsigned budget=2048;
         auto layer=[&](auto&& self,unsigned depth)->std::string{
             require(depth<16&&budget--);
             auto shapePos=branch.find("NphS"),groupPos=branch.find("purG");
-            auto pos=std::min(shapePos,groupPos);
+            auto curvePos=branch.find("vrCP");
+            auto pos=std::min({shapePos,groupPos,curvePos});
             require(pos!=Str::npos&&pos<=(256u<<10));
             auto before=branch.substr(0,pos);
             require(before.find("vrCP")==Str::npos&&before.find("txeT")==Str::npos);
             branch.remove_prefix(pos+4);
-            auto next=std::min(branch.find("NphS"),branch.find("purG"));
+            auto next=std::min({branch.find("NphS"),branch.find("purG"),branch.find("vrCP")});
             auto node=branch.substr(0,next);
-            if(groupPos<shapePos){
+            if(groupPos==pos){
                 auto alpha=opacity(node);
                 auto matrix=transform(node);
                 auto n=children(branch);
@@ -173,14 +217,18 @@ struct AffinityShapes {
             }
             branch.remove_prefix(node.size());
             bool ellipse=node.find("EphS")!=Str::npos;
-            require(ellipse||(node.find("RNhS")!=Str::npos && node.find("!RChS")!=Str::npos));
+            bool path=curvePos==pos;
+            require(path||ellipse||(node.find("RNhS")!=Str::npos && node.find("!RChS")!=Str::npos));
             require(node.find("vrCP")==Str::npos&&node.find("txeT")==Str::npos);
             auto child=node.find("\xb1""dlhC");
             if(child!=Str::npos)require(le(bytes(node),child+5)==0);
-            auto rect=find(node,"&BphS");
-            double x=real(node,rect),y=real(node,rect+8);
-            double dx=real(node,rect+16)-x,dy=real(node,rect+24)-y;
-            require(dx>0&&dy>0);
+            double x=0,y=0,dx=0,dy=0;
+            if(!path){
+                auto rect=find(node,"&BphS");
+                x=real(node,rect);y=real(node,rect+8);
+                dx=real(node,rect+16)-x;dy=real(node,rect+24)-y;
+                require(dx>0&&dy>0);
+            }
             auto matrix=transform(node);
             auto p=node.find("1liFB");
             if(p==Str::npos){
@@ -194,10 +242,12 @@ struct AffinityShapes {
                 auto colour=node.substr(p+5);
                 auto stop=colour.find("GliF");
                 bool ramp=stop!=Str::npos&&stop<colour.find("Dloc_")&&stop<colour.find("rCIL");
+                auto end=colour.find("rCIL");
+                if(end!=Str::npos)colour=colour.substr(0,end);
                 auto fill=ramp?gradient(colour.substr(stop),id):hex(colourValue(colour));
                 require(fills.emplace(id,std::move(fill)).second);
             }else require(kind==2 && fills.contains(id));
-            auto tag=ellipse?("<ellipse cx='"+std::to_string(x+dx/2)+"' cy='"+std::to_string(y+dy/2)+
+            auto tag=path?curve(node):ellipse?("<ellipse cx='"+std::to_string(x+dx/2)+"' cy='"+std::to_string(y+dy/2)+
                 "' rx='"+std::to_string(dx/2)+"' ry='"+std::to_string(dy/2)):
                 ("<rect x='"+std::to_string(x)+"' y='"+std::to_string(y)+
                 "' width='"+std::to_string(dx)+"' height='"+std::to_string(dy));
@@ -205,7 +255,7 @@ struct AffinityShapes {
         };
         std::vector<std::string> shapes;
         for(unsigned i=0;i<count;++i)shapes.push_back(layer(layer,0));
-        require(branch.find("NphS")==Str::npos&&branch.find("purG")==Str::npos);
+        require(branch.find("NphS")==Str::npos&&branch.find("purG")==Str::npos&&branch.find("vrCP")==Str::npos);
         for(auto it=shapes.rbegin();it!=shapes.rend();++it)svg+=*it;
         svg+="</svg>";
     }

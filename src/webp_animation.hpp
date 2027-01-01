@@ -21,7 +21,7 @@ struct WebpAnimation {
     std::vector<WebpFrame> ranges{};
     bool partial{};
 };
-// Oversized timelines keep compressed data and decode one rectangle per tick.
+// Oversized timelines keep compressed data with bounded rectangle lookahead.
 WebpAnimation prepare_webp_playback(std::span<const std::uint8_t> bytes);
 WebpAnimation prepare_webp_playback(std::vector<std::uint8_t>&& bytes);
 // Decode all rectangles with a 128 MiB retained raster budget.

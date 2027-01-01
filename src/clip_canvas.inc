@@ -169,13 +169,7 @@ struct ClipStack {
     require(it != map.end());
     return it->second;
   }
-  void paint(Canvas &canvas, B file, int id, Budget &work, ClipRun* run=nullptr) const {
-    const auto &layer = lookup(layers, id);
-    const auto &p = lookup(planes, lookup(info, lookup(maps, layer.mipmap)));
-    require(p.layer == id && p.w && p.h && p.w <= 100000 && p.h <= 100000 &&
-            p.nx == (p.w + 255) / 256 && p.ny == (p.h + 255) / 256);
-    require(layer.opacity >= 0 && layer.opacity <= 256 && !layer.mask &&
-            (!layer.clip||(run&&layer.clip==1)));
+  static Blend blendMode(const Layer& layer,bool isRoot){
     // Composite codes at the start of the CLIP table are shared by paper
     // and paint planes. Do not guess later correction/effect modes.
     constexpr Blend modes[]{Blend::normal,Blend::darken,Blend::multiply,Blend::burn,
@@ -183,8 +177,17 @@ struct ClipStack {
                             Blend::dodge,Blend::glow,Blend::add,Blend::add,Blend::overlay,
                             Blend::soft,Blend::hard};
     require(layer.mode>=0 && unsigned(layer.mode)<std::size(modes) &&
-            layer.mode!=9 && layer.mode!=11 && (id!=root || !layer.mode));
-    auto mode=modes[layer.mode];
+            layer.mode!=9 && layer.mode!=11 && (!isRoot || !layer.mode));
+    return modes[layer.mode];
+  }
+  void paint(Canvas &canvas, B file, int id, Budget &work, ClipRun* run=nullptr) const {
+    const auto &layer = lookup(layers, id);
+    const auto &p = lookup(planes, lookup(info, lookup(maps, layer.mipmap)));
+    require(p.layer == id && p.w && p.h && p.w <= 100000 && p.h <= 100000 &&
+            p.nx == (p.w + 255) / 256 && p.ny == (p.h + 255) / 256);
+    require(layer.opacity >= 0 && layer.opacity <= 256 && !layer.mask &&
+            (!layer.clip||(run&&layer.clip==1)));
+    auto mode=blendMode(layer,id==root);
     auto alpha = unsigned(layer.opacity * 255 + 128) / 256;
     if(run)run->begin(layer.clip!=0,layer.next&&lookup(layers,layer.next).clip,alpha,mode);
     work.use(p.w, p.h);
@@ -272,7 +275,8 @@ struct ClipStack {
         }
         if(!hidden&&(l.visible&1)&&l.opacity){
           if(l.child){
-            require(!l.mode&&!l.clip&&!l.mask&&!l.x&&!l.y&&l.opacity>0&&l.opacity<=256);
+            auto mode=blendMode(l,false);
+            require(!l.clip&&!l.mask&&!l.x&&!l.y&&l.opacity>0&&l.opacity<=256);
             require(Size(dst.image.width)*dst.image.height*(depth+2)<=(48u<<20));
             work.use(w,h);
             Canvas group(w,h,edge);
@@ -280,11 +284,11 @@ struct ClipStack {
             auto opacity=unsigned(l.opacity*255+128)/256;
             if(l.next&&lookup(layers,l.next).clip){
               run.strength=opacity;
-              run.mode=Blend::normal;
+              run.mode=mode;
               run.base.emplace(std::move(group));
             }else{
               for(Size i=0;i<dst.image.pixels.size();i+=4)
-                dst.merge(dst.image.pixels.data()+i,group,i,opacity,Blend::normal);
+                dst.merge(dst.image.pixels.data()+i,group,i,opacity,mode);
             }
           }else{
             // Empty folders and rasterized type-zero objects also have a

@@ -37,6 +37,83 @@ struct SketchBoard {
                 ref.find_first_of("\\:")==Str::npos);
         return ref;
     }
+    struct Stop { double offset; std::array<Byte,4> bgra; };
+    struct Ramp {
+        std::vector<Stop> stops;
+        double x,y,u,v,ratio;
+        bool radial;
+        std::array<Byte,4> sample(double px,double py)const{
+            px-=x;py-=y;
+            double t=px*u+py*v;
+            if(radial)t=std::hypot(t,(py*u-px*v)/ratio);
+            auto b=std::upper_bound(stops.begin(),stops.end(),t,[](double t,const Stop& p){return t<p.offset;});
+            if(b==stops.begin())return b->bgra;
+            auto& a=b[-1];
+            if(b==stops.end())return a.bgra;
+            double f=(t-a.offset)/(b->offset-a.offset);
+            auto c=a.bgra;
+            for(unsigned k=0;k<4;++k)c[k]=Byte(std::lerp(double(c[k]),double(b->bgra[k]),f)+.5);
+            return c;
+        }
+    };
+    static std::pair<double,double> point(Str s){
+        require(s.starts_with('{')&&s.ends_with('}')&&s.size()<=128);
+        s=s.substr(1,s.size()-2);
+        auto comma=s.find(',');
+        require(comma!=Str::npos);
+        auto component=[](Str n){
+            while(n.starts_with(' '))n.remove_prefix(1);
+            while(n.ends_with(' '))n.remove_suffix(1);
+            double a=number<double>(n);
+            require(std::abs(a)<=10000);
+            return a;
+        };
+        return {component(s.substr(0,comma)),component(s.substr(comma+1))};
+    }
+    static Ramp gradient(const J& g,double w,double h){
+        auto [x,y]=point(json::member(g,"from",K::string).text);
+        auto [a,b]=point(json::member(g,"to",K::string).text);
+        double dx=(a-x)*w,dy=(b-y)*h,d=dx*dx+dy*dy;
+        auto kind=scalar(g,"gradientType");
+        require(d>1e-12&&(kind==0||kind==1));
+        auto ratio=scalar(g,"elipseLength",1);
+        if(!ratio)ratio=1;
+        require(ratio>0&&ratio<=10000);
+        Ramp r{{},x*w,y*h,dx/d,dy/d,ratio,kind==1};
+        for(auto& item:json::member(g,"stops",K::array).array){
+            auto t=fraction(item,"position",0);
+            require(r.stops.size()<128&&(r.stops.empty()||r.stops.back().offset<=t));
+            r.stops.push_back({t,color(field(item,"color"))});
+        }
+        require(r.stops.size()>=2);
+        return r;
+    }
+    // Only numeric geometry and escaped text enter our own SVG rasterizer.
+    // Font files, external resources and archived objects are not opened.
+    static std::string label(const J& j,double w,double h,std::array<Byte,4>& ink){
+        auto& attributed=field(j,"attributedString");
+        auto& value=json::member(attributed,"string",K::string).text;
+        auto& runs=json::member(attributed,"attributes",K::array).array;
+        require(!value.empty()&&value.size()<=4096&&runs.size()==1&&scalar(runs[0],"location")==0);
+        auto& attrs=field(runs[0],"attributes");
+        auto& font=field(field(attrs,"MSAttributedStringFontAttribute"),"attributes");
+        double size=scalar(font,"size");
+        require(size>0&&size<=2048);
+        auto align=scalar(field(attrs,"paragraphStyle"),"alignment");
+        require(align==0||align==1||align==2||align==4);
+        auto x=align==1?w:align==2?w*.5:0.;
+        ink=color(field(attrs,"MSAttributedStringColorAttribute"));
+        std::string s="<text x='"+std::to_string(x)+"' y='"+std::to_string((h+size*.65)*.5)+
+            "' font-size='"+std::to_string(size)+"' text-anchor='"+(align==1?"end":align==2?"middle":"start")+"'>";
+        for(unsigned char c:value){
+            require(c>=32);
+            if(c=='&')s+="&amp;";
+            else if(c=='<')s+="&lt;";
+            else if(c=='>')s+="&gt;";
+            else s+=char(c);
+        }
+        return s+"</text>";
+    }
     struct Mark {
         double x,y,w,h;
         std::array<Byte,4> fill{};
@@ -47,6 +124,8 @@ struct SketchBoard {
         double radius{},angle{};
         bool motion{};
         double corner{},stroke{},outside{};
+        std::optional<Ramp> ramp;
+        std::string glyphs;
     };
     unsigned width{},height{};
     std::vector<Mark> marks;
@@ -58,6 +137,7 @@ struct SketchBoard {
                 !flag(j,"isFlippedVertical")&&!scalar(j,"rotation"));
         auto& frame=json::member(j,"frame",K::object);
         x+=scalar(frame,"x");y+=scalar(frame,"y");
+        require(std::abs(x)<=1000000&&std::abs(y)<=1000000);
         const auto& style=field(j,"style");
         const auto& context=field(style,"contextSettings");
         double opacity=fraction(context,"opacity");
@@ -76,7 +156,7 @@ struct SketchBoard {
             return;
         }
         Mark m{x,y,scalar(frame,"width"),scalar(frame,"height")};
-        require(m.w>0&&m.h>0&&marks.size()<1024);
+        require(m.w>0&&m.w<=300000&&m.h>0&&m.h<=300000&&marks.size()<1024);
         m.opacity=unit(float(opacity));
         const auto blendMode=scalar(context,"blendMode");
         constexpr Blend modes[]{Blend::normal,Blend::darken,Blend::multiply,Blend::burn,
@@ -85,7 +165,15 @@ struct SketchBoard {
             Blend::color,Blend::luminosity};
         require(blendMode>=0&&blendMode<std::size(modes)&&blendMode==int(blendMode));
         m.mode=modes[unsigned(blendMode)];
-        if(type=="bitmap"){
+        if(type=="text"){
+            m.glyphs=label(j,m.w,m.h,m.fill);
+            for(auto& fill:field(style,"fills").array)if(flag(fill,"isEnabled",true)){
+                require(!scalar(fill,"fillType"));
+                m.fill=color(field(fill,"color"));
+            }
+            for(auto& v:borders)require(!flag(v,"isEnabled",true));
+            marks.push_back(std::move(m));
+        }else if(type=="bitmap"){
             m.bitmap=reference(field(j,"image"),"images/");
             if(filtered){
                 auto kind=scalar(blur,"type");
@@ -113,9 +201,12 @@ struct SketchBoard {
             }
             for(auto& fill:field(style,"fills").array){
                 if(!flag(fill,"isEnabled",true))continue;
-                require(!scalar(fill,"fillType")&&marks.size()<1024);
-                m.fill=color(field(fill,"color"));
+                require(marks.size()<1024);
+                auto kind=scalar(fill,"fillType");
+                if(kind==1)m.ramp=gradient(field(fill,"gradient"),m.w,m.h);
+                else{require(kind==0);m.fill=color(field(fill,"color"));}
                 marks.push_back(m);
+                m.ramp.reset();
             }
             for(auto& v:borders){
                 if(!flag(v,"isEnabled",true))continue;
@@ -147,7 +238,7 @@ struct SketchBoard {
         }
         auto& f=json::member(board,"frame",K::object);
         auto w=scalar(f,"width"),h=scalar(f,"height");
-        require(w>=1&&h>=1&&w==int(w)&&h==int(h));
+        require(w>=1&&h>=1&&w<=300000&&h<=300000&&w==int(w)&&h==int(h));
         width=unsigned(w);height=unsigned(h);geometry(width,height);
         if(flag(board,"hasBackgroundColor"))
             marks.push_back({0,0,w,h,color(field(board,"backgroundColor"))});
@@ -214,7 +305,13 @@ struct SketchBoard {
         Size filterBudget=64u<<20;
         for(auto m:marks){
             Image bitmap;
-            if(!m.bitmap.empty()){
+            if(!m.glyphs.empty()){
+                unsigned w=unsigned(std::ceil(m.w)),h=unsigned(std::ceil(m.h));
+                cost.use(w,h);
+                std::string svg="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+"'>"+m.glyphs+"</svg>";
+                read_svg({reinterpret_cast<const Byte*>(svg.data()),svg.size()},&bitmap,edge);
+                require(bitmap.width&&bitmap.height);
+            }else if(!m.bitmap.empty()){
                 auto b=a.get(m.bitmap,32u<<20);
                 if(has_png_signature(b)){
                     cost.use(dword(b,16),dword(b,20));
@@ -232,12 +329,13 @@ struct SketchBoard {
             cost.use(w,h);
             dst.visit(left,top,w,h,[&](Byte* out,unsigned u,unsigned v){
                 double x=left+int(u)-m.x,y=top+int(v)-m.y;
-                auto c=m.fill;
-                if(!m.bitmap.empty()){
+                auto c=m.ramp?m.ramp->sample(x+.5,y+.5):m.fill;
+                if(!bitmap.pixels.empty()){
                     auto i=unsigned(std::clamp((x+.5)/m.w,0.,1.)*(bitmap.width));
                     auto j=unsigned(std::clamp((y+.5)/m.h,0.,1.)*(bitmap.height));
                     auto pos=Size(std::min(j,bitmap.height-1))*bitmap.width+std::min(i,bitmap.width-1);
-                    std::copy_n(bitmap.pixels.data()+4*pos,4,c.data());
+                    if(m.glyphs.empty())std::copy_n(bitmap.pixels.data()+4*pos,4,c.data());
+                    else c[3]=Byte(mul(c[3],bitmap.pixels[4*pos+3]));
                 }
                 double aa=1;
                 if(m.oval||m.corner||m.stroke){
@@ -268,8 +366,11 @@ struct SketchBoard {
 };
 Scene sketch_canvas(std::shared_ptr<Archive> a){
     auto parse=[&](Str key){
-        auto data=a->get(key,2u<<20);
-        return json::Parser(text(data),2u<<20,98304,48).parse();
+        // Large shared style libraries live in the index. Release the
+        // index before parsing the selected page, never open other pages.
+        constexpr unsigned limit=8u<<20;
+        auto data=a->get(key,limit);
+        return json::Parser(text(data),limit,320000,48).parse();
     };
     using K=json::Json::Kind;
     auto doc=parse("document.json");
@@ -277,6 +378,7 @@ Scene sketch_canvas(std::shared_ptr<Archive> a){
     auto index=SketchBoard::scalar(doc,"currentPageIndex");
     require(index>=0&&index==int(index)&&index<double(pages.size()));
     auto name=SketchBoard::reference(pages[unsigned(index)],"pages/");
+    doc={};
     auto page=parse(name.ends_with(".json")?name:name+".json");
     require(json::member(page,"_class",K::string).text=="page");
     std::vector<SketchBoard> boards;

@@ -1,5 +1,6 @@
 #pragma once
 #include "webp_canvas.hpp"
+#include <array>
 #include <future>
 #include <optional>
 namespace cpv {
@@ -37,7 +38,11 @@ private:
     void show(std::size_t index);
     WebpAnimation animation_;
     std::optional<WebpCanvas> canvas_;
-    std::future<Image> upcoming_;
+    struct Slot {
+        std::future<Image> decoded;
+        std::size_t bytes{};
+    };
+    std::array<Slot,3> pending_{};
     mutable Image expanded_;
     bool direct_{};
     std::size_t index_{};
