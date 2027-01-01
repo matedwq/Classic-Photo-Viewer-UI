@@ -1,0 +1,40 @@
+name: Stage 82 · additional camera sensor checks
+on:
+  push:
+    branches: ['stage82-1.7.7']
+    paths: ['.github/workflows/stage82-sensors.yml']
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      max-parallel: 3
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - name: Compile native camera probes from the two pinned revisions
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          for dir in reference candidate; do
+            revision=3dcc618b13e4b19e2e88bcbec2a3e5bca81e60d2a3ff56ecf7d2a2dfb0ef311c
+            if test "$dir" = candidate; then revision=64e83b5e4c155f5725f0935cdea987a7eecbf481dc9ec39616826b674fd6a155; fi
+            git init --object-format=sha256 "$dir"
+            git -C "$dir" fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$revision"
+            git -C "$dir" checkout --detach FETCH_HEAD
+            cmake -S "$dir" -B "$dir/out" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$dir/out" --parallel 4 --target stage49_camera
+          done
+      - name: Validate sensor planes, full views and thumbnail streams
+        run: python3 tools/stage82_sensors.py reference/out/stage49_camera candidate/out/stage49_camera ${{ matrix.part }} 4 > inventory.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inventory-${{ matrix.part }}
+          path: inventory.jsonl
+          if-no-files-found: error
