@@ -43,6 +43,9 @@ void verify_sequence(const B& config,const B& idr,const B& next,const B& last,
     }
     auto reference=player.image().pixels;
     check(player.advance()&&player.delay_ms()==125&&player.image().pixels!=reference,"AVCS prediction");
+    HeifPlayback reversed(sequence(idr,next,config,48,32,true,true));
+    check(reversed.image().pixels==player.image().pixels&&reversed.delay_ms()==125,"AVCS preroll");
+    check(reversed.advance()&&reversed.image().pixels==reference&&reversed.delay_ms()==100,"AVCS sync restart");
 }
 void verify_predictions(){
     // CAVLC

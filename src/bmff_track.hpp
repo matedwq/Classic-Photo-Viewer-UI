@@ -32,7 +32,7 @@ inline B child(B b, std::string_view type) {
 struct Track {
     bool predictive{},reordered{};
     std::vector<B> samples;
-    std::vector<unsigned> delays,order;
+    std::vector<unsigned> delays,order,sync;
     std::uint64_t plays{1}; // zero means indefinite
 };
 // Top-level media boxes need not be contiguous. A sample must fit in
@@ -245,7 +245,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
                 // AVIS can also reorder independently coded samples. For AV1
                 // the sync table determines whether to retain decoder state.
                 track.reordered=true;
-                if(hevc)track.predictive=true;
+                if(hevc||std::int32_t(offset)==INT32_MIN)track.predictive=true;
             }
         }
         require(total==n);
@@ -257,6 +257,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
         for (unsigned i = 0; i < count; ++i) {
             const auto index = get(sync, 8 + 4 * i);
             require(index > last && index <= n);
+            if(avc)track.sync.push_back(index-1);
             last = index;
         }
         track.predictive |= count < n;
@@ -278,7 +279,7 @@ inline Track read_track(B trak, B media, const MediaData& data,unsigned movieSca
         // only after sorting a contiguous composition timeline.
         auto pts=[&](unsigned i){return std::int64_t(starts[i])+shifts[i];};
         // The reserved signed composition offset marks a decode-only sample.
-        if(hevc) std::erase_if(display,[&](unsigned i){return shifts[i]==INT32_MIN;});
+        std::erase_if(display,[&](unsigned i){return shifts[i]==INT32_MIN;});
         require(!display.empty());
         std::ranges::sort(display,{},pts);
         require(pts(display.front())>=0);

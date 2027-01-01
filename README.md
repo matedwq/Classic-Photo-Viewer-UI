@@ -1,10 +1,10 @@
 # Classic Photo Viewer UI · Development archive
 
-This branch keeps the full development tree for 1.8.1 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
+This branch keeps the full development tree for 1.8.2 and the roadmap for subsequent releases. [main](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/main) contains the shipping C++ sources, build files, licence and product overview. The two branches have independent histories.
 
 ## Roadmap after 1.8.0
 
-[Stages 86–95](docs/ROADMAP_AFTER_1.8.0.md) cover 1.8.1 through 1.9.0. [Stage 86](docs/STAGE_86.md) covers first photo latency, JPEG, thumbnails, navigation and diagnostics.
+[Stages 86–95](docs/ROADMAP_AFTER_1.8.0.md) cover 1.8.1 through 1.9.0. [Stage 86](docs/STAGE_86.md) covers first photo latency, JPEG, thumbnails, navigation and diagnostics. [Stage 87](docs/STAGE_87.md) covers image sequences, prediction, VVC header inspection, JPEG XL and thumbnails.
 
 ## Roadmap after 1.7.0
 

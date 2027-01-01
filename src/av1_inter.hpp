@@ -28,13 +28,18 @@ class Av1Video {
     std::weak_ptr<const Av1Picture> shownKey_;
     std::vector<std::uint8_t> header_;
     std::uint64_t work_{};
-    std::shared_ptr<const Av1Picture> decode_sample(std::span<const std::uint8_t>,bool,unsigned,bool);
+    std::shared_ptr<const Av1Picture> decode_sample(std::span<const std::uint8_t>,bool,unsigned,bool,bool);
 
   public:
     std::shared_ptr<const Av1Picture> decode(std::span<const std::uint8_t>, bool layered = false,unsigned point=0);
+    // A timed sample may contain only future references. Standalone
+    // images still require a displayable frame.
+    std::shared_ptr<const Av1Picture> decode_timed(std::span<const std::uint8_t> bytes,bool mask=false){
+        return decode_sample(bytes,true,0,mask,true);
+    }
     // A reference-only alpha sample updates the slots but has no new display.
     std::shared_ptr<const Av1Picture> decode_mask(std::span<const std::uint8_t> bytes){
-        return decode_sample(bytes,true,0,true);
+        return decode_timed(bytes,true);
     }
 };
 struct Av1VideoFrame {

@@ -95,7 +95,7 @@ B still(const B& data,const B& cfg=config(),unsigned w=16,unsigned h=16){
     add(meta,box("iprp",groups));add(f,box("meta",meta));return f;
 }
 B sequence(const B& a=sample(25,16),const B& b=sample(25,235),const B& cfg=config(),
-           std::uint8_t w=16,std::uint8_t h=16,bool predictive=false){
+           std::uint8_t w=16,std::uint8_t h=16,bool predictive=false,bool reorder=false){
     B f=box("ftyp",{'a','v','c','s',0,0,0,0,'m','s','f','1'});
     unsigned offset=unsigned(f.size())+8;
     B data=a;add(data,b);add(f,box("mdat",data));
@@ -107,6 +107,7 @@ B sequence(const B& a=sample(25,16),const B& b=sample(25,235),const B& cfg=confi
     add(table,box("stco",pack({0,1,offset})));
     add(table,box("stsc",pack({0,1,1,2,1})));
     add(table,box("stts",pack({0,2,1,100,1,125})));
+    if(reorder)add(table,box("ctts",pack({1u<<24,2,1,125,1,unsigned(-100)})));
     if(predictive)add(table,box("stss",pack({0,1,1})));
     B media=box("mdhd",pack({0,0,0,1000,225}));
     add(media,box("hdlr",pack({0,0,0x70696374})));

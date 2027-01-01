@@ -3,6 +3,7 @@
 #include "diagnostic.hpp"
 #include "heif_playback.hpp"
 #include "heif_typed.hpp"
+#include "vvc.hpp"
 #include "tiff.hpp"
 #include <chrono>
 #include "bmff.hpp"
@@ -339,6 +340,14 @@ void coding(Bytes b,Result& r){
         r.depth=info.depth;
         r.profile=info.profile==0?"MAIN":info.profile==1?"HIGH":info.profile==2?"PROFESSIONAL":"UNKNOWN";
     }else if(r.format=="HEIF"){
+        auto file=parse_bmff(b);
+        constexpr auto vvic=fourcc('v','v','i','c');
+        if(file.major_brand==vvic||std::ranges::find(file.compatible_brands,vvic)!=file.compatible_brands.end()){
+            const auto still=inspect_vvc_still(b);
+            r.depth=still.depth;
+            r.compression="VVC";
+            return;
+        }
         auto h=parse_heif_for_display(b);
         auto id=h.graph.items.primary_id;
         for(const auto& ref:h.graph.references)

@@ -882,7 +882,7 @@ JxlPlayback::JxlPlayback(std::span<const uint8_t> bytes,bool poster,bool progres
             // input together. The full pass keeps its original decode limits.
             const bool fits=area<=(32u<<20)&&area*4+bytes.size()<=(128u<<20);
             refining_=progressive&&!decode_policy.serial&&!poster&&!j.animated&&visible&&f.last&&
-                !f.modular&&f.passes>1&&j.xyb&&completeMask&&!f.noise&&!f.splines&&
+                !f.modular&&f.passes>1&&completeMask&&!f.noise&&!f.splines&&
                 area>=(1u<<18)&&fits;
             f.firstPassOnly=refining_;
             auto im=r.image(f);

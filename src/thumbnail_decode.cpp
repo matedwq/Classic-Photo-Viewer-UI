@@ -1183,9 +1183,17 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             PreviewWorkers slots(host,info.admitted_work_pixels>=512*1024);
             const auto workers=slots.count;
             if(predicted&&!reduce&&selected==typed.graph.items.primary_id){
-                // Both reconstructions count against the request before
-                // allocating either surface. Budget errors must propagate.
-                bmff_budget(typed,master,limits,info);
+                // The selected intra anchor was charged above. Charge every
+                // validated predictive picture before reconstructing it.
+                for(auto id=master;id!=selected;){
+                    bmff_budget(typed,id,limits,info);
+                    const auto& refs=typed.graph.references;
+                    const auto edge=std::ranges::find_if(refs,[&](const auto& r){
+                        return r.from==id&&r.type==fourcc('p','r','e','d');
+                    });
+                    if(edge==refs.end()||edge->to.size()!=1)invalid("HEIF prediction source");
+                    id=edge->to.front();
+                }
                 try{
                     image=decode_heif_prediction(bytes,typed,master,workers);
                     info.path="heif-predicted";

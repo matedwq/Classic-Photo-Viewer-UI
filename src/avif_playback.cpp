@@ -113,23 +113,21 @@ struct AvifPlayback::Stream {
     Track color, alpha;
     struct Decoder {
         Av1Video video;
-        std::shared_ptr<const Av1Picture> displayedMask;
+        std::shared_ptr<const Av1Picture> displayed;
         size_t next{};
-        auto step(B bytes,bool mask){
-            if(!mask)return video.decode(bytes,true);
-            // Decode all hidden references, but never show one as a mask.
-            // Preserve the last displayed opacity for this colour interval.
-            // The initial mask, empty samples and decoding errors stay strict.
-            if(auto picture=video.decode_mask(bytes))displayedMask=std::move(picture);
-            require(bool(displayedMask));
-            return displayedMask;
+        void step(B bytes,bool mask){
+            // Hidden dependencies update slots only. Both tracks can
+            // preroll before the first presented interval. A held frame
+            // must have been shown, never merely marked showable.
+            if(auto picture=video.decode_timed(bytes,mask))displayed=std::move(picture);
         }
         template<class Consume>
         auto read(const Track& track, unsigned i, const AvifImageInfo& info, bool mask, Consume consume) {
             if(!track.predictive)return consume(key(track.samples[i],info));
-            if(i<next){next=0;video=Av1Video{};displayedMask.reset();}
-            while(next<i)step(track.samples[next++],mask);
-            auto picture=step(track.samples[next++],mask);
+            if(i<next){next=0;video=Av1Video{};displayed.reset();}
+            while(next<=i)step(track.samples[next++],mask);
+            const auto& picture=displayed;
+            require(bool(picture));
             const auto& r=picture->raster;
             require(r.planes[0].width==info.width&&r.planes[0].height==info.height);
             if(picture->grain.apply)return consume(present_av1_picture(*picture));

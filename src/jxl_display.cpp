@@ -352,6 +352,28 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
     if(!transfer.empty()&&j.primaries==1&&j.transfer!=16&&j.transfer!=18&&!decode_policy.scalar){
         encoded.reserve(transfer.size());
         for(float x:transfer)encoded.push_back(srgb(x));
+        if(!j.alpha){
+            // Resolve plane layout once. A word store per pixel also
+            // avoids rerunning the alpha and profile switches on RGB.
+            const int high=int(encoded.size())-1;
+            const auto* table=encoded.data();
+            auto code=[&](int v){return unsigned(table[std::clamp(v,0,high)]);};
+            const int* red=planes[0].data.data();
+            const int* green=planes[j.gray?0:1].data.data();
+            const int* blue=planes[j.gray?0:2].data.data();
+            heif_parallel_for(0,j.height,out.pixels.size()>=1048576?4:1,[&](size_t y){
+                const size_t end=(y+1)*j.width;
+                for(size_t i=y*j.width;i<end;++i){
+                    const auto r=code(red[i]);
+                    const unsigned rgb=j.gray?r*0x10101u:(r<<16)|(code(green[i])<<8)|code(blue[i]);
+                    const uint32_t pixel=0xff000000u|rgb;
+                    if constexpr(std::endian::native==std::endian::little)
+                        std::memcpy(out.pixels.data()+4*i,&pixel,4);
+                    else for(unsigned c=0;c<4;++c)out.pixels[4*i+c]=uint8_t(pixel>>(8*c));
+                }
+            });
+            return out;
+        }
     }
     heif_parallel_for(0,j.height,out.pixels.size()>=1048576?4:1,[&](size_t y){
       const size_t end=(y+1)*j.width;
