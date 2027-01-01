@@ -1,0 +1,124 @@
+name: Stage 86 qualified installer lifecycle
+on:
+  push:
+    branches: ['stage86-1.8.1']
+    paths: ['.github/workflows/stage86-install.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lifecycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"os": "windows-latest", "run": 53169727339, "name": "stage86-windows-latest"}, {"os": "windows-11-arm", "run": 53169727339, "name": "stage86-windows-11-arm"}, {"os": "macos-15", "run": 53169727302, "name": "stage86-apple-installer"}, {"os": "macos-26", "run": 53169727302, "name": "stage86-apple-installer"}]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.run }}
+          name: ${{ matrix.name }}
+          github-token: ${{ github.token }}
+          path: incoming
+      - name: Install 1.8.0, upgrade to the checked build and remove on a fresh runner
+        shell: bash
+        env:
+          CPV_TEST_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
+          "$py" - <<'PY'
+          """Exercise real packages only on clean, disposable GitHub hosted workers."""
+          import hashlib,json,os,platform,subprocess as sp,sys,time
+          from pathlib import Path
+          assert os.environ['GITHUB_REPOSITORY']=='matedwq/Classic-Photo-Viewer-UI'
+          assert os.environ['CPV_TEST_ENVIRONMENT']=='github-hosted'
+          def run(*args):
+              print('Run',*args,flush=True)
+              sp.run(list(map(str,args)),check=True,timeout=160)
+          def read(*args):
+              return sp.check_output(list(map(str,args)),timeout=55).decode().strip()
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def sha(p):return digest(p.read_bytes())
+          def download(name):
+              p=Path('previous')/name
+              p.parent.mkdir(exist_ok=True)
+              url='https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/'+name
+              run('curl','-fsSL','--proto','=https','--retry','3','--max-filesize','20000000',url,'-o',p)
+              assert sha(p)==previous[name]
+              return p.absolute()
+          host=os.environ['RUNNER_OS']
+          log={'host':host,'arch':os.environ['RUNNER_ARCH'],'cases':[]}
+          previous={"ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.pkg": "4ba5937596402c9f07bf74b6c5f0b4941293aa35e00cbf064e51e2b00eef9426", "ClassicPhotoViewerSetup-arm64.exe": "5779b7f2fa5364314c236daa5efc38b7ad82dc0adcbc6409c38645643f855aa5", "ClassicPhotoViewerSetup.exe": "854287b601eda6cab417427529b1173ba60703dac28fbb19dfbc6aa64872880f"}
+          expected={"ClassicPhotoViewer-1.8.1-macOS-Apple-silicon-arm64.pkg": "9e08f0646be6a3414c9437995e36c3c62689108424adb415effc39788455133b", "ClassicPhotoViewerSetup-arm64.exe": "52f540cd2d13a09d19391167eab117665e56d49cacf7be6d40079c081a9aed99", "ClassicPhotoViewerSetup.exe": "f37be1e70db25cf0c4a475eba80bc3a78b428ff001575d8e8a708dd3afad78dd"}
+          def record(case):
+              log['cases'].append(case)
+              print(case,'passed',flush=True)
+          if host=='Windows':
+              import ctypes
+              assert ctypes.windll.shell32.IsUserAnAdmin()
+              root=Path(os.environ['ProgramFiles'])/'ClassicPhotoViewer'
+              assert not root.exists()
+              folder=Path('incoming/build/Release').absolute()
+              fn='ClassicPhotoViewerSetup'+('-arm64' if log['arch']=='ARM64' else '')+'.exe'
+              old=download(fn)
+              new=folder/fn
+              assert sha(new)==expected[fn]
+              files=['ClassicPhotoViewer.exe','ClassicPhotoThumbnail.dll','ClassicPhotoViewerUninstall.exe']
+              log.update(previous=sha(old),candidate=sha(new))
+              for case,exe in [('install 1.8.0',old),('upgrade 1.8.1',new)]:
+                  run(exe,'--verify-package')
+                  run(exe,'--install','--quiet','--no-associations','--thumbnails')
+                  payload=exe.read_bytes()
+                  for name in files:
+                      data=(root/name).read_bytes()
+                      assert len(data)>10000 and payload.count(data)==1,name
+                      if exe==new:assert data==(folder/name).read_bytes()
+                  assert not (root/'ClassicPhotoViewerSetup.exe').exists()
+                  record(case)
+              run(root/files[-1],'--uninstall','--quiet')
+              for _ in range(120):
+                  if not root.exists() or not list(root.iterdir()):break
+                  time.sleep(0.5)
+              assert not root.exists() or not list(root.iterdir()),list(root.iterdir())
+              record('native removal')
+              run(new,'--install','--quiet','--no-associations','--no-thumbnails')
+              assert (root/files[0]).read_bytes()==(folder/files[0]).read_bytes()
+              assert not (root/files[1]).exists()
+              record('clean installation with thumbnails disabled')
+              run(new,'--uninstall','--quiet')
+              assert not root.exists() or not list(root.iterdir())
+              record('setup removal')
+          else:
+              assert host=='macOS' and log['arch']=='ARM64'
+              log['os']=platform.mac_ver()[0]
+              root=Path('/Applications/ClassicPhotoViewer.app')
+              receipt='io.github.matedwq.cpv.installer'
+              assert not root.exists() and not root.is_symlink()
+              assert receipt not in read('pkgutil','--pkgs').splitlines()
+              old=download('ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.pkg')
+              new=Path('incoming/ClassicPhotoViewer-1.8.1-macOS-Apple-silicon-arm64.pkg')
+              assert sha(new)==expected[new.name]
+              log.update(previous=sha(old),candidate=sha(new))
+              for case,pkg,version in [('install 1.8.0',old,'1.8.0'),('upgrade 1.8.1',new,'1.8.1')]:
+                  run('sudo','installer','-pkg',pkg,'-target','/')
+                  assert 'version: '+version in read('pkgutil','--pkg-info',receipt)
+                  run('codesign','--verify','--strict','--deep',root)
+                  for bundle in [root,root/'Contents/PlugIns/ClassicPhotoThumbnail.appex']:
+                      assert read('plutil','-extract','CFBundleShortVersionString','raw',bundle/'Contents/Info.plist')==version
+                  record(case)
+              # Move this job's installed bundle out of Applications and retire its receipt.
+              scratch=Path(os.environ['RUNNER_TEMP'])/'removed-test-viewer.app'
+              assert not scratch.exists()
+              run('sudo','mv',root,scratch)
+              run('sudo','pkgutil','--forget',receipt)
+              assert scratch.is_dir() and not root.exists() and receipt not in read('pkgutil','--pkgs').splitlines()
+              record('bundle and receipt removal')
+          Path('lifecycle.json').write_text(json.dumps(log,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifecycle-${{ matrix.os }}
+          path: lifecycle.json
+          if-no-files-found: error
