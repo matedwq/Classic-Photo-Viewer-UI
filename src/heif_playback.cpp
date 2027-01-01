@@ -135,6 +135,14 @@ struct Timeline {
     Track track;
     B avcConfig;
     AvcReference avcPrevious;
+    unsigned avcNext{};
+    // A sync entry is only a candidate. Starting with empty state also
+    // verifies that the decoder can reconstruct it without a reference.
+    unsigned start(unsigned next,unsigned i)const{
+        auto it=std::upper_bound(track.sync.begin(),track.sync.end(),i);
+        unsigned base=it==track.sync.begin()?0:*std::prev(it);
+        return next>i?base:std::max(next,base);
+    }
     HevcConfig config;
     std::optional<HeifColor> nclx,icc;
     unsigned width{},height{};
@@ -170,11 +178,17 @@ struct Timeline {
             const auto props=desc.subspan(94);
             if(avc){
                 avcConfig=child(props,"avcC");
-                require(!avcConfig.empty()&&!child(props,"hvcC").data()&&(!track.reordered||poster));
+                require(!avcConfig.empty()&&!child(props,"hvcC").data());
                 if(track.predictive&&!poster){
-                    // The AVC subset references the preceding coded frame.
-                    // A reversed or trimmed edit would require preroll.
-                    for(unsigned i=0;i<track.order.size();++i)require(track.order[i]==i);
+                    // Charge every hidden decode, including repeated
+                    // preroll after a reverse edit or composition jump.
+                    unsigned next=0;
+                    std::uint64_t steps=0;
+                    for(auto i:track.order){
+                        steps+=i+1-start(next,i);
+                        next=i+1;
+                    }
+                    require(steps<=4096&&steps*width*height<=512ull*1024*1024);
                 }
                 require(!child(props,"clap").data()&&!child(props,"pasp").data());
             }else{
@@ -319,8 +333,12 @@ struct Timeline {
     std::optional<Cached> anchor,previous;
     Image frame(B b,unsigned i,std::uint64_t limit,unsigned workers){
         if(!avcConfig.empty()){
-            if(!i)avcPrevious={};
+            unsigned first=track.predictive?start(avcNext,i):i;
+            if(!first||!track.predictive||first!=avcNext)avcPrevious={};
+            for(unsigned j=first;j<i;++j)
+                decode_avc_picture(&avcPrevious,avcConfig,track.samples.at(j),width,height,limit);
             auto pic=decode_avc_picture(&avcPrevious,avcConfig,track.samples.at(i),width,height,limit);
+            avcNext=i+1;
             auto color=resolve_heif_color(pic.vui,nclx?&*nclx:nullptr);
             return render_heif_srgb(pic,color,b,icc?&*icc:nullptr,workers);
         }
@@ -402,19 +420,41 @@ Image decode_heif_prediction(B b,const HeifTyped& graph,std::uint32_t id,unsigne
     const auto master=select_heif_direct(graph,id),base=select_heif_direct(graph,anchor);
     if(master.config!=base.config||master.config->separate_layers)
         throw HeifUnsupported("HEIF item prediction configuration");
-    auto pic=parse_hevc_picture(b,*graph.graph.items.find(id),*master.config,true);
-    const auto& h=pic.slices.front().header;
-    if(!PredictivePicture::supported(pic)||!h.poc||h.reference_deltas.size()!=1||
-       h.reference_deltas.front()!=-int(h.poc))
-        throw HeifUnsupported("HEIF item prediction reference");
-    validate_heif_direct_geometry(master,pic.sps.core.prefix);
+    std::vector<unsigned> path;
+    for(auto current=id;current!=anchor;){
+        path.push_back(current);
+        auto edge=std::ranges::find_if(graph.graph.references,[&](const auto& r){
+            return r.type==fourcc('p','r','e','d')&&r.from==current;
+        });
+        if(path.size()>=32||edge==graph.graph.references.end()||edge->to.size()!=1)
+            throw HeifUnsupported("HEIF prediction path");
+        current=edge->to.front();
+    }
     auto ref=parse_hevc_picture(b,*graph.graph.items.find(anchor),*base.config);
     validate_heif_direct_geometry(base,ref.sps.core.prefix);
     const auto type=ref.slices.front().nal.type;
     if((type!=19&&type!=20)||!hevc_intra_supported(ref))
         throw HeifUnsupported("HEIF item prediction anchor");
-    auto planes=PredictivePicture(pic,reconstruct_hevc_visible(ref)).decode();
-    return render_heif_srgb(planes,resolve_heif_color(pic.sps.vui,master.nclx),b,master.icc,workers);
+    HevcPrevious history;
+    history.decode(ref);
+    unsigned poc=0;
+    HevcColorConfig color{};
+    for(auto it=path.rbegin();it!=path.rend();++it){
+        const auto props=select_heif_direct(graph,*it);
+        auto pic=parse_hevc_picture(b,*graph.graph.items.find(*it),*master.config,true);
+        validate_heif_direct_geometry(props,pic.sps.core.prefix);
+        const auto& h=pic.slices.front().header;
+        if(h.type!=1||h.poc<=poc||h.reference_deltas.size()!=1||h.reference_deltas.front()!=-int(h.poc-poc))
+            throw HeifUnsupported("HEIF item prediction reference");
+        if(h.poc==poc+1)history.decode(pic);
+        else{
+            history.image=PredictivePicture(pic,history.image).decode();
+            history.field.clear();
+        }
+        poc=h.poc;
+        if(*it==id)color=resolve_heif_color(pic.sps.vui,master.nclx);
+    }
+    return render_heif_srgb(history.image,color,b,master.icc,workers);
 }
 Image heif_poster(B b,std::uint64_t limit,unsigned workers){
     Timeline t(b,true);

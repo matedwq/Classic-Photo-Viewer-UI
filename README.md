@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.1/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.1/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.1/ClassicPhotoViewer-1.8.1-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.2/ClassicPhotoViewer-1.8.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -70,7 +70,9 @@ JPEG support includes predictive lossless JPEG (SOF3). The viewer can show intac
 
 TIFF support includes strips and tiles, legacy ZIP, planar YCbCr, selected SGILog LogLuv and ThunderScan images, straight RGBA JPEG strips and selected old-style JPEG scans. Large, mostly empty single-strip LZW images can open as an overview with native-resolution detail on zoom. A broken fax scan may show gaps where lines could not be recovered.
 
-AVCI still images and AVCS sequences support progressive 8-bit 4:2:0 pictures with square pixels, default scaling matrices and one or more ordered slices. The native decoder reads CAVLC and CABAC, applies the display crop and honours supported colour information. AVCS also supports P pictures predicted from the preceding frame. Interlacing, 8×8 transforms, B pictures, custom weights and multiple active references remain unsupported.
+AVCI still images and AVCS sequences support progressive 8-bit 4:2:0 pictures with square pixels, default scaling matrices and one or more ordered slices. The decoder reads CAVLC and CABAC, applies the display crop and honours supported colour information. AVCS can reconstruct preceding frames before a presentation edit. It supports subpixel motion and explicit luma and chroma weights with one active reference. High Profile CAVLC also supports 8×8 prediction and transforms. CABAC with 8×8 transforms, interlacing, B pictures, custom scaling lists and multiple active references remain unsupported.
+
+HEIF can resolve a chain of compatible single-reference HEVC pictures. Timed AVIF can retain the last displayed colour or opacity while processing hidden AV1 references. The diagnostic reader recognises a subset of VVC still-image headers in HEIF. VVC pixel decoding and thumbnails remain unsupported.
 
 HEIC and AVIF grids can reuse a tile in several positions. Supported HEIC images with associated alpha are converted to straight colour. Layered AVIF with a crop or mismatched colour and alpha previews requires both channels at the final resolution. Eligible progressive JPEG XL images can show an early pass while the viewer renders the full-quality result.
 
@@ -219,4 +221,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.1_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage86-1.8.1/docs/STAGE_86.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage87-1.8.2/docs/STAGE_87.md) · [License](LICENSE)

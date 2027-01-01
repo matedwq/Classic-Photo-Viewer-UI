@@ -44,12 +44,15 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
         if(!s.poc){current.poc=b.read(s.order);if(s.bottom)current.delta=b.se();}
         if(s.poc==1&&!s.constant){current.delta=b.se();if(s.bottom)current.delta2=b.se();}
         if(s.redundant)need(!b.ue());
+        Weight weights[3];
         if(predictive){
             const unsigned active=b.bit()?b.ue(31)+1:s.active;
             need(active==1&&s.references&&!b.bit()); // default short-term list
             if(s.weighted){
-                b.ue(7);b.ue(7);
-                need(!b.bit()&&!b.bit()); // default weights only
+                int yDen=int(b.ue(7)),cDen=int(b.ue(7));
+                weights[0].read(b,yDen,b.bit());
+                bool chroma=b.bit();
+                for(int c=1;c<3;++c)weights[c].read(b,cDen,chroma);
             }
             if(motion.empty()){
                 need(!index);
@@ -106,8 +109,10 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
                 p.left=left;p.above=above;p.corner=mx&&index>=first+cols+1;
                 p.upperRight=mx+1<cols&&index>=first+cols-1;
             }
+            bool canUseEight=false;
             if(!m.intra){
-                Prediction{*state,planes,motion,first,cols}.apply(b,s.cabac?&coder:nullptr,x,y,mode,m.skipped);
+                canUseEight=Prediction{*state,planes,motion,first,cols}.apply(b,s.cabac?&coder:nullptr,x,y,mode,m.skipped);
+                if(s.weighted)for(int c=0;c<3;++c)weights[c].apply(planes[c],mx,my);
             }else if(predictive){
                 need(!s.constrained);
                 for(int i=0;i<16;++i)motion[luma.index(x+dx(i),y+dy(i))].reference=-1;
@@ -127,7 +132,8 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
                     if(s.cabac)coder.restart();
                     m.pattern=47;m.dc=7;changed=false;return;
                 }
-                if(m.intra&&!type)for(int i=0;i<16;++i){
+                if(m.intra&&!type&&s.eight)m.eight=b.bit();
+                if(m.intra&&!type)for(int i=0;i<16;i+=m.eight?4:1){
                     const int u=x+dx(i),v=y+dy(i),k=luma.index(u,v);
                     const int pred=luma.hasLeft(u)&&luma.hasAbove(v)?
                         std::min(modes[k-1],modes[k-luma.pitch/4]):2;
@@ -138,11 +144,13 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
                         else rem=int(b.read(3));
                         modes[k]=Byte(rem+(rem>=pred));
                     }
+                    if(m.eight)modes[k+1]=modes[k+luma.pitch/4]=modes[k+luma.pitch/4+1]=modes[k];
                 }
                 if(m.intra)m.chroma=s.cabac?coder.chroma((a&&a->chroma)+(t&&t->chroma)):b.ue(3);
                 if(type)m.pattern=16*(((type-1)/4)%3)+(type>=13?15:0);
                 else if(s.cabac)m.pattern=coder.pattern(a?a->pattern:15,t?t->pattern:15);
                 else m.pattern=m.intra?intraCBP[b.ue(47)]:interCBP[b.ue(47)];
+                if(canUseEight&&s.eight&&(m.pattern&15))m.eight=b.bit();
                 int change=0;
                 if(type||m.pattern)change=s.cabac?coder.delta(changed):b.se(26);
                 need(change<=25);
@@ -168,9 +176,22 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
                     luma.predict(x,y,(type-1)&3,false);
                     dcBlock(0,dc);dc4(dc,qp);
                 }
-                for(int i=0;i<16;++i){
+                for(int i=0;i<16;i+=m.eight?4:1){
                     int u=x+dx(i),v=y+dy(i),k=luma.index(u,v);
-                    if(m.intra&&!type)luma.predict4(u,v,i,modes[k]);
+                    if(m.eight){
+                        if(m.intra)luma.directional<8>(u,v,i/4,modes[k]);
+                        if(m.pattern&(1<<(i/4))){
+                            int coefficients[64]{};
+                            for(int part=0;part<4;++part){
+                                Block list{};
+                                acBlock(luma,u+dx(part),v+dy(part),2,list);
+                                for(int j=0;j<16;++j)coefficients[scan8[j*4+part]]=list[zig[j]];
+                            }
+                            reconstruct8(luma.at(u,v),luma.pitch,coefficients,qp);
+                        }
+                        continue;
+                    }
+                    if(m.intra&&!type)luma.directional<4>(u,v,i,modes[k]);
                     Block block{};
                     if(m.pattern&(1<<(i/4)))acBlock(luma,u,v,type?1:2,block);
                     if(type)block[0]=dc[dy(i)+dx(i)/4];
@@ -201,6 +222,13 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
         else need(b.pos==b.end);
     }
     need(index==total);
+    // After CAVLC context prediction, deblocking uses the 8x8 block's
+    // combined nonzero status at all four of its 4x4 positions.
+    if(s.eight)for(int i=0;i<total;++i)if(metadata[i].eight)for(int j=0;j<16;j+=4){
+        int k=luma.index((i%cols)*16+dx(j),(i/cols)*16+dy(j)),d=luma.pitch/4;
+        auto& v=luma.counts;
+        v[k]=v[k+1]=v[k+d]=v[k+d+1]=Byte(v[k]||v[k+1]||v[k+d]||v[k+d+1]);
+    }
     HevcVisiblePicture pic;
     pic.bit_depth=8;pic.chroma=1;pic.vui=s.color;
     for(int c=0;c<3;++c){
@@ -215,6 +243,7 @@ HevcVisiblePicture picture(const Parameters& s,const std::vector<B>& packets,
                 const int neighbour=direction?cols:1;
                 const int step=direction?p.pitch:1,across=direction?1:p.pitch;
                 for(int i=0;i<n;i+=4){
+                    if(!c&&m.eight&&(i&4))continue;
                     if(!i&&(!(direction?my:mx)||(m.filter==2&&m.slice!=metadata[k-neighbour].slice)))continue;
                     const int qp=i?here:(here+q(k-neighbour)+1)/2;
                     auto* dst=p.at(mx*n+(direction?0:i),my*n+(direction?i:0));

@@ -6,7 +6,7 @@ struct Motion {
 struct Macro {
     unsigned slice{},pattern{},chroma{},dc{};
     int qp{},filter{},da{},db{};
-    bool intra{},large{},skipped{};
+    bool intra{},large{},skipped{},eight{};
 };
 
 // Motion is in quarter luma samples, hence eighth chroma samples. Filter
@@ -100,12 +100,12 @@ struct Prediction {
             compensate(planes[i],previous.planes[i],x/n,y/n,w/n,h/n,m,i!=0);
         }
     }
-    void apply(Bits& b,Arithmetic* coder,int x,int y,int mode,bool skip){
+    bool apply(Bits& b,Arithmetic* coder,int x,int y,int mode,bool skip){
         if(mode<3){
             int w=mode==2?8:16,h=mode==1?8:16;
             for(int v=y;v<y+16;v+=h)for(int u=x;u<x+16;u+=w)
                 partition(b,coder,u,v,w,h,skip);
-            return;
+            return true;
         }
         // For one active reference P_8x8 and P_8x8ref0 coincide.
         int sizes[4];
@@ -118,6 +118,25 @@ struct Prediction {
             int w=(sizes[i]&2)?4:8,h=(sizes[i]&1)?4:8;
             for(int j=0;j<8;j+=h)for(int k=0;k<8;k+=w)
                 partition(b,coder,u+k,v+j,w,h,false);
+        }
+        return !(sizes[0]|sizes[1]|sizes[2]|sizes[3]);
+    }
+};
+
+struct Weight {
+    int factor{1},offset{},shift{};
+    void read(Bits& b,int bits,bool explicitPair){
+        shift=bits;
+        factor=explicitPair?b.se(128):1<<bits;
+        offset=explicitPair?b.se(128):0;
+        need(!explicitPair||(factor<128&&offset<128));
+    }
+    void apply(Plane& p,int mx,int my)const{
+        if(!offset&&factor==(1<<shift))return;
+        const int round=(1<<shift)>>1;
+        for(int y=0;y<p.size;++y){
+            Byte* row=p.at(mx*p.size,my*p.size+y);
+            for(int i=0;i<p.size;++i)row[i]=Byte(clip(((row[i]*factor+round)>>shift)+offset));
         }
     }
 };

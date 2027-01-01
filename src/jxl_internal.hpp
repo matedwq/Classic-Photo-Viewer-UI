@@ -122,6 +122,7 @@ struct Plane {
     void allocate(){require(u64(w)*h<=67108864,"JPEG XL plane size limit");data.resize(size_t(w)*h);}
 };
 using Planes=List<Plane>;
+void interleave8(uint8_t* dst,unsigned width,const int* r,const int* g,const int* b,const int* alpha);
 struct Node {int property=-1,split{},bias{};unsigned next{},predictor{},multiplier{},context{};};
 struct Tree {
     List<Node> nodes;
@@ -184,7 +185,7 @@ struct Modular {
     List<Transform> transforms;
     std::array<int,11> weights{16,10,7,7,7,0,0,13,12,12,12};
     unsigned meta{},decoded{};
-    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned,unsigned pass=0,Image* packed=nullptr);
+    void group(Bits&,Planes&,const Tree*,const Frame&,unsigned,bool,unsigned,unsigned pass=0,Image* packed=nullptr,Planes* scratch=nullptr);
     void squeeze(Bits&,Planes&);
     void read(Bits&,Planes&,const Tree*,unsigned stream,unsigned group=0);
     void invert(Planes&,unsigned);

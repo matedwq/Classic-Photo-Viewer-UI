@@ -1266,11 +1266,11 @@ void av1_predict_reference(const Av1Sequence &s, const Av1FramePrefix &f, const 
     }
 }
 std::shared_ptr<const Av1Picture> Av1Video::decode(Bytes bytes, bool layered,unsigned point) {
-    return decode_sample(bytes,layered,point,false);
+    return decode_sample(bytes,layered,point,false,false);
 }
-std::shared_ptr<const Av1Picture> Av1Video::decode_sample(Bytes bytes,bool layered,unsigned point,bool mask) {
+std::shared_ptr<const Av1Picture> Av1Video::decode_sample(Bytes bytes,bool layered,unsigned point,bool mask,bool timed) {
     std::shared_ptr<const Av1Picture> output;
-    bool hiddenMask=false;
+    bool hidden=false;
     bool need_key = false;
     unsigned spatial = 0, temporal = 0;
     auto units = parse_av1_obus(bytes);
@@ -1515,10 +1515,8 @@ std::shared_ptr<const Av1Picture> Av1Video::decode_sample(Bytes bytes,bool layer
         if (frame.temporal)
             frame.project_field(s.order_hint_bits);
         result->raster = decode_av1_video_frame(data, frame);
-        if(mask){
-            require(result->raster.sequence.mono,"AV1 invalid opacity plane");
-            hiddenMask|=!frame.show;
-        }
+        if(mask)require(result->raster.sequence.mono,"AV1 invalid opacity plane");
+        hidden|=timed&&!frame.show;
         result->entropy = std::move(frame.saved);
         require(bool(result->entropy),"AV1 absent context tile");
         result->grain=std::move(frame.grain);
@@ -1543,7 +1541,7 @@ std::shared_ptr<const Av1Picture> Av1Video::decode_sample(Bytes bytes,bool layer
             output = result;
         }
     }
-    require((output || hiddenMask) && !need_key, "AV1 missing display frame");
+    require((output || hidden) && !need_key, "AV1 missing display frame");
     return output;
 }
 } // namespace cpv

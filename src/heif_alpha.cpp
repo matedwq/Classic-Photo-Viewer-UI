@@ -443,34 +443,49 @@ bool select_heif_prediction_poster(HeifTyped& h,std::span<const std::uint8_t> by
     const auto master=g.items.find(id);
     if(!master||master->type!=hvc1)return false;
     constexpr auto pred=fourcc('p','r','e','d');
-    unsigned target=0;
-    for(const auto& r:g.references)if(r.from==id&&r.type==pred){
-        if(target||r.to.size()!=1||!r.to[0]||r.to[0]==id)bad("HEIF prediction relation");
-        target=r.to[0];
+    // Follow one explicit required reference per picture. Never reinterpret
+    // an overlay, a cycle or a fork as a linear decoder dependency.
+    std::vector<unsigned> chain{id};
+    for(;;){
+        unsigned target=0;
+        for(const auto& r:g.references)if(r.from==chain.back()&&r.type==pred){
+            if(target||r.to.size()!=1||!r.to[0]||std::ranges::find(chain,r.to[0])!=chain.end())
+                bad("HEIF prediction relation");
+            target=r.to[0];
+        }
+        if(!target)break;
+        if(chain.size()>=32)defer("HEIF prediction chain limit");
+        auto ref=g.items.find(target);
+        if(!ref||ref->type!=hvc1||!ref->located||!master->located)bad("HEIF missing prediction source");
+        chain.push_back(target);
     }
-    if(!target)return false;
-    const auto ref=g.items.find(target);
-    if(!ref||ref->type!=hvc1||!ref->located||!master->located)bad("HEIF missing prediction source");
+    if(chain.size()==1)return false;
     for(const auto& r:g.references){
-        if(r.type==pred&&r.from==id)continue;
-        if(r.from==target||r.from==id||has(r,target)||has(r,id))
-            defer("HEIF chained prediction or composition");
+        if(r.type==pred&&std::ranges::find(chain,r.from)!=chain.end())continue;
+        for(auto item:chain)if(r.from==item||has(r,item))defer("HEIF prediction composition");
     }
-    // RequiredReferenceTypesProperty, version 0, one required type 'pred'.
     constexpr std::array<std::uint8_t,12> required{0,0,0,0,0,0,0,1,'p','r','e','d'};
-    auto removed=std::erase_if(g.associations,[&](const auto& a){
-        if(a.item_id!=id||!a.essential||!a.property_index)return false;
-        const auto& box=g.properties.at(a.property_index-1);
-        return box.type==fourcc('r','r','e','f')&&box.payload_size==required.size()&&
-               box.payload_offset<=bytes.size()&&box.payload_size<=bytes.size()-box.payload_offset&&
-               std::ranges::equal(bytes.subspan(box.payload_offset,box.payload_size),required);
-    });
-    if(removed!=1)defer("HEIF required prediction type");
-    const auto m=select_heif_direct(h,id),p=select_heif_direct(h,target);
-    if(m.config!=p.config||m.spatial->width!=p.spatial->width||m.spatial->height!=p.spatial->height||
-       m.transforms.size()||p.transforms.size()||m.icc!=p.icc||m.nclx!=p.nclx)
-        defer("HEIF prediction presentation mismatch");
-    g.items.primary_id=target;
+    for(auto item:chain){
+        if(item==chain.back())break;
+        auto removed=std::erase_if(g.associations,[&](const auto& a){
+            if(a.item_id!=item||!a.essential||!a.property_index)return false;
+            const auto& box=g.properties.at(a.property_index-1);
+            return box.type==fourcc('r','r','e','f')&&box.payload_size==required.size()&&
+                   box.payload_offset<=bytes.size()&&box.payload_size<=bytes.size()-box.payload_offset&&
+                   std::ranges::equal(bytes.subspan(box.payload_offset,box.payload_size),required);
+        });
+        if(removed!=1)defer("HEIF required prediction type");
+    }
+    const auto m=select_heif_direct(h,id);
+    if(std::uint64_t(m.spatial->width)*m.spatial->height>(512u<<20)/chain.size())
+        defer("HEIF prediction pixel limit");
+    for(auto item:chain){
+        const auto p=select_heif_direct(h,item);
+        if(m.config!=p.config||m.spatial->width!=p.spatial->width||m.spatial->height!=p.spatial->height||
+           p.transforms.size()||m.icc!=p.icc||m.nclx!=p.nclx)
+            defer("HEIF prediction presentation mismatch");
+    }
+    g.items.primary_id=chain.back();
     return true;
 }
 Image decode_heif_image_primary(std::span<const std::uint8_t> bytes,bool* base){

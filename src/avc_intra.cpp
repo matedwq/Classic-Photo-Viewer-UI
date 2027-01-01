@@ -165,7 +165,7 @@ HevcVui vui(Bits& b){
 }
 struct Parameters {
     unsigned num{},poc{},order{},cols{},rows{},left{},top{},pid{};
-    bool bottom{},filter{},constant{},redundant{},cabac{},weighted{},constrained{};
+    bool bottom{},filter{},constant{},redundant{},cabac{},weighted{},constrained{},eight{};
     unsigned references{},active{};
     int start{},offset[2]{};
     std::optional<HevcVui> color;
@@ -199,7 +199,7 @@ struct Parameters {
         p.se(26);offset[0]=offset[1]=p.se(12);
         filter=p.bit();constrained=p.bit();redundant=p.bit();
         if(p.pos<p.end){
-            need(!p.bit()&&!p.bit());
+            eight=p.bit();need((!eight||(profile==100&&!cabac))&&!p.bit());
             offset[1]=p.se(12);
         }
         need(p.pos==p.end);
@@ -250,6 +250,7 @@ void reconstruct(std::uint8_t* dst,int pitch,Block& v,int qp,bool dc){
 }
 
 using Byte=std::uint8_t;
+#include "avc_transform8.inc"
 struct Plane {
     int pitch;
     std::vector<Byte> pixels,counts;
@@ -305,30 +306,46 @@ struct Plane {
                 p[j*pitch+i]=Byte(clip((a+b*(i+1-h)+c*(j+1-h)+16)>>5));
         }
     }
-    void predict4(int x,int y,int index4,int mode){
+    template<int n> void directional(int x,int y,int block,int mode){
         Byte* p=at(x,y);
-        const bool extend=x+4==pitch||index4==3||index4==7||index4==11||index4==13||index4==15||
-                          (index4==5&&!upperRight);
+        const bool extend=x+n==pitch||(n==8?(block==3||(block==1&&!upperRight)):
+             (block==3||block==7||block==11||block==13||block==15||(block==5&&!upperRight)));
         if(!hasLeft(x))x=0;
         if(!hasAbove(y))y=0;
-        if(index4==0&&mode>=4&&mode<=6)need(corner);
+        const bool diagonal=x&&y&&(block||corner);
+        if(mode>=4&&mode<=6)need(diagonal);
         need((x||mode==0||mode==2||mode==3||mode==7)&&(y||mode==1||mode==2||mode==8));
-        int t[10]{},l[10]{},sum=0;
-        if(x&&y)t[0]=l[0]=p[-pitch-1];
-        for(int i=1;i<=4;++i){
-            if(y)sum+=t[i]=p[i-1-pitch];
-            if(x)sum+=l[i]=p[(i-1)*pitch-1];
+        int t[2*n+2]{},l[2*n+2]{};
+        if(diagonal)t[0]=l[0]=p[-pitch-1];
+        if(y)for(int i=1;i<=2*n;++i)t[i]=i>n&&extend?t[n]:p[i-1-pitch];
+        if(x)for(int i=1;i<=n;++i)l[i]=p[(i-1)*pitch-1];
+        if constexpr(n==8){
+            // Filter the extended references before computing directional
+            // or DC predictions. The corner uses the unfiltered inputs.
+            int c=(t[1]+2*t[0]+l[1]+2)>>2;
+            auto filter=[&](int* r,int last){
+                int prev=diagonal?r[0]:r[1];
+                r[last+1]=r[last];
+                for(int i=1;i<=last;++i){
+                    int next=(prev+2*r[i]+r[i+1]+2)>>2;
+                    prev=r[i];r[i]=next;
+                }
+            };
+            if(y)filter(t,2*n);
+            if(x)filter(l,n);
+            if(diagonal)t[0]=l[0]=c;
         }
-        for(int i=5;i<=9;++i){
-            t[i]=i==9?t[8]:y&&!extend?p[i-1-pitch]:t[4];l[i]=l[4];
-        }
-        const int count=(int(x>0)+int(y>0))*4;
+        t[2*n+1]=t[2*n];
+        for(int i=n+1;i<=2*n+1;++i)l[i]=l[n];
+        int sum=0;
+        for(int i=1;i<=n;++i)sum+=t[i]+l[i];
+        const int count=(int(x>0)+int(y>0))*n;
         const int dc=count?(sum+count/2)/count:128;
         const bool swap=mode==6||mode==8;
         auto ref=[&](int q){return (swap!=(q<0)?l:t)[std::abs(q)];};
         auto avg=[&](int q){return (ref(q-1)+2*ref(q)+ref(q+1)+2)>>2;};
         auto half=[&](int q){return (ref(q)+ref(q+1)+1)>>1;};
-        for(int j=0;j<4;++j)for(int i=0;i<4;++i){
+        for(int j=0;j<n;++j)for(int i=0;i<n;++i){
             int a=swap?j:i,b=swap?i:j,v=dc;
             switch(mode){
                 case 0:v=t[i+1];break;

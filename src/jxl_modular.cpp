@@ -155,20 +155,23 @@ bool prefixPlane(Plane& dst,const Node& leaf,Stream& in){
         for(;x<dst.w&&pos/8+8<=data.size();++x){
             u64 word;
             std::memcpy(&word,data.data()+pos/8,8);
-            const unsigned bits=unsigned(word>>(pos&7));
-            // For West and Zero the predictor is invariant along a row
-            // of zero residuals. Never consume padding past the row end.
-            if(zeroRun&&!(bits&15)){
-                unsigned count=std::min(unsigned(std::countr_zero(bits)),dst.w-x);
-                std::fill_n(row+x,count,prior);
-                pos+=count;x+=count-1;
-                continue;
-            }
-            const auto& e=table[bits&(size-1)];
+            word>>=pos&7;
+            const auto& e=table[word&(size-1)];
             pos+=e.used;
-            unsigned value=e.base|((bits>>e.shift)&e.mask);
-            row[x]=narrow(i64(prior)+sign(value));
-            if(west)prior=row[x];
+            const unsigned value=e.base|((unsigned(word)>>e.shift)&e.mask);
+            const int sample=narrow(i64(prior)+sign(value));
+            row[x]=sample;
+            if(west)prior=sample;
+            // A one-bit zero residual copies the current West prediction
+            // (or zero). Count trailing literals in this same register.
+            // At least 57 valid bits were loaded. Stop at the row edge
+            // and leave a possible partial code to the normal reader.
+            if(zeroRun&&!(word>>e.used&1)){
+                const unsigned n=std::min({unsigned(std::countr_zero(word>>e.used)),
+                                           57-e.used,dst.w-x-1});
+                std::fill_n(row+x+1,n,prior);
+                pos+=n;x+=n;
+            }
         }
         if(x!=dst.w){
             in.b.pos=pos;
@@ -434,7 +437,7 @@ void Modular::read(Bits& b,Planes& p,const Tree* tree,unsigned sid,unsigned grou
     for(unsigned i=0;i<end;++i)if(p[i].w&&p[i].h)samples(p,i,sid,*tree,input,width,weights);
     input.finish();
 }
-void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth,unsigned pass,Image* packed){
+void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigned index,bool lf,unsigned depth,unsigned pass,Image* packed,Planes* scratch){
     unsigned side=lf?f.group*8:f.group,cols=lf?f.lx:f.gx;
     struct Part {unsigned c,x,y;};
     List<Part> regions;
@@ -450,7 +453,15 @@ void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigne
         if(x>=v.w||y>=v.h)continue;
         regions.push_back({c,x,y});tile.push_back({std::min(tw,v.w-x),std::min(th,v.h-y),{},v.sx,v.sy});
     }
-    if(packed)require(tile.size()==3,"JPEG XL packed RGB group");
+    if(packed)require(tile.size()==p.size()&&(tile.size()==3||tile.size()==4),"JPEG XL packed RGB group");
+    // Reuse only the storage of a worker's complete direct planes. The
+    // four header bits select the global tree, default weights and zero
+    // transforms. Every sample will be overwritten, including edge groups.
+    const auto start=bits.pos;
+    const bool reuse=scratch&&packed&&bits.get(4)==3;
+    bits.pos=start;
+    if(reuse&&tile.size()==scratch->size())
+        for(size_t i=0;i<tile.size();++i)tile[i].data.swap((*scratch)[i].data);
     if(tile.empty())return;
     Modular m;
     m.read(bits,tile,tree,lf?1+f.lfCount()+index:18+3*f.lfCount()+index+pass*f.count());
@@ -464,11 +475,9 @@ void Modular::group(Bits& bits,Planes& p,const Tree* tree,const Frame& f,unsigne
         for(unsigned row=0;row<h;++row){
             auto* dst=packed->pixels.data()+4*(size_t(y+row)*f.w+x);
             const int *r=&tile[0].at(0,row),*g=&tile[1].at(0,row),*b=&tile[2].at(0,row);
-            for(unsigned j=0;j<w;++j,dst+=4){
-                dst[0]=uint8_t(std::clamp(b[j],0,255));dst[1]=uint8_t(std::clamp(g[j],0,255));
-                dst[2]=uint8_t(std::clamp(r[j],0,255));dst[3]=255;
-            }
+            interleave8(dst,w,r,g,b,tile.size()==4?&tile[3].at(0,row):nullptr);
         }
+        if(reuse)scratch->swap(tile);
         return;
     }
     for(unsigned i=0;i<regions.size();i++){

@@ -129,22 +129,25 @@ public:
 private:
     // A 2:1 box has four equal weights. Keep the colour products
     // unrounded until all four pixels contribute, including hidden RGB.
-    void pair_rows(const std::uint8_t* top,const std::uint8_t* bottom){
-        auto* dst=out.pixels.data()+4*std::size_t(dy)*out.width;
+    void half_row(unsigned target,bool& alphaSeen,const std::uint8_t* top,const std::uint8_t* bottom){
+        auto* dst=out.pixels.data()+4*std::size_t(target)*out.width;
         unsigned i=0;
 #ifdef CPV_ARM64
-        i=pixel_ops::half_bgra(top,bottom,dst,out.width,out.has_alpha);
+        i=pixel_ops::half_bgra(top,bottom,dst,out.width,alphaSeen);
 #endif
         for(;i<out.width;++i){
             const auto *a=top+8*i,*b=bottom+8*i;
             const unsigned alpha=a[3]+a[7]+b[3]+b[7];
             dst[4*i+3]=std::uint8_t((alpha+2)/4);
-            out.has_alpha|=dst[4*i+3]!=255;
+            alphaSeen|=dst[4*i+3]!=255;
             for(unsigned k=0;k<3;++k){
                 const unsigned total=a[k]*a[3]+a[k+4]*a[7]+b[k]*b[3]+b[k+4]*b[7];
                 dst[4*i+k]=std::uint8_t((total+510)/1020);
             }
         }
+    }
+    void pair_rows(const std::uint8_t* top,const std::uint8_t* bottom){
+        half_row(dy,out.has_alpha,top,bottom);
         ++dy;
         y+=2;
     }
@@ -152,6 +155,27 @@ public:
     bool try_half(std::span<const std::uint8_t> bytes){
         if(y||dy||flip||decode_policy.scalar||width!=2*out.width||height!=2*out.height||
            bytes.size()!=Wide(width)*height*4)return false;
+#ifdef CPV_ARM64
+        if(!cancel.requested&&Wide(width)*height>=524288){
+            // Each band owns complete destination rows. Publish opacity
+            // only after joining the workers, without sharing row cursors.
+            const unsigned bands=std::min({arm_decode_capacity(),out.height,
+                                          1+unsigned(Wide(width)*height/262144)});
+            std::array<bool,6> alpha{};
+            heif_parallel_for(0,bands,bands,[&](size_t lane){
+                bool seen=false;
+                unsigned end=unsigned((lane+1)*out.height/bands);
+                for(unsigned row=unsigned(lane*out.height/bands);row<end;++row){
+                    auto top=bytes.data()+size_t(row)*8*width;
+                    half_row(row,seen,top,top+4*width);
+                }
+                alpha[lane]=seen;
+            });
+            for(bool seen:alpha)out.has_alpha|=seen;
+            y=height;dy=out.height;
+            return true;
+        }
+#endif
         for(;y<height;){
             cancel.check();
             auto row=bytes.data()+std::size_t(y)*width*4;
@@ -529,7 +553,7 @@ public:
     // raster with the general integrator. No partial sums are committed.
     bool try_bgra(std::span<const std::uint8_t> bytes){
         if(y||dy||cancel.requested||decode_policy.scalar||width>16384||
-           width<2*out.width||height<2*out.height||height>256*out.height||
+           width<=out.width||height<=out.height||height>256*out.height||
            bytes.size()!=Wide(width)*height*4||Wide(width)*height>16777216)
             return false;
         const auto bands=std::min({arm_decode_capacity(),out.height,1+unsigned(Wide(width)*height/262144)});
@@ -540,7 +564,6 @@ public:
         std::array<bool,6> done{},transparent{};
         heif_parallel_for(0,bands,bands,[&](std::size_t i){
             std::vector<unsigned> scratch;
-            bool alpha=false;
             const auto stop=unsigned((i+1)*out.height/bands);
             const auto begin=unsigned(i*out.height/bands);
 #ifdef __APPLE__
@@ -568,10 +591,13 @@ public:
                     sameThrough=0;
                 }
 #endif
-                if(!alpha&&vertical<4,true>(start,width*4,a,b,target,scratch))continue;
-                if(!fits)return;
-                alpha=true;
-                vertical<4,false,true>(start,width*4,a,b,target,scratch,&transparent[i]);
+                if(!fits){
+                    if(!vertical<4,true>(start,width*4,a,b,target,scratch))return;
+                }else{
+                    // The alpha-aware path already checks promising rows
+                    // for opacity. Avoid scanning a translucent row twice.
+                    vertical<4,false,true>(start,width*4,a,b,target,scratch,&transparent[i]);
+                }
             }
             done[i]=true;
         });
