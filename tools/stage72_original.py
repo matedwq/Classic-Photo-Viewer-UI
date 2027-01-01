@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -65,6 +66,11 @@ if __name__ == '__main__':
     files, chosen = selection()
     workers = sys.argv[2:] if sys.argv[1:2] in (["--camera"], ["--large"]) else sys.argv[1:]
     assert len(workers) == 2
+    cycles = 8 if sys.argv[1:2] == ["--large"] else 4
+    if os.getenv("CPV_JPEG_REPLAY") == "1":
+        chosen = [i for i in chosen if files[i]['fmt'] == 'jpeg']
+        assert len(chosen) == 100
+        cycles = 8 if sys.argv[1:2] == ["--camera"] else 12
     output = []
     with tempfile.TemporaryDirectory() as folder:
         def download(i):
@@ -86,7 +92,7 @@ if __name__ == '__main__':
             if not path:
                 case['unavailable'] = True
                 continue
-            for j in range(8 if sys.argv[1:2] == ["--large"] else 4):
+            for j in range(cycles):
                 pair = [0., 0.]
                 for k in ((1, 0) if (j+i) % 4 in (1, 2) else (0, 1)):
                     result = subprocess.run([workers[k]], text=True, capture_output=True,

@@ -1,0 +1,59 @@
+name: Stage 86 independent macOS 26 JPEG replay with 100 camera and 100 ordinary files
+on:
+  push:
+    branches: ['stage86-1.8.1']
+    paths: ['.github/workflows/stage86-jpeg.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  apple:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
+    # A separate Apple qualification can retry capacity timeouts independently
+    # of the longer Windows CPV-2 comparison.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    steps:
+      - name: Configure Apple silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl machdep.cpu.brand_string
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          sw_vers -productVersion > apple-version.txt
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" b954048800314d90022419e958d509c2182f2741ec290c69b8231098dbed0dbe
+          git -C baseline checkout --detach FETCH_HEAD
+      - name: Build the viewer file readers and measure first frames
+        run: |
+          set -euo pipefail
+          cp tools/stage72_open.cpp baseline/tools/
+          for pair in baseline:base .:candidate; do
+            src=${pair%:*}
+            tree=${pair#*:}
+            printf '\nadd_executable(first_image tools/stage72_open.cpp)\ntarget_include_directories(first_image PRIVATE ports/macos-arm64)\ntarget_compile_options(first_image PRIVATE -fblocks)\ntarget_link_libraries(first_image PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> "$src/CMakeLists.txt"
+            cmake -S "$src" -B "$tree" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree" --target first_image --parallel 4
+          done
+          # Keep the standard file selectors. Repeat only the JPEG subset.
+          export CPV_JPEG_REPLAY=1
+          python3 tools/stage72_original.py --camera base/first_image candidate/first_image
+          mv original.json camera.json
+          python3 tools/stage72_original.py base/first_image candidate/first_image
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jpeg-${{ matrix.os }}
+          path: |
+            apple-version.txt
+            camera.json
+            original.json
+          if-no-files-found: error
