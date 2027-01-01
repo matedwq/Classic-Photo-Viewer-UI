@@ -526,6 +526,32 @@ void rgb_gain(const Sensor& s,double x,double y,Pixel& v){
         v[k]=float(std::clamp(v[k]*std::lerp(at(j),at(std::min(j+1,g.height-1)),t-j),0.,1.));
     }
 }
+void correct_rgb(const Sensor& s,double x,double y,Pixel& v,bool after){
+    const unsigned end=after||!s.warp?unsigned(s.colour.size()):s.warp_position;
+    const unsigned col=unsigned(x),row=unsigned(y);
+    for(unsigned i=after?s.warp_position:0;;++i){
+        if(s.rgb_gain.width&&s.gain_after_warp==after&&i==s.gain_position)
+            rgb_gain(s,x,y,v);
+        if(i==end)break;
+        const auto& [a,coeff]=s.colour[i];
+        if(col<a.left||col>=a.right||row<a.top||row>=a.bottom)continue;
+        const auto u=col-a.left,t=row-a.top;
+        if(t%a.rows||u%a.cols)continue;
+        for(unsigned c=a.plane;c<a.plane+a.planes;++c){
+            if(a.lookup){
+                unsigned code=unsigned(std::clamp(v[c],0.f,1.f)*65535+.5f);
+                v[c]=a.values[std::min(code,unsigned(a.values.size()-1))];
+            }else if(!coeff.empty()){
+                double value=0;
+                for(auto j=coeff.size();j;--j)value=value*v[c]+coeff[j-1];
+                v[c]=float(std::clamp(value,0.,1.));
+            }else{
+                float d=a.values[a.column?u/a.cols:t/a.rows];
+                v[c]=std::clamp(a.scale?v[c]*d:v[c]+d,0.f,1.f);
+            }
+        }
+    }
+}
 void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Image& out){
     const double sx=double(s.w)/w,sy=double(s.h)/h;
     const double ox=s.x-s.left,oy=s.y-s.top,aw=s.right-s.left,ah=s.bottom-s.top;
@@ -533,10 +559,10 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
     const double rx=std::max(cx,aw-cx),ry=std::max(cy,ah-cy);
     const double radius=std::sqrt(rx*rx+ry*ry);
     const auto matrix=display(s.camera);
-    if(s.rgb_gain.width&&!s.gain_after_warp){
+    if((s.rgb_gain.width&&!s.gain_after_warp)||s.warp_position||(!s.warp&&!s.colour.empty())){
         rows(h,w,[&](unsigned start,unsigned end){
             for(unsigned y=start;y<end;++y)for(unsigned x=0;x<w;++x)
-                rgb_gain(s,ox+(x+.5)*sx,oy+(y+.5)*sy,linear[std::size_t(y)*w+x]);
+                correct_rgb(s,ox+(x+.5)*sx,oy+(y+.5)*sy,linear[std::size_t(y)*w+x],false);
         });
     }
     rows(h,w,[&](unsigned start,unsigned end){
@@ -567,7 +593,7 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
                 const double top=at(b);
                 v[c]=float(top+(at(std::min(b+1,h-1))-top)*(t-b));
             }
-            if(s.gain_after_warp)rgb_gain(s,px,py,v);
+            if(s.warp&&(s.gain_after_warp||s.warp_position<s.colour.size()))correct_rgb(s,px,py,v,true);
             auto o=s.orientation;
             unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i,t=(o==3||o==4||o==6||o==7)?h-1-j:j;
             if(o>=5)std::swap(u,t);
@@ -637,7 +663,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     if(s.orientation>=5)std::swap(out.width,out.height);
     std::vector<Pixel> linear;
-    if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(w)*h);
+    if(s.warp||s.rgb_gain.width||!s.colour.empty())linear.resize(std::size_t(w)*h);
     // Use identical per-site rounding for repeated levels in calibrated Bayer data.
     std::vector<float> levels;
     if(s.floating.empty()&&s.bayer&&!s.spatial()&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
@@ -1169,7 +1195,7 @@ Image render(const Sensor &s, const Image *guide) {
             }
             // Ordinary Bayer rows share their interpolation neighbourhood.
             // Keep the original float operation order and the same transfer LUT.
-            if(s.bayer&&!diamond&&!s.half_pitch_x&&!s.inverse_radius2&&!s.rgb_gain.width&&linear.empty()){
+            if(s.bayer&&!diamond&&!s.half_pitch_x&&!s.inverse_radius2&&!s.rgb_gain.width&&s.colour.empty()&&linear.empty()){
                 if(s.xtrans){
                     for(unsigned i=0;i<s.w;++i){
                         auto v=lines.fuji(s.x+i,y);
@@ -1228,8 +1254,8 @@ Image render(const Sensor &s, const Image *guide) {
                     for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
                     for(auto& channel:v)channel=std::clamp(channel*float(1+gain),0.f,1.f);
                 }
-                if(s.rgb_gain.width&&!s.warp){
-                    rgb_gain(s,x-s.left+.5,y-s.top+.5,v);
+                if((s.rgb_gain.width||!s.colour.empty())&&!s.warp){
+                    correct_rgb(s,x-s.left+.5,y-s.top+.5,v,false);
                     const auto o=s.orientation;
                     unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i,t=(o==3||o==4||o==6||o==7)?height-1-j:j;
                     if(o>=5)std::swap(u,t);

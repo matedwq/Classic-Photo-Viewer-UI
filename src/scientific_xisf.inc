@@ -84,6 +84,46 @@ struct Frame {
                            std::span(slice).subspan(c*stride,stride));
             return render(plane,slice,edge);
         }
+        auto expand=[&](B src,U plain,V& dst){
+            if(src.size()==plain)dst.insert(dst.end(),src.begin(),src.end());
+            else if(codec=="lz4"||codec=="lz4hc"){
+                auto pos=dst.size();
+                dst.resize(pos+plain);
+                check(lz4_block(src,std::span(dst).subspan(pos)).size()==plain);
+            }else{
+                auto part=codec=="zlib"?deflate::inflate_zlib(src,plain):decompress_zstd(src,plain);
+                check(part.size()==plain);
+                if(blocks.size()==1||dst.capacity()<part.size())dst=std::move(part);
+                else dst.insert(dst.end(),part.begin(),part.end());
+            }
+        };
+        // Unshuffled subblocks are independently compressed. A page may
+        // straddle any block boundary, including inside a complex sample.
+        if(plane.count>1&&blocks.size()>1&&shuffle<=1){
+            const U channels=plane.planar?(plane.complex?plane.channels/2:plane.channels):1u;
+            const Size step=single/channels;
+            V result(single);
+            Size filePos=0,plainPos=0,copied=0;
+            for(auto [packed,plain]:blocks){
+                decoded.clear();
+                for(U c=0;c<channels;++c){
+                    const Size begin=(c*plane.count+page)*step;
+                    const Size lo=std::max(begin,plainPos),hi=std::min(begin+step,plainPos+plain);
+                    if(lo>=hi)continue;
+                    if(decoded.empty()){
+                        B chunk=inlineData.empty()?fetch(input,plane.offset+filePos,packed,stored)
+                                                  :B(inlineData).subspan(filePos,packed);
+                        expand(chunk,plain,decoded);
+                    }
+                    std::memcpy(result.data()+c*step+(lo-begin),decoded.data()+(lo-plainPos),hi-lo);
+                    copied+=hi-lo;
+                }
+                plainPos+=plain;
+                filePos+=packed;
+            }
+            check(copied==single);
+            return render(plane,result,edge);
+        }
         B data=inlineData;
         if(data.empty()){
             if(length<=256u<<20)data=fetch(input,plane.offset,length,stored);
@@ -100,20 +140,11 @@ struct Frame {
             }
         }
         if(!codec.empty()){
-            decoded.reserve(total);
+            if(blocks.size()>1)decoded.reserve(total);
             for(auto [packed,plain]:blocks){
                 auto src=data.first(packed);
                 data=data.subspan(packed);
-                if(packed==plain)decoded.insert(decoded.end(),src.begin(),src.end());
-                else if(codec=="lz4"||codec=="lz4hc"){
-                    auto pos=decoded.size();
-                    decoded.resize(pos+plain);
-                    check(lz4_block(src,std::span(decoded).subspan(pos)).size()==plain);
-                }else{
-                    auto part=codec=="zlib"?deflate::inflate_zlib(src,plain):decompress_zstd(src,plain);
-                    check(part.size()==plain);
-                    decoded.insert(decoded.end(),part.begin(),part.end());
-                }
+                expand(src,plain,decoded);
             }
             check(data.empty()&&decoded.size()==total);
             data=decoded;

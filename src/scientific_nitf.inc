@@ -68,7 +68,7 @@ struct Segment {
     Size length{};
     U columns{},rows{},w{},h{},depth{},bands{},band{};
     char mode{};
-    bool t4{},mixed{},maskedJpeg{};
+    bool t4{},mixed{},maskedJpeg{},maskedWavelet{};
     enum Coding{raw,masked,wavelet,jpeg,fax} coding{};
     void parse(B header,bool legacy){
         auto s=text(header);
@@ -90,7 +90,7 @@ struct Segment {
         else if(code=="NM")coding=masked;
         else{
             auto rate=trim(c.take(4));
-            if(code=="C8")coding=wavelet;
+            if(code=="C8"||code=="M8"){coding=wavelet;maskedWavelet=code=="M8";}
             else if(code=="C3"||code=="M3"){coding=jpeg;maskedJpeg=code=="M3";}
             else{
                 check(code=="C1");coding=fax;
@@ -152,6 +152,17 @@ struct Segment {
         V tmp;
         auto src=fetch(input,p.offset,length,tmp);
         if(coding==wavelet){
+            if(maskedWavelet){
+                // M8 single-codestream blocks have offsets relative to
+                // IMDATOFF. Do not pass mask fields to the J2K reader.
+                Header mask{src,true};
+                const auto first=mask.u32(0),bytes=mask.u16(4),pad=mask.u16(6);
+                const auto start=10+(mask.u16(8)+7)/8;
+                check((bytes==4||!bytes)&&!pad&&start+bytes<=first&&first<=src.size());
+                const auto offset=bytes?mask.u32(start):0;
+                check(offset<src.size()-first);
+                src=src.subspan(first+offset);
+            }
             auto info=j2k_info(src);
             check(info.width==p.w&&info.height==p.h);
             // A JP2 may duplicate the NITF lookup table. Apply it just

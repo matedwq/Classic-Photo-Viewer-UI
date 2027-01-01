@@ -613,6 +613,8 @@ V unquantize(B tile,U bytes,double scale,double zero,U row,U dither,int64_t blan
     }
     return out;
 }
+#include "scientific_hcompress.inc"
+
 struct FitsTable {
     bool compressed{},bytes{},column{},shorts{},wide{},scaleColumn{},zeroColumn{},scaleDouble{},zeroDouble{},keepZero{},subtractive{};
     int64_t blank=INT64_MIN;
@@ -685,7 +687,7 @@ struct FitsTable {
         // Never retain string views into the temporary header buffer.
         result.draw=[input,p,width,height=th,nx,perPlane=nx*ny,stride,size,first,rice=codec=="RICE_1",
                      shuffle=codec=="GZIP_2",group=block,wordSize=word,descriptor=wide?8u:4u,
-                     plio=codec=="PLIO_1",quantized,seed=dither,missing=blank,keep=keepZero](U page,U edge) {
+                     hcomp=codec=="HCOMPRESS_1",plio=codec=="PLIO_1",quantized,seed=dither,missing=blank,keep=keepZero](U page,U edge) {
             check(page<p.count);
             V storage,packed;
             auto table=fetch(input,p.offset+Size(page)*perPlane*stride,Size(perPlane)*stride,storage);
@@ -702,7 +704,8 @@ struct FitsTable {
                 U x=(i%nx)*width,y=(i/nx)*height;
                 U columns=std::min(width,p.w-x),lines=std::min(height,p.h-y),count=columns*lines;
                 U bytes=p.bytes;
-                auto tile=plio?maskTile(data,count,bytes):
+                auto tile=hcomp?hcompress::unpack(data,columns,lines,bytes):
+                          plio?maskTile(data,count,bytes):
                           rice?riceSamples(data,count,group,wordSize,quantized?4:bytes):
                      deflate::inflate_gzip(data,(!shuffle && bytes==2?4:bytes)*count);
                 if(quantized){
@@ -835,6 +838,7 @@ Scene fits(TiffInput input) {
                    ((table.shorts&&table.codec=="PLIO_1"&&table.depth>0)||
                     (table.bytes&&((table.codec=="RICE_1" && (table.depth<0||table.word>=U(table.depth)/8) &&
                       (table.word==1||table.word==2||table.word==4))||
+                      (table.codec=="HCOMPRESS_1"&&table.depth>0)||
                       table.codec=="GZIP_1" || table.codec=="GZIP_2")))) {
             images.push_back(table.open(input,p,dims[1],dims[2],size));
         }

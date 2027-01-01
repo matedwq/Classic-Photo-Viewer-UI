@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewer-1.7.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.9/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.9/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.9/ClassicPhotoViewer-1.7.9-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -104,7 +104,7 @@ Canon CR3 and C-RAW support includes 32-bit and 64-bit chunk offsets and tracks 
 
 DNG support includes Bayer and selected X-Trans mosaics, linear RGB stored in interleaved or separate planes, and lossless modular JPEG XL tiles. The viewer also handles selected 16-, 24- and 32-bit floating-point Bayer images, paired-row CinemaDNG and Sigma fp and fp L captures. Monochrome DNG processing can repair marked defective pixels from nearby measurements. The thumbnail reader can seek directly to a camera preview, including files whose directory is stored at the end. For large uncompressed DNGs without a preview it can sample aligned bands. For GoPro GPR thumbnails it reads the wavelet bands needed at the requested size.
 
-On supported Bayer and X-Trans sensors the viewer uses measured green values to reduce false colour at edges. DNG processing can repair listed points and rectangular clusters before interpolation. It honours the as-shot white point, checks camera calibration signatures and uses the profile exposure offset. For a near-neutral highlight with one clipped channel, the viewer can estimate that channel from the other two in both the full image and a sensor-derived thumbnail.
+On supported Bayer and X-Trans sensors the viewer uses measured green values to reduce false colour at edges. DNG processing can repair listed points and rectangular clusters before interpolation. On Bayer and linear RGB files it can apply channel tables, polynomials, row and column offsets and scales in the third opcode list. It honours the as-shot white point, checks camera calibration signatures and uses the profile exposure offset. For a near-neutral highlight with one clipped channel, the viewer can estimate that channel from the other two in both the full image and a sensor-derived thumbnail.
 
 A Capture One EIP can display the original camera RAW named by its manifest. Capture One adjustments are not applied. Supported modes include packed Nikon NEFs, high-resolution Panasonic and Olympus captures and selected mobile DNG files from Apple and Samsung.
 
@@ -184,7 +184,7 @@ The document renderer supports selected embedded fonts, Windows and Mac Cyrillic
 | FITS, XISF and GeoTIFF | `.fits` `.fit` `.fts` `.xisf` `.geotiff` `.geotif` |
 | Netpbm, portable float maps and PGX | `.pbm` `.pgm` `.ppm` `.pnm` `.pam` `.pfm` `.pgx` |
 
-The viewer identifies DICOM objects without image pixels separately from decoding failures. It supports selected lossless JPEG RGB frames, tiled FITS cubes with additional unit-tile axes and legacy XISF UInt16 attachments with matching FITS dimensions. NITF support includes selected T.4, tiled JPEG and masked JPEG imagery. The viewer is intended for visual inspection, not medical diagnosis.
+The viewer identifies DICOM objects without image pixels separately from decoding failures. It can follow a frame boundary split between two fragments and read JPEG-LS scans that declare the line count after the first scan. It supports selected lossless JPEG RGB frames, tiled FITS cubes with additional unit-tile axes and legacy XISF UInt16 attachments with matching FITS dimensions. NITF support includes selected T.4, tiled JPEG, masked JPEG and single-block M8 JPEG 2000 imagery. FITS supports integer HCOMPRESS tiles. XISF can read individual volume slices from unshuffled compressed subblocks. The viewer is intended for visual inspection only and has no medical certification.
 
 Use **Page Up** and **Page Down** to browse slices in supported volumes, including spectral FITS cubes and XISF arrays. The viewer reads large Nikon ND2 stacks one plane at a time from disk. Nikon ND2 supports legacy JPEG 2000 stacks, XML and binary attributes, and selected uncompressed or lossless zlib planes. Colour camera images and separate grayscale acquisition channels are shown as pages. Instrument overlays and acquisition settings remain outside the image.
 
@@ -217,4 +217,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage83-1.7.8/docs/STAGE_83.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.9_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage84-1.7.9/docs/STAGE_84.md) · [License](LICENSE)

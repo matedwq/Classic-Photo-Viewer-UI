@@ -58,13 +58,17 @@ struct Tree{
     // length/distance pair, keep the extra bit count and base in the
     // same cache line. The next table index then needs no dependent load.
 #ifdef CPV_PNG_PIPELINE
-    // Keep the 9-bit index. For matches, also cache the total advance and
+    // The Apple scanline reader keeps enough bits for five 11-bit
+    // literals in a single load. For matches, cache the total advance and
     // suffix mask so the distance lookup and next refill can start early.
+    static constexpr unsigned prefix=11;
     using Entry=std::uint64_t;
 #else
+    static constexpr unsigned prefix=9;
     using Entry=std::uint32_t;
 #endif
-    std::array<Entry,512> short_codes{};
+    static constexpr unsigned mask=(1u<<prefix)-1;
+    std::array<Entry,mask+1> short_codes{};
     unsigned max=0;
     explicit Tree(const std::vector<unsigned>& lengths,bool allowEmpty=false,bool allowSingle=true){
         for(auto n:lengths){if(n>15)bad();if(n){++count[n];max=std::max(max,n);}}
@@ -74,7 +78,7 @@ struct Tree{
         if(left && !(allowSingle&&max==1&&off==1))bad();
         symbols.resize(off);auto next=offset;
         for(unsigned s=0;s<lengths.size();++s)if(lengths[s])symbols[next[lengths[s]]++]=s;
-        for(unsigned n=1;n<=std::min(max,9u);++n)for(unsigned j=0;j<count[n];++j){
+        for(unsigned n=1;n<=std::min(max,prefix);++n)for(unsigned j=0;j<count[n];++j){
             unsigned code=first[n]+j,wire=0;
             for(unsigned k=0;k<n;++k)wire=(wire<<1)|((code>>k)&1);
             const auto sym=symbols[offset[n]+j];
@@ -90,19 +94,20 @@ struct Tree{
                 token|=(Entry(n+extra)<<32)|(Entry((1u<<extra)-1)<<40);
             }
 #endif
-            for(unsigned k=wire;k<512;k+=1u<<n)short_codes[k]=token;
+            for(unsigned k=wire;k<=mask;k+=1u<<n)short_codes[k]=token;
         }
     }
     unsigned read(Reader& r)const{
         const auto pos=r.p/8;
-        if(pos+1<r.b.size()){
-            auto look=(unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8))>>(r.p%8);
-            if(auto entry=short_codes[look&511]){
+        if(pos+(prefix+6)/8<r.b.size()){
+            auto look=unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8);
+            if constexpr(prefix>9)look|=unsigned(r.b[pos+2])<<16;
+            if(auto entry=short_codes[(look>>(r.p%8))&mask]){
                 r.p+=entry&15;return (entry>>4)&511;
             }
         }
         // A short-code miss with at least 15 available bits starts
-        // at length ten. Reverse one window instead of fetching each bit.
+        // after the prefix table. Reverse one window instead of fetching each bit.
         if(pos+2<r.b.size()){
             unsigned v=(unsigned(r.b[pos])|(unsigned(r.b[pos+1])<<8)|
                         (unsigned(r.b[pos+2])<<16))>>(r.p%8);
@@ -110,7 +115,7 @@ struct Tree{
             v=((v&0x3333)<<2)|((v&0xcccc)>>2);
             v=((v&0x0f0f)<<4)|((v&0xf0f0)>>4);
             v=((v&255)<<8)|(v>>8);
-            for(unsigned n=10;n<=max;++n){
+            for(unsigned n=prefix+1;n<=max;++n){
                 const unsigned j=(v>>(16-n))-first[n];
                 if(j<count[n]){r.p+=n;return symbols[offset[n]+j];}
             }
@@ -176,7 +181,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
     for(;;){
         unsigned n,d;
         // One unaligned read covers both short codes and their extra bits
-        // (7 + 9 + 5 + 9 + 13 <= 64). Commit only complete tokens.
+        // (7 + 11 + 5 + 11 + 13 <= 64). Commit only complete tokens.
         const auto startBit=r.p;
         const auto byte=r.p/8;
         std::uint64_t bits=0;
@@ -185,17 +190,37 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             if constexpr(std::endian::native==std::endian::big)bits=std::byteswap(bits);
             bits>>=r.p%8;
         }
-        auto entry=byte+8<=r.b.size()?lit.short_codes[bits&511]:0u;
+        auto entry=byte+8<=r.b.size()?lit.short_codes[bits&Tree::mask]:0u;
         if(entry){
             const unsigned symbol=(entry>>4)&511;
             unsigned used=entry&15;
             if(symbol<256){
                 if(out.size()==expected)bad();
+#ifdef CPV_PNG_PIPELINE
+                if constexpr(!std::is_same_v<Output,Bytes>){
+                    // Reserve at most five bytes in this row. Only the
+                    // committed span enters the history and Adler stream.
+                    if(out.end-out.pos>=5&&expected-out.size()>=5&&!decode_policy.scalar){
+                        auto dst=out.buffer.data()+out.pos;
+                        dst[0]=std::uint8_t(symbol);
+                        unsigned count=1;
+                        for(;count<5;++count){
+                            auto token=unsigned(lit.short_codes[(bits>>used)&Tree::mask]);
+                            if(!token||token>=4096)break;
+                            dst[count]=std::uint8_t(token>>4);
+                            used+=token&15;
+                        }
+                        out.advance(count);
+                        r.p+=used;
+                        continue;
+                    }
+                }
+#endif
                 out.push_back(static_cast<std::uint8_t>(symbol));
                 // Reuse the same checked window on literal-heavy streams.
                 // A match, end marker or long prefix remains unconsumed.
                 for(unsigned j=1;j<5&&out.size()<expected;++j){
-                    const unsigned next=unsigned(lit.short_codes[(bits>>used)&511]);
+                    const unsigned next=unsigned(lit.short_codes[(bits>>used)&Tree::mask]);
                     if(!next||next>=4096)break;
                     out.push_back(static_cast<std::uint8_t>(next>>4));
                     used+=next&15;
@@ -213,7 +238,7 @@ template<class Output> void decodeBlock(Reader& r,const Tree& lit,const Tree& di
             n=(entry>>17)+(unsigned(bits>>used)&((1u<<extra)-1));
             used+=extra;
 #endif
-            auto code=dist.short_codes[(bits>>used)&511];
+            auto code=dist.short_codes[(bits>>used)&Tree::mask];
             r.p+=used;
             if(code){
                 if(!(code>>17))bad(); // reserved distance 30 or 31

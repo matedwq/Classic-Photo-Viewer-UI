@@ -1157,6 +1157,69 @@ struct Decoder {
         }
     };
 #endif
+#ifndef CPV_JPEG_FORCE_SCALAR
+    // RST markers are the only boundaries at which both the bit reader
+    // and all DC predictors can be restarted independently. Keep the
+    // ordinary scan intact for nonstandard fill, short reads and recovery.
+    bool restartScan(unsigned cols,unsigned rows){
+        const unsigned mcus=cols*rows;
+        if(!restart||restart<4||mcus<2*restart||mcus/restart>65535)return false;
+        const unsigned parts=(mcus+restart-1)/restart;
+        std::vector<std::size_t> start{c.p};
+        start.reserve(parts+1);
+        auto pos=c.p;
+        while(start.size()<=parts){
+            if(pos>=c.data.size())return false;
+            auto ff=static_cast<const Byte*>(std::memchr(c.data.data()+pos,255,c.data.size()-pos));
+            if(!ff)return false;
+            pos=std::size_t(ff-c.data.data())+1;
+            if(pos==c.data.size())return false;
+            const auto marker=c.data[pos++];
+            if(!marker)continue;
+            if(marker!=(start.size()==parts?0xd9:0xd0+((start.size()-1)&7)))return false;
+            start.push_back(pos);
+        }
+        try{
+            raw::rows(parts,unsigned(std::size_t(width)*height/parts),[&](unsigned begin,unsigned end){
+                for(unsigned part=begin;part<end;++part){
+                    Cursor slice{c.data.subspan(start[part],start[part+1]-2-start[part])};
+                    Bits input{slice};
+                    std::array<Component,3> local;
+                    for(unsigned i=0;i<3;++i){
+                        auto& p=comp[order[i]];
+                        local[i].q=p.q;local[i].dc=p.dc;local[i].ac=p.ac;
+                    }
+                    const auto last=std::min(mcus,(part+1)*restart);
+                    for(unsigned j=part*restart;j<last;++j){
+                        const unsigned mx=j%cols,my=j/cols;
+                        for(unsigned i=0;i<3;++i){
+                            auto& p=comp[order[i]];
+                            for(unsigned y=0;y<p.v;++y)for(unsigned x=0;x<p.h;++x){
+                                Block block;
+                                Samples samples;
+                                if(coefficients(input,local[i],block,true))
+                                    samples.fill(Byte((std::clamp(block[0],-1024,1016)+1028)>>3));
+                                else samples=jpeg_idct::transform(block);
+                                store(p,samples,mx*p.h+x,my*p.v+y);
+                            }
+                        }
+                    }
+                    if(!slice.done())throw ScanDamage("JPEG restart boundary");
+                    if(part+1<parts)input.align(display);
+                }
+            });
+        }catch(const std::runtime_error&){
+            // A damaged interval may have completed after its neighbour
+            // failed. Do not expose any of those samples in a partial view.
+            for(auto& p:comp)std::fill(p.plane.begin(),p.plane.end(),0);
+            return false;
+        }
+        c.p=start.back()-2;
+        if(display)fullRows=height;
+        for(unsigned i=0;i<3;++i)comp[i].sequentialDone=true;
+        return true;
+    }
+#endif
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
         if(crop){
@@ -1222,6 +1285,12 @@ struct Decoder {
         const auto& single=comp[order[0]];
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
         const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
+#ifndef CPV_JPEG_FORCE_SCALAR
+        if(restart&&ns==3&&ncomp==3&&scans==1&&precision==8&&denominator==1&&
+           !extended&&!arithmetic&&!crop&&!tiff&&!residual&&sensor.empty()&&!wideColour&&
+           !decode_policy.scalar&&!decode_policy.serial&&std::size_t(width)*height>=3000000&&
+           restartScan(cols,rows))return;
+#endif
         auto engine=arithmetic?std::make_unique<JpegArithmetic>(c):nullptr;
         Bits bits{c};unsigned mcu=0,rst=0;
         unsigned resume=0;

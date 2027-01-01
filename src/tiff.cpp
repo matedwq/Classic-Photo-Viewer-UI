@@ -665,13 +665,17 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     const unsigned maxSample=depth>=32?0xffffffffu:(1u<<depth)-1;
     bool noData=false;
     double missing=0;
-    if(photo<=1&&entries.contains(42113)){
+    if((photo<=1||(photo==2&&!jpeg&&!webp))&&entries.contains(42113)){
         const auto& e=entries.at(42113);
         if(e.type==2&&e.count>1&&e.count<=128){
             auto bytes=r.at(data(e,e.count),e.count);
             const char* p=reinterpret_cast<const char*>(bytes.data());
-            auto result=::cpv::read_number(p,p+e.count,missing);
-            noData=result.ec==std::errc{}&&result.ptr==p+e.count-(bytes.back()==0);
+            const auto end=p+e.count-(bytes.back()==0);
+            auto space=[](char c){return c==' '||c=='\t'||c=='\n'||c=='\r';};
+            while(p<end&&space(*p))++p;
+            auto result=::cpv::read_number(p,end,missing);
+            while(result.ptr<end&&space(*result.ptr))++result.ptr;
+            noData=result.ec==std::errc{}&&result.ptr==end;
             if(format==3&&depth==32)missing=static_cast<float>(missing);
         }
     }
@@ -1362,7 +1366,11 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
                     if(photo==2){
                         d[2]=straight(normalize(v));d[1]=straight(normalize(numeric(1)));d[0]=straight(normalize(numeric(2)));
                     }else d[0]=d[1]=d[2]=straight(photo?normalize(v):1-normalize(v));
-                    d[3]=!std::isfinite(v)||(noData&&v==missing)?0:unit(a);
+                    // A shared GDAL sentinel masks a whole RGB tuple.
+                    // A single matching component is a valid colour.
+                    const bool absent=noData&&v==missing&&
+                        (photo!=2||(numeric(1)==missing&&numeric(2)==missing));
+                    d[3]=!std::isfinite(v)||absent?0:unit(a);
                     put(x0+x,y0+yy,d);
                     continue;
                 }
