@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 80 SVG, Lottie, Rive and SVGA regression
+name: Stable Stage 80 SVG, Lottie, Rive and SVGA regression · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

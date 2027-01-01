@@ -1,4 +1,5 @@
 #include "raw.hpp"
+#include "decode_policy.hpp"
 #include "dng.hpp"
 #include "thumbnail_decode.hpp"
 #include <algorithm>
@@ -122,6 +123,38 @@ void highlights(){
         check(std::abs(p[1]-expected)<1.5);
     }
 }
+void vector_rows(){
+    // Compare every output byte including the borders, tails, orientation,
+    // black subtraction, clipping fallback and phase changes at odd crops.
+    unsigned random=46917;
+    for(unsigned phase=0;phase<4;++phase)for(unsigned o=1;o<=8;++o)
+        for(unsigned width=8;width<=37;++width){
+            raw::Sensor s;
+            s.x=width%3;s.y=(width/3)%3;
+            s.w=width;s.h=19;s.orientation=o;
+            s.width=s.right=s.w+s.x+width%2;
+            s.height=s.bottom=s.h+s.y+(width/3)%2;
+            s.bayer=s.directional=s.balance_edges=true;
+            s.depth=10+width%7;s.white.fill((1u<<s.depth)-1);
+            s.channels=1;s.black={16};
+            s.camera.matrix=true;
+            s.camera.neutral={.58,1,.72};
+            s.camera.color[0]={.8,-.12,.06,-.03,1.2,.1,.05,.01,.9};
+            for(unsigned i=0;i<4;++i)s.pattern[i]=bayer[i^phase];
+            s.samples.resize(s.width*s.height);
+            for(auto& sample:s.samples){
+                random=random*1664525u+1013904223u;
+                sample=std::uint16_t(random>>(32-s.depth));
+                if(width%5==0&&random%13==0)sample=std::uint16_t(s.white[0]);
+            }
+            for(unsigned i=0;i<width;i+=11)s.samples[s.width*4+i]=std::uint16_t(s.white[0]);
+            auto accelerated=raw::render(s);
+            ScopedDecodePolicy scalar({true,true});
+            auto reference=raw::render(s);
+            check(accelerated.width==reference.width&&accelerated.height==reference.height);
+            check(accelerated.pixels==reference.pixels);
+        }
+}
 void edges(){
     for(bool fuji:{false,true})for(unsigned phase=0;phase<(fuji?36u:4u);++phase){
         raw::Sensor s;
@@ -151,7 +184,7 @@ void edges(){
 }
 }
 int main(){
-    try{tags();highlights();edges();}
+    try{tags();highlights();edges();vector_rows();}
     catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
     return 0;
 }

@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 from stage59_cameras import capture
 
 
-def view(exe, path):
+def view(exe, path, mode="--view"):
     with path.open('rb') as src:
-        p = subprocess.run([exe, '--view'], stdin=src, capture_output=True, timeout=240, check=True)
+        p = subprocess.run([exe, mode], stdin=src, capture_output=True, timeout=240, check=True)
     thumb, frame = [row.split() for row in p.stderr.decode().splitlines()]
     assert thumb[0] == 'thumb' and frame[0] in ('viewer', 'preview'), (thumb, frame)
     return dict(kind=frame[0], size=frame[1:3], display=frame[4],
@@ -44,7 +44,9 @@ def test(row, old, new):
                 for prev, now in zip(trials[0], (a, b)):
                     assert all(now[k] == prev[k] for k in prev if k != 'us'), row['id']
             trials.append([a, b])
-        out = dict(id=row['id'], sensor=sample, trials=trials)
+        scalar = view(new, path, '--scalar-view')
+        assert all(scalar[key] == trials[0][1][key] for key in ('kind','size','display','poster')), row['id']
+        out = dict(id=row['id'], sensor=sample, trials=trials, scalar=scalar)
         if row.get('sizes'):
             out['sizes'] = capture(new, path, '--sizes')
             assert trials[0][1]['poster'] == out['sizes'][2][5:]

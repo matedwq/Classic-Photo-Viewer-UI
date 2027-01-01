@@ -1,6 +1,6 @@
 # Compare both Windows architectures without waiting for an Apple worker.
 
-name: Stable Stage 80 alternate native timing workers per input
+name: Stable Stage 80 alternate native timing workers per input · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

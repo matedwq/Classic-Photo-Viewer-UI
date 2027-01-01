@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 80 complete GIF, animated WebP and APNG loops
+name: Stable Stage 80 complete GIF, animated WebP and APNG loops · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

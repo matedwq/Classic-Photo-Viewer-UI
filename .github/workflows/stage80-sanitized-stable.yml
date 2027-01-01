@@ -1,5 +1,5 @@
 # Public release qualification for Windows and portable C++23 targets.
-name: Stage 80 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks
+name: Stage 80 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

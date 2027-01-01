@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 80 public file replay with separate offline retries
+name: Stable Stage 80 public file replay with separate offline retries · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

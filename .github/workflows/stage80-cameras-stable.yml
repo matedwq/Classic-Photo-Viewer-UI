@@ -1,4 +1,4 @@
-name: Stage 80 camera sensor and preview comparisons
+name: Stage 80 camera sensor and preview comparisons · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

@@ -1,5 +1,5 @@
 # Verify GIF playback, native dispatch and the shipping builds.
-name: Stable Stage 80 macos-26 Apple qualification and performance tests
+name: Stable Stage 80 macos-26 Apple qualification and performance tests · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

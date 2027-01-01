@@ -1,7 +1,7 @@
 # Rebuild both exported kits for the expanded DNG preview range.
 # Verify GIF playback, native dispatch and the shipping builds.
 # Build the final kits with their versioned offline instructions.
-name: Stable Check standalone 1.7.5 source packages
+name: Stable Check standalone 1.7.5 source packages · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

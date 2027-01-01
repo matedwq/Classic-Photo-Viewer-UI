@@ -1,6 +1,6 @@
 # Repeat paired playback with an independent, explicitly included MSVC string interface.
 # Compare the bounded indexed queue with the release reference.
-name: Stable Stage 80 real animation pairs, exact thumbnails and sparse regions
+name: Stable Stage 80 real animation pairs, exact thumbnails and sparse regions · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

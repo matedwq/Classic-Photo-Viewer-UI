@@ -1,5 +1,5 @@
 # Public release qualification for Windows and portable C++23 targets.
-name: Stable Stage 80 native release qualification
+name: Stable Stage 80 native release qualification · Bayer SIMD
 on:
   push:
     branches: ['stage80-1.7.5']

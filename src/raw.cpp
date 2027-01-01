@@ -1,6 +1,7 @@
 #include "camera_tone.hpp"
 #include <memory>
 #include "raw.hpp"
+#include "raw_bayer.hpp"
 #include "raw_parallel.hpp"
 #include <cstddef>
 #include <algorithm>
@@ -1161,6 +1162,15 @@ Image render(const Sensor &s, const Image *guide) {
                     auto green=[&](){auto v=lines.bayer<1,c>(s.x+i,y,a,b,d);recover(v);write(i++,v);};
                     auto color=[&](){auto v=lines.bayer<c>(s.x+i,y,a,b,d);recover(v);write(i++,v);};
                     if(s.pattern[phase]==1)green();
+                    if(!decode_policy.scalar&&s.directional&&s.emerald_gain==1&&a!=d){
+                        if(s.x+i==s.left&&i+1<s.w){color();green();}
+                        while(i+8<=s.w&&s.x+i+8<s.right){
+                            const auto x=s.x+i;
+                            if(bayer_rows::block<c>(a+x,b+x,d+x,recover.enabled,m.data(),
+                                                     curve.data(),first+step*i,step))i+=8;
+                            else for(unsigned j=0;j<4;++j){color();green();}
+                        }
+                    }
                     while(i+1<s.w){color();green();}
                     if(i<s.w)color();
                 };

@@ -5,6 +5,7 @@
 #include "camera_package.hpp"
 #include "cr2.hpp"
 #include "dng.hpp"
+#include "decode_policy.hpp"
 #include "image_decode.hpp"
 #include "thumbnail_decode.hpp"
 #include <algorithm>
@@ -61,6 +62,7 @@ int main(int argc,char** argv){
     }
     if(std::ferror(stdin)||b.empty())return 2;
     const std::string_view mode=argc>1?argv[1]:"";
+    if(mode=="--scalar-view")cpv::decode_policy.scalar=true;
     Stream stream;
     stream.data=b;
     if(mode=="--sizes"){
