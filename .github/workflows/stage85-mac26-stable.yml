@@ -1,0 +1,348 @@
+name: Stable Stage 85 macos-26 Apple qualification and performance tests · JPEG, DNG and long sessions
+on:
+  push:
+    branches: ['stage85-1.8.0']
+    paths: ['.github/workflows/stage85-mac26-stable.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  apple:
+    if: "!contains(github.event.head_commit.message, '[windows-only]')"
+    # A separate Apple qualification can retry capacity timeouts independently
+    # of the longer Windows CPV-2 comparison.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    steps:
+      - name: Configure Apple silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl machdep.cpu.brand_string
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          sw_vers -productVersion > apple-version.txt
+          cmake -S . -B build -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -Isrc -Ibuild/generated -fsyntax-only ports/macos-arm64/{main,thumbnail}.cpp
+      - name: Build and run all registered tests
+        run: |
+          cmake --build build --parallel 4
+          ctest --test-dir build --no-tests=error --output-on-failure --output-junit regression.xml
+      - name: Verify 21 HEIF sequences and five thumbnail sizes
+        run: |
+          cmake --build build --target stage46_tracks stage57_sequence stage57_pixels
+          python3 tests/stage46_tracks.py build/stage46_tracks
+      - name: Check AV1 references, alpha, tile boundaries and five thumbnail sizes
+        run: python3 tests/stage57_sequences.py build/stage57_sequence build/stage57_pixels
+      - name: Verify native bundle, Quick Look and AppKit
+        run: |
+          set -euo pipefail
+          app=build/ClassicPhotoViewer.app
+          ext="$app/Contents/PlugIns/ClassicPhotoThumbnail.appex"
+          for binary in "$app/Contents/MacOS/ClassicPhotoViewer" "$ext/Contents/MacOS/ClassicPhotoThumbnail"; do
+            test "$(lipo -archs "$binary")" = arm64
+            otool -L "$binary"
+          done
+          plutil -lint "$app/Contents/Info.plist" "$ext/Contents/Info.plist"
+          codesign --force --sign - --entitlements ports/macos-arm64/thumbnail.entitlements "$ext"
+          codesign --force --sign - "$app"
+          bash tools/check_apple_bundle.sh "$PWD/$app"
+          { printf 'P5\n10000 10000\n255\n'; dd if=/dev/zero bs=1000000 count=100; } > "$RUNNER_TEMP/large.pgm"
+          "$app/Contents/MacOS/ClassicPhotoViewer" --self-test "$RUNNER_TEMP/large.pgm"
+          ditto -c -k --keepParent "$app" ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.zip
+          shasum -a 256 ClassicPhotoViewer*.zip
+      - name: Build the 1.7.9 reference with the same toolchain
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 69c25ffca5ac0293c496ea4c97cfd2afb9b185feccb759a93e495bbeb97c0486
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tests/stage33_focus.cpp tests/stage28_render.cpp tests/stage40_timing.cpp tests/stage40_patterns.hpp baseline/tests/
+          cmake -S baseline -B base -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build base --target stage40_timing benchmark_tests stage28_render stage33_focus large_raster_tests ClassicPhotoViewer stage34_apple --parallel 4
+      - name: CPV-2 before and after on this CPU, followed by scalar verification
+        run: |
+          set -euo pipefail
+          build/stage25_tests > session.txt
+          python3 tools/stage25_startup.py > startup.json
+          base/stage40_timing > colour0.txt
+          build/stage40_timing > colour1.txt
+          build/stage40_timing > colour2.txt
+          base/stage40_timing > colour3.txt
+          base/benchmark_tests old1.json
+          build/benchmark_tests new1.json
+          build/benchmark_tests new2.json
+          base/benchmark_tests old2.json
+          build/benchmark_tests scalar.json 1 0 0
+          base/large_raster_tests > before-raster.txt
+          build/large_raster_tests | tee raster.txt
+          for dir in base build build base build base base build; do
+            "$dir"/stage34_apple >> presentation.txt
+          done
+          base/stage33_focus > focus0.txt
+          build/stage33_focus > focus1.txt
+          build/stage33_focus > focus2.txt
+          base/stage33_focus > focus3.txt
+          for file in focus{1..3}.txt; do
+            diff <(cut -d' ' -f1,2 focus0.txt) <(cut -d' ' -f1,2 "$file")
+          done
+          base/stage28_render > render0.txt
+          build/stage28_render > render1.txt
+          build/stage28_render > render2.txt
+          base/stage28_render > render3.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage85-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            build/regression.xml
+            apple-version.txt
+            old*.json
+            new*.json
+            scalar.json
+            raster.txt
+            before-raster.txt
+            presentation.txt
+            colour*.txt
+            focus*.txt
+            session.txt
+            startup.json
+            render*.txt
+            ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.zip
+      - name: Measure decoding, frame expansion and the retained row budget
+        run: |
+          set -euo pipefail
+          for tree in base build; do
+            src=.
+            opts=(-DCPV_RAW_CHECK)
+            if [ "$tree" = base ]; then
+              src=baseline
+              opts=(-DCPV_VIEWER_ROWS)
+            fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 "${opts[@]}" -I"$src/src" -I"$tree/generated" tools/stage55_motion.cpp "$tree"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -o "$tree-motion"
+          done
+          xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 -DCPV_VIEWER_ROWS -Isrc -Ibuild/generated tools/stage55_motion.cpp build/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -o viewer-motion
+          build/stage55_tests | tee rows.txt
+          for v in base build viewer viewer build base build base viewer viewer base build; do
+            "./$v-motion" 9 >> "timing-$v.txt"
+          done
+          for f in timing-*.txt; do
+            test "$(wc -l < "$f")" -eq 108
+            diff <(cut -d' ' -f1-3 timing-base.txt) <(cut -d' ' -f1-3 "$f")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: motion-${{ matrix.os }}
+          path: |
+            timing-*.txt
+            rows.txt
+      - name: Compare frame handoff on this same macOS 26 host
+        run: |
+          set -euo pipefail
+          sw_vers -productVersion > system.txt
+          grep -q '^26\.' system.txt
+          for tree in base build; do
+            src=.
+            label=new
+            if [ "$tree" = base ]; then src=baseline; label=old; fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              -I"$src/src" -I"$tree/generated" -I"$src/ports/macos-arm64" tools/stage58_surface.cpp \
+              "$tree"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -framework CoreGraphics -framework CoreFoundation -framework Foundation -o "$label-probe"
+          done
+          for label in old new new old new old old new old new new old new old old new; do
+            "./$label-probe" >> "$label.txt"
+          done
+          test "$(wc -l < old.txt)" -eq 432
+          diff <(cut -d' ' -f1-3 old.txt) <(cut -d' ' -f1-3 new.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: surface-macos-26
+          path: |
+            system.txt
+            old.txt
+            new.txt
+      - name: Compare three-frame lookahead, late readback and provider release
+        run: |
+          set -euo pipefail
+          xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -O2 -Iports/macos-arm64 tests/stage68_buffers.cpp -o storage-check
+          ./storage-check
+          for tree in base build; do
+            src=baseline
+            label=old
+            flag=-DCPV_RECYCLE
+            if [ "$tree" = build ]; then src=.; label=new; fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              "$flag" -I"$src/src" -I"$tree/generated" -I"$src/ports/macos-arm64" tools/stage68_window.cpp \
+              "$tree"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -framework CoreGraphics -framework CoreFoundation -framework Foundation -o "$label-window"
+          done
+          for label in old new new old new old old new old new new old new old old new; do
+            "./$label-window" >> "$label-window.txt"
+          done
+          test "$(wc -l < old-window.txt)" -eq 144
+          diff <(cut -d' ' -f1-3 old-window.txt) <(cut -d' ' -f1-3 new-window.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: queue-macos-26
+          path: |
+            system.txt
+            old-window.txt
+            new-window.txt
+      - name: Compare ten thumbnail families on this same host
+        run: |
+          set -euo pipefail
+          for tree in base build; do
+            src=.
+            label=new
+            if [ "$tree" = base ]; then src=baseline; label=old; fi
+            xcrun clang++ -std=c++23 -fexperimental-library -arch arm64 -mmacosx-version-min=15.0 -fblocks -O3 -mcpu=apple-m1 \
+              -I"$src/src" -I"$tree/generated" tools/stage69_thumb.cpp \
+              "$tree"/libcpv_{benchmark_inputs,thumbnail_core,codec}.a -o "$label-thumb"
+          done
+          for label in old new new old new old old new old new new old new old old new; do
+            "./$label-thumb" >> "$label-thumb.txt"
+          done
+          test "$(wc -l < old-thumb.txt)" -eq 480
+          diff <(cut -d' ' -f1-3 old-thumb.txt) <(cut -d' ' -f1-3 new-thumb.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: posters-macos-26
+          path: |
+            system.txt
+            old-thumb.txt
+            new-thumb.txt
+      - name: Export release project and select the stripped platform sources
+        run: |
+          set -euo pipefail
+          python3 tools/port_sources.py dist --target unified
+          python3 tools/port_sources.py dist
+          python3 -m zipfile -e dist/ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64-source.zip extracted
+          mv extracted/ClassicPhotoViewer-* single
+          for src in dist/*unified single; do
+            cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          done
+      - name: Compile the shipping Apple silicon kit independently
+        run: |
+          cmake --build single/build --parallel 4 --target ClassicPhotoViewer
+          test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
+      - name: Package and verify the qualified app and Quick Look extension
+        run: |
+          set -euo pipefail
+          bundle=ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.zip
+          shasum -a 256 "$bundle"
+          ditto -x -k "$bundle" pkg-input
+          bash tools/package_macos.sh pkg-input/ClassicPhotoViewer.app 1.8.0 ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage85-apple-installer
+          path: ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.pkg
+          if-no-files-found: error
+      - name: Check the final Quick Look reader on all original inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tools/stage76_mac.cpp baseline/tools/
+          for dir in base build; do
+            src=.
+            if test "$dir" = base; then src=baseline; fi
+            printf '\nadd_executable(file_probe tools/stage76_mac.cpp)\ntarget_include_directories(file_probe PRIVATE ports/macos-arm64)\ntarget_compile_options(file_probe PRIVATE -fblocks)\ntarget_link_libraries(file_probe PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> "$src/CMakeLists.txt"
+            cmake -S "$src" -B "$dir"
+            cmake --build "$dir" --parallel 4 --target file_probe
+          done
+          python3 tools/stage76_mac.py base/file_probe build/file_probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provider-${{ matrix.os }}
+          path: provider.json
+          if-no-files-found: error
+
+      - name: Compare animation and thumbnail costs on the same host
+        run: |
+          set -euo pipefail
+          for dir in base build; do
+            src=.
+            if test "$dir" = base; then src=baseline; fi
+            printf '\nadd_executable(interleave tools/stage70_interleave.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark)\nadd_executable(real_motion tools/stage77_motion.cpp)\ntarget_link_libraries(real_motion PRIVATE cpv_benchmark)\n' >> "$src/CMakeLists.txt"
+            cmake -S "$src" -B "$dir"
+            cmake --build "$dir" --parallel 4 --target interleave real_motion
+          done
+          python3 tools/stage70_interleave.py base/interleave build/interleave
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interleave-${{ matrix.os }}
+          path: interleave.json
+          if-no-files-found: error
+      - name: Compare real GIF, WebP and APNG loops
+        run: python3 tools/stage77_motion.py base/real_motion build/real_motion
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-motion-${{ matrix.os }}
+          path: real-motion.json
+          if-no-files-found: error
+      - name: Compare all 41 former refusals, Apple PNGs and native TIFF crops
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py=python
+            loc=build/Release
+            export CL=-MP3
+          else
+            py=python3
+            loc=build
+          fi
+          for pair in stage77_raster:raster stage77_regions:regions stage48_playback:play stage42_replay:replay; do
+            printf '\nadd_executable(%s tools/%s.cpp)\ntarget_link_libraries(%s PRIVATE cpv_thumbnail_core)\n' "${pair#*:}" "${pair%:*}" "${pair#*:}" >> CMakeLists.txt
+          done
+          cmake -S . -B build
+          cmake --build build --target raster regions play replay --config Release --parallel 4
+          "$py" tools/stage77_focus.py "$loc/raster" "$loc/regions" > regions.txt
+          test "$(wc -l < regions.txt)" -eq 43
+      - name: Verify every frame and five sizes on this architecture
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py=python
+            cp build/Release/{play,replay}.exe build/
+          else
+            py=python3
+          fi
+          "$py" tools/stage68_loops.py 0 1 > loops.txt
+          test "$(wc -l < loops.txt)" -eq 1864
+          ! grep -q ' ERR ' loops.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.os }}
+          path: |
+            regions.txt
+            loops.txt
+          if-no-files-found: error
+      - name: Check first requests in new processes and compare eight thumbnail sizes
+        run: |
+          set -euo pipefail
+          cp tools/stage78_first.cpp baseline/tools/
+          printf '\nadd_executable(poster_check tools/stage78_posters.cpp)\ntarget_include_directories(poster_check PRIVATE ports/macos-arm64)\ntarget_compile_options(poster_check PRIVATE -fblocks)\ntarget_link_libraries(poster_check PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> CMakeLists.txt
+          for src in baseline .; do
+            printf '\nadd_executable(provider tools/stage78_first.cpp)\ntarget_include_directories(provider PRIVATE ports/macos-arm64)\ntarget_compile_options(provider PRIVATE -fblocks)\ntarget_link_libraries(provider PRIVATE cpv_benchmark "-framework CoreGraphics" "-framework CoreFoundation" "-framework Foundation")\n' >> "$src/CMakeLists.txt"
+          done
+          for dir in base build; do
+            src=.
+            if test "$dir" = base; then src=baseline; fi
+            cmake -S "$src" -B "$dir"
+            cmake --build "$dir" --parallel 4 --target provider
+          done
+          cmake --build build --parallel 4 --target poster_check
+          python3 tools/stage78_first.py base/provider build/provider build/poster_check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-${{ matrix.os }}
+          path: first.json
+          if-no-files-found: error

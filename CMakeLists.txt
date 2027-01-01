@@ -99,11 +99,19 @@ set(compact_sources src/documents.cpp src/extra_formats.cpp src/scene.cpp
   src/format_metadata.cpp src/container_metadata.cpp src/tiff_metadata.cpp
   src/controls.cpp src/layers.cpp src/canon_crw.cpp src/layers_sprite.cpp
   src/layers_pdn.cpp src/layers_xcf.cpp src/professional.cpp src/av1_filter_header.cpp
-  src/av1_frame_prefix.cpp src/av1_sequence.cpp)
+  src/av1_frame_prefix.cpp src/av1_sequence.cpp
+  src/layers_psd.cpp src/camera_codec.cpp src/heif_properties.cpp
+  src/avif_container.cpp src/professional_psd.cpp src/av1_grain_header.cpp
+  src/benchmark_encode.cpp src/benchmark_jpeg.cpp src/benchmark_webp.cpp
+  src/benchmark_heif.cpp src/benchmark_av1.cpp src/benchmark_hevc.cpp src/benchmark_jxl.cpp)
 if(MSVC)
   set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/O1>")
 elseif(APPLE)
   set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
+  # Menu, diagnostics, metadata and reports do not run in the measured kernels.
+  set_property(SOURCE src/controls.cpp src/benchmark_report.cpp src/diagnostic.cpp
+    src/image_properties.cpp src/format_metadata.cpp src/container_metadata.cpp
+    src/tiff_metadata.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Oz>")
 endif()
 target_sources(cpv_codec PRIVATE src/svg.cpp src/scene.cpp src/documents.cpp src/scientific.cpp src/layers.cpp src/layers_psd.cpp src/layers_archive.cpp src/layers_sprite.cpp src/layers_xcf.cpp src/layers_paint.cpp src/layers_pdn.cpp src/metafile.cpp src/lottie.cpp src/jxr.cpp src/extra_formats.cpp src/arch/${CPV_CPU}/pixel_ops.cpp src/professional.cpp src/professional_film.cpp src/professional_psd.cpp src/professional_exr.cpp)
 target_sources(cpv_codec PRIVATE src/avc_intra.cpp src/avc.cpp)
@@ -406,6 +414,9 @@ add_test(NAME native_stage83_documents_raw_and_colour COMMAND stage83_tests)
 add_executable(stage84_tests tests/stage84_tests.cpp)
 target_link_libraries(stage84_tests PRIVATE cpv_thumbnail_core cpv_benchmark_inputs)
 add_test(NAME native_stage84_science_raw_and_photos COMMAND stage84_tests)
+add_executable(stage85_tests tests/stage85_tests.cpp)
+target_link_libraries(stage85_tests PRIVATE cpv_thumbnail_core cpv_benchmark_inputs)
+add_test(NAME native_stage85_jpeg_raw COMMAND stage85_tests)
 add_executable(stage75_tests tests/stage75_tests.cpp)
 target_link_libraries(stage75_tests PRIVATE cpv_benchmark)
 add_test(NAME native_stage75_gif_playback COMMAND stage75_tests)

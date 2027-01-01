@@ -46,20 +46,24 @@ struct Sensor {
     std::vector<AxisCorrection> axis;
     // DNG OpcodeList3 uses active-area coordinates after interpolation.
     // Preserve the positions of GainMap and Warp in this instruction list.
-    struct ColourCorrection {
-        AxisCorrection area;
-        std::vector<double> polynomial;
-    };
-    std::vector<ColourCorrection> colour;
-    unsigned gain_position{},warp_position{};
-    std::array<unsigned,4> correction_split{};
-    bool spatial() const noexcept{return has_gains||!axis.empty()||!colour.empty();}
     struct GainMap{
         unsigned left{},top{},right{},bottom{};
         unsigned width{},height{};
         double scale_x{},scale_y{},origin_x{},origin_y{};
         std::vector<float> gains;
+        unsigned first{},planes{3},channels{3},rows{1},cols{1};
     };
+    struct ColourCorrection {
+        AxisCorrection area;
+        std::vector<double> polynomial;
+        GainMap gain{};
+        bool vignette=false;
+    };
+    std::vector<ColourCorrection> colour;
+    unsigned gain_position{},warp_position{};
+    bool ordered_radial=false;
+    std::array<unsigned,4> correction_split{};
+    bool spatial() const noexcept{return has_gains||!axis.empty()||!colour.empty();}
     std::array<GainMap,4> gain_maps;
     bool has_gains=false,shared_gain=false;
     bool fix_constant=false,warp=false,gain_after_warp=false,fisheye=false;

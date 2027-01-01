@@ -360,12 +360,19 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             continue;
         }
         if(op==9&&tag==51022&&!(flags&1)){
-            // A stage-three interleaved, full-frame map applies to linear RGB.
-            unsigned h=body.get(32),w=body.get(36);
-            require((s.bayer||s.channels==3)&&!s.rgb_gain.width&&body.get(0)<body.get(8)&&body.get(4)<body.get(12)&&
-                    body.get(8)<=s.bottom-s.top&&body.get(12)<=s.right-s.left&&
-                    !body.get(16)&&body.get(20)==3&&body.get(24)==1&&body.get(28)==1&&
-                    w&&h&&w<=512&&h<=512&&body.get(72)==3&&n==76+12*w*h);
+            // Map planes refer to absolute image planes. A single map
+            // plane is shared across the selected channels.
+            unsigned h=body.get(32),w=body.get(36),channels=body.get(72);
+            const unsigned first=body.get(16),planes=body.get(20);
+            unsigned bottom=body.get(8),right=body.get(12);
+            if(!(body.get(0)|body.get(4)|bottom|right)){
+                bottom=s.bottom-s.top;right=s.right-s.left;
+            }
+            require((s.bayer||s.channels==3)&&body.get(0)<bottom&&body.get(4)<right&&
+                    bottom<=s.bottom-s.top&&right<=s.right-s.left&&
+                    first<3&&planes&&planes<=3-first&&body.get(24)&&body.get(28)&&
+                    (channels==1||channels==3||(channels==2&&first+planes<=2))&&
+                    w&&h&&w<=512&&h<=512&&n==76+4*channels*w*h);
             auto real=[&](unsigned offset){
                 auto v=std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
                 require(std::abs(v)<=16);
@@ -373,26 +380,39 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             };
             auto dy=real(40),dx=real(48);
             require(dx>=1e-9&&dy>=1e-9);
-            auto& m=s.rgb_gain;
+            const bool extra=s.rgb_gain.width!=0;
+            if(extra){
+                require(s.colour.size()<16);
+                s.colour.push_back({});
+            }
+            auto& m=extra?s.colour.back().gain:s.rgb_gain;
+            m.first=first;m.planes=planes;m.channels=channels;
+            m.rows=body.get(24);m.cols=body.get(28);
             m.width=w;m.height=h;
             // AreaSpec clips the operation. Map spacing is relative to
             // the entire stage-three image, including its masked margins.
-            m.top=body.get(0);m.left=body.get(4);m.bottom=body.get(8);m.right=body.get(12);
+            m.top=body.get(0);m.left=body.get(4);m.bottom=bottom;m.right=right;
             m.scale_x=1/(dx*(s.right-s.left));m.scale_y=1/(dy*(s.bottom-s.top));
             m.origin_x=real(64)/dx;m.origin_y=real(56)/dy;
-            m.gains.resize(3*w*h);
-            for(unsigned j=0;j<3*w*h;++j){
+            m.gains.resize(channels*w*h);
+            for(unsigned j=0;j<channels*w*h;++j){
                 auto g=std::bit_cast<float>(body.get(76+4*j));
                 require(g>0&&g<=64);
                 m.gains[j]=g;
             }
-            s.gain_position=unsigned(s.colour.size());
-            s.gain_after_warp=s.warp;
+            if(!extra){
+                s.gain_position=unsigned(s.colour.size());
+                s.gain_after_warp=s.warp;
+            }
             continue;
         }
         if(op==3&&(tag==51022||tag==51008)&&!(flags&1)){
-            require(!s.warp&&!s.rgb_gain.width&&s.colour.empty());
             require(n==56&&!s.inverse_radius2);
+            if(s.warp||s.rgb_gain.width||!s.colour.empty()){
+                require(tag==51022&&(s.bayer||s.channels==3)&&s.colour.size()<16);
+                s.colour.push_back({});
+                s.colour.back().vignette=s.ordered_radial=true;
+            }
             auto real=[&](unsigned offset){
                 return std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
             };

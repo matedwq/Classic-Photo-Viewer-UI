@@ -22,6 +22,7 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/Viewer.icns" PROPERTIES
 configure_file("${mac}/Thumbnail.plist.in" "${ext}/Info.plist" @ONLY)
 add_executable(ClassicPhotoThumbnail "${mac}/thumbnail.cpp")
 target_compile_options(ClassicPhotoThumbnail PRIVATE -fblocks -fapplication-extension)
+set_property(SOURCE "${mac}/main.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
 target_link_options(ClassicPhotoThumbnail PRIVATE -Wl,-application_extension)
 target_link_libraries(ClassicPhotoThumbnail PRIVATE cpv_thumbnail_core "-framework Foundation" "-framework QuickLookThumbnailing" "-framework CoreGraphics" objc)
 set_target_properties(ClassicPhotoThumbnail PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${ext}/MacOS")

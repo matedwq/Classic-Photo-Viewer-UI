@@ -54,7 +54,9 @@ The viewer also reads X11 window dumps (.xwd) and GIMP projects compressed with 
 
 ## Camera, image and drawing support
 
-DNG development supports row and column calibration, area-specific mapping tables and polynomials, trim bounds and selected fisheye corrections. Floating-point LinearRaw RGB can use 16-, 24- or 32-bit samples in interleaved or separate planes. Animated WebP playback prepares independent frame rectangles ahead of presentation, with a bounded memory budget.
+Small JPEG thumbnails can read several short Huffman codes at once and decode independent restart intervals in parallel. On macOS the viewer keeps a bounded list of nearby filenames and watches for changes while you navigate.
+
+The viewer can apply multiple RGB DNG gain maps in sequence, including channel-specific corrections before or after a supported geometric warp. DNG development supports row and column calibration, area-specific mapping tables and polynomials, trim bounds and selected fisheye corrections. Floating-point LinearRaw RGB can use 16-, 24- or 32-bit samples in interleaved or separate planes. Animated WebP playback prepares independent frame rectangles ahead of presentation, with a bounded memory budget.
 
 On supported Bayer and X-Trans sensors the viewer uses measured green values to reduce false colour at edges. DNG processing can repair listed points and rectangular clusters before interpolation. On Bayer and linear RGB files it can apply channel tables, polynomials, row and column offsets and scales in the third opcode list. It honours the as-shot white point, checks camera calibration signatures and uses the profile exposure offset. For a near-neutral highlight with one clipped channel, the viewer can estimate that channel from the other two in both the full image and a sensor-derived thumbnail.
 
