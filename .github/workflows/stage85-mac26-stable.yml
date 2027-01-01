@@ -1,3 +1,4 @@
+# Qualify the release configuration with full optimisation of sensor unpacking.
 name: Stable Stage 85 macos-26 Apple qualification and performance tests · JPEG, DNG and long sessions
 on:
   push:

@@ -1,3 +1,4 @@
+# Qualify the release configuration with full optimisation of sensor unpacking.
 name: Stage 85 full cycle, speed, memory and size
 on:
   push:

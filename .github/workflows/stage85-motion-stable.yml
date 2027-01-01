@@ -1,3 +1,4 @@
+# Qualify the release configuration with full optimisation of sensor unpacking.
 name: Stable Stage 85 real animation pairs, exact thumbnails and sparse regions · JPEG, DNG and long sessions
 on:
   push:

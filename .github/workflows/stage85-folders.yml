@@ -1,3 +1,4 @@
+# Qualify the release configuration with full optimisation of sensor unpacking.
 name: Stage 85 Large folder selection
 on:
   push:

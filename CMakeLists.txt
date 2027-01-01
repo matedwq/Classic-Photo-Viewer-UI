@@ -100,7 +100,7 @@ set(compact_sources src/documents.cpp src/extra_formats.cpp src/scene.cpp
   src/controls.cpp src/layers.cpp src/canon_crw.cpp src/layers_sprite.cpp
   src/layers_pdn.cpp src/layers_xcf.cpp src/professional.cpp src/av1_filter_header.cpp
   src/av1_frame_prefix.cpp src/av1_sequence.cpp
-  src/layers_psd.cpp src/camera_codec.cpp src/heif_properties.cpp
+  src/layers_psd.cpp src/heif_properties.cpp
   src/avif_container.cpp src/professional_psd.cpp src/av1_grain_header.cpp
   src/benchmark_encode.cpp src/benchmark_jpeg.cpp src/benchmark_webp.cpp
   src/benchmark_heif.cpp src/benchmark_av1.cpp src/benchmark_hevc.cpp src/benchmark_jxl.cpp)

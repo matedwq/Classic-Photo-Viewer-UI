@@ -1,3 +1,4 @@
+# Qualify the release configuration with full optimisation of sensor unpacking.
 name: Stage 85 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · JPEG, DNG and long sessions
 on:
   push:
