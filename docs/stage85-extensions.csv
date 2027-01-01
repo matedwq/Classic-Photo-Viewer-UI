@@ -1,0 +1,260 @@
+association_bit,extension,mime,description,thumbnail_eligible,filename_url_hashes
+0,.bmp,image/bmp,Bitmap image,true,271
+1,.jpg,image/jpeg,JPEG image,true,2303
+2,.jpeg,image/jpeg,JPEG image,true,115
+3,.png,image/png,PNG image,true,2729
+4,.apng,image/apng,Animated PNG image,true,20
+5,.gif,image/gif,GIF image,true,1219
+6,.webp,image/webp,WebP image,true,1242
+7,.tif,image/tiff,TIFF image,true,985
+8,.tiff,image/tiff,TIFF image,true,363
+9,.btf,image/tiff,BigTIFF image,true,0
+10,.tf8,image/tiff,BigTIFF image,true,0
+11,.bigtiff,image/tiff,BigTIFF image,true,0
+12,.heic,image/heic,HEIC image,true,167
+13,.heif,image/heif,HEIF image,true,21
+14,.avif,image/avif,AVIF image,true,175
+15,.jxl,image/jxl,JPEG XL image,true,112
+16,.dng,image/x-adobe-dng,Digital Negative (RAW),true,260
+17,.cr2,image/x-canon-cr2,Canon RAW (CR2),true,245
+18,.cr3,image/x-canon-cr3,Canon RAW (CR3),true,247
+19,.nef,image/x-nikon-nef,Nikon RAW (NEF),true,441
+20,.nrw,image/x-nikon-nrw,Nikon RAW (NRW),true,274
+21,.arw,image/x-sony-arw,Sony RAW (ARW),true,347
+22,.raf,image/x-fuji-raf,Fuji RAW (RAF),true,296
+23,.orf,image/x-olympus-orf,Olympus RAW (ORF),true,239
+24,.rw2,image/x-panasonic-rw2,Panasonic RAW (RW2),true,544
+25,.pef,image/x-pentax-pef,Pentax RAW (PEF),true,206
+26,.srw,image/x-samsung-srw,Samsung RAW (SRW),true,200
+27,.psd,image/vnd.adobe.photoshop,Photoshop document,true,164
+28,.psb,image/vnd.adobe.photoshop,Photoshop large document,true,50
+29,.exr,image/x-exr,OpenEXR image,true,252
+30,.hdr,image/vnd.radiance,Radiance HDR image,true,115
+31,.tga,image/x-tga,Targa image,true,69
+32,.dpx,image/dpx,Digital Picture Exchange,true,13
+33,.cin,image/x-cineon,Cineon image,true,8
+34,.jp2,image/jp2,JPEG 2000 image,true,13
+35,.j2k,image/j2c,JPEG 2000 codestream,true,6
+36,.pcx,image/x-pcx,Paintbrush,true,5
+37,.dcx,image/x-dcx,Multipage Paintbrush,true,2
+38,.ico,image/x-icon,Windows icon,true,28
+39,.cur,image/x-win-bitmap,Windows cursor,true,7
+40,.icns,image/icns,Apple icon,true,5
+41,.dds,image/vnd-ms.dds,DirectDraw Surface,true,128
+42,.pbm,image/x-portable-bitmap,Portable bitmap,true,14
+43,.pgm,image/x-portable-graymap,Portable graymap,true,21
+44,.ppm,image/x-portable-pixmap,Portable pixmap,true,33
+45,.pnm,image/x-portable-anymap,Portable anymap,true,2
+46,.pam,image/x-portable-arbitrarymap,Portable arbitrary map,true,9
+47,.pfm,image/x-portable-floatmap,Portable float map,true,2
+48,.qoi,image/qoi,Quite OK Image,true,13
+49,.ff,image/x-farbfeld,farbfeld,true,0
+50,.ras,image/x-cmu-raster,Sun raster,true,1
+51,.sgi,image/sgi,SGI image,true,4
+52,.rgb,image/sgi,SGI RGB,true,4
+53,.rgba,image/sgi,SGI RGBA,true,1
+54,.bw,image/sgi,SGI grayscale,true,1
+55,.dib,image/bmp,Device-independent bitmap,true,2
+56,.jfif,image/jpeg,JPEG image,true,0
+57,.jpe,image/jpeg,JPEG image,true,0
+58,.j2c,image/j2c,JPEG 2000 codestream,true,0
+59,.jpc,image/j2c,JPEG 2000 codestream,true,0
+60,.avis,image/avif,AVIF sequence,true,0
+61,.av1,video/av1,AV1 key frame,true,0
+62,.obu,video/av1,AV1 low-overhead stream,true,0
+63,.ivf,video/x-ivf,AV1 IVF key frame,true,0
+64,.mrw,image/x-minolta-mrw,Minolta RAW (MRW),true,14
+65,.sr2,image/x-sony-sr2,Sony RAW (SR2),true,1
+66,.rwl,image/x-leica-rwl,Leica RAW (RWL),true,20
+67,.erf,image/x-epson-erf,Epson RAW (ERF),true,3
+68,.mef,image/x-mamiya-mef,Mamiya RAW (MEF),true,1
+69,.3fr,image/x-hasselblad-3fr,Hasselblad RAW (3FR),true,11
+70,.svg,image/svg+xml,Scalable Vector Graphics,true,1046
+71,.fits,image/fits,FITS image,true,154
+72,.fit,image/fits,FITS image,true,0
+73,.fts,image/fits,FITS image,true,0
+74,.xbm,image/x-xbitmap,X bitmap,true,0
+75,.jxr,image/jxr,JPEG XR,true,0
+76,.wdp,image/jxr,JPEG XR,true,0
+77,.hdp,image/jxr,JPEG XR,true,0
+78,.crw,image/x-canon-crw,Canon RAW (CRW),true,36
+79,.xpm,image/x-xpixmap,X pixmap,true,0
+80,.srf,image/x-sony-srf,Sony RAW (SRF),true,2
+81,.x3f,image/x-sigma-x3f,Foveon RAW (X3F),true,100
+82,.svgz,image/svg+xml,Compressed SVG,true,100
+83,.jif,image/jpeg,JPEG image,true,0
+84,.jfi,image/jpeg,JPEG image,true,0
+85,.mpo,image/mpo,Multi-Picture JPEG,true,6
+86,.hif,image/heif,HEIF image,true,0
+87,.avifs,image/avif-sequence,AVIF sequence,true,1
+88,.wmf,image/wmf,Windows metafile,true,100
+89,.emf,image/emf,Enhanced metafile,true,100
+90,.ani,application/x-navi-animation,Animated cursor,true,100
+91,.mng,video/x-mng,Multiple-image Network Graphics,true,9
+92,.jng,image/x-jng,JPEG Network Graphics,true,12
+93,.lottie,application/zip+dotlottie,dotLottie animation,true,70
+94,.tgs,application/x-tgsticker,Telegram animated sticker,true,100
+95,.ori,image/x-olympus-orf,Olympus original RAW (ORI),true,19
+96,.raw,image/x-panasonic-raw,Panasonic and Leica RAW (RAW),true,49
+97,.kdc,image/x-kodak-kdc,Kodak EasyShare RAW (KDC),true,5
+98,.dcr,image/x-kodak-dcr,Kodak DCS RAW (DCR),true,5
+99,.fff,image/x-hasselblad-fff,Hasselblad RAW (FFF),true,11
+100,.mos,image/x-leaf-mos,Leaf RAW (MOS),true,4
+101,.iiq,image/x-phaseone-iiq,Phase One RAW (IIQ),true,35
+102,.xcf,image/x-xcf,GIMP (XCF),true,0
+103,.kra,image/x-kra,Krita (KRA),true,0
+104,.ora,image/x-ora,OpenRaster (ORA),true,0
+105,.clip,image/x-clip,Clip Studio Paint preview (CLIP),true,0
+106,.pspimage,image/x-pspimage,PaintShop Pro (PSPIMAGE),true,0
+107,.psp,image/x-psp,PaintShop Pro (PSP),true,0
+108,.aseprite,image/x-aseprite,Aseprite (ASEPRITE),true,0
+109,.ase,image/x-ase,Aseprite (ASE),true,0
+110,.afphoto,image/x-afphoto,Affinity Photo preview (AFPHOTO),true,0
+111,.pdn,image/x-pdn,Paint.NET (PDN),true,0
+112,.rgbe,image/vnd.radiance,Radiance RGBE,true,0
+113,.xyze,image/vnd.radiance,Radiance XYZE,true,0
+114,.aces,image/aces,ACES image container,true,0
+115,.ktx,image/ktx,Khronos texture,true,104
+116,.ktx2,image/ktx2,Khronos texture 2,true,104
+117,.astc,image/x-astc,ASTC texture,true,100
+118,.pvr,image/x-pvr,PowerVR texture,true,104
+119,.pkm,image/x-pkm,Ericsson texture,true,33
+120,.vtf,image/x-vtf,Valve texture,true,104
+121,.blp,image/x-blp,Blizzard texture,true,100
+122,.wal,image/x-wal,WAL texture,true,11
+123,.wad,image/x-wad,WAD textures,true,15
+124,.basis,image/x-basis,Basis Universal texture,true,87
+125,.bpg,image/x-bpg,Better Portable Graphics,true,27
+126,.flif,image/x-flif,FLIF image,true,17
+127,.jls,image/x-jls,JPEG-LS,true,29
+128,.jpx,image/x-jpx,JPEG 2000 extended,true,2
+129,.jpf,image/x-jpf,JPEG 2000 extended,true,3
+130,.jpm,image/x-jpm,JPEG 2000 compound,true,2
+131,.mj2,image/x-mj2,Motion JPEG 2000,true,2
+132,.mjp2,image/x-mjp2,Motion JPEG 2000,true,0
+133,.jxs,image/x-jxs,JPEG XS,true,7
+134,.wbmp,image/x-wbmp,Wireless bitmap,true,52
+135,.wbm,image/x-wbm,Wireless bitmap,true,0
+136,.pict,image/x-pict,QuickDraw picture,true,64
+137,.pct,image/x-pct,QuickDraw picture,true,18
+138,.iff,image/x-iff,IFF bitmap,true,100
+139,.ilbm,image/x-ilbm,Amiga bitmap,true,27
+140,.lbm,image/x-lbm,Amiga bitmap,true,4
+141,.pcd,image/x-pcd,Photo CD,true,30
+142,.fpx,image/x-fpx,FlashPix,true,47
+143,.mac,image/x-mac,MacPaint,true,14
+144,.macp,image/x-macp,MacPaint,true,0
+145,.otb,image/x-otb,Nokia bitmap,true,1
+146,.pdf,application/pdf,Portable Document Format,true,2047
+147,.djvu,image/vnd.djvu,DjVu document,true,179
+148,.djv,image/vnd.djvu,DjVu document,true,0
+149,.eps,application/postscript,Encapsulated PostScript,true,100
+150,.epsf,application/postscript,Encapsulated PostScript,true,0
+151,.ps,application/postscript,PostScript,true,230
+152,.ai,application/postscript,Illustrator document,true,73
+153,.xps,application/vnd.ms-xpsdocument,XML Paper Specification,true,100
+154,.oxps,application/oxps,OpenXPS,true,0
+155,.cbz,application/vnd.comicbook+zip,Comic book ZIP,true,27
+156,.cbr,application/vnd.comicbook-rar,Comic book RAR,true,6
+157,.dcm,application/dicom,DICOM,true,147
+158,.dicom,application/dicom,DICOM,true,0
+159,.ima,application/dicom,DICOM image,true,0
+160,.nii,application/x-nifti,NIfTI,true,10
+161,.img,application/x-analyze,Analyze or PDS image,true,0
+162,.nrrd,application/x-nrrd,NRRD,true,15
+163,.mrc,application/x-mrc,MRC volume,true,0
+164,.mrcs,application/x-mrc,MRC stack,true,0
+165,.map,application/x-mrc,MRC map,true,19
+166,.czi,image/x-czi,Zeiss microscopy,true,4
+167,.svs,image/tiff,Aperio slide,true,3
+168,.lsm,image/tiff,Zeiss LSM,true,0
+169,.geotiff,image/tiff,GeoTIFF,true,0
+170,.geotif,image/tiff,GeoTIFF,true,0
+171,.fb2,application/x-fictionbook+xml,FictionBook,true,0
+172,.gpr,image/x-gopro-gpr,GoPro RAW,true,5
+173,.mdc,image/x-minolta-mdc,Minolta RD 175 RAW,true,1
+174,.jph,image/jph,High throughput JPEG 2000,true,0
+175,.jhc,image/jphc,HTJ2K codestream,true,0
+176,.wpg,image/x-wpg,WordPerfect Graphics,true,2
+177,.cut,image/x-cut,Dr Halo bitmap,true,0
+178,.viff,image/x-viff,Khoros VIFF,true,1
+179,.xv,image/x-xv,XV thumbnail,true,0
+180,.fax,image/g3fax,Group 3 fax,true,0
+181,.g3,image/g3fax,Group 3 fax,true,0
+182,.gbr,image/x-gbr,GIMP brush,true,42
+183,.gih,image/x-gih,GIMP brush pipe,true,3
+184,.pat,image/x-pat,GIMP pattern,true,192
+185,.abr,image/x-abr,Photoshop brush,true,1
+186,.jbg,image/jbig,JBIG,true,0
+187,.jbig,image/jbig,JBIG,true,1
+188,.jb2,image/jbig2,JBIG2,true,49
+189,.jbig2,image/jbig2,JBIG2,true,1
+190,.jps,image/jpeg,Stereo JPEG pair,true,1
+191,.pns,image/png,Stereo PNG pair,true,0
+192,.insp,image/jpeg,Insta360 JPEG photo,true,0
+193,.thm,image/jpeg,Camera JPEG thumbnail,true,0
+194,.tvg,image/tinyvg,TinyVG vector,true,0
+195,.fli,image/x-fli,Autodesk Animator FLI,true,0
+196,.flc,image/x-flc,Autodesk Animator FLC,true,0
+197,.anim,image/x-iff-anim,Amiga IFF ANIM,true,0
+198,.cpt,image/x-corelphotopaint,Corel PHOTO-PAINT,true,0
+199,.cdr,application/vnd.corel-draw,CorelDRAW preview,true,2
+200,.six,image/x-sixel,DEC SIXEL,true,4
+201,.sixel,image/x-sixel,DEC SIXEL,true,2
+202,.pic,image/x-pic,Softimage PIC or Radiance,true,34
+203,.rla,image/x-rla,Wavefront RLA,true,16
+204,.rpf,image/x-rpf,RPF color image,true,0
+205,.vda,image/x-tga,Targa VDA,true,0
+206,.icb,image/x-tga,Targa ICB,true,0
+207,.vst,image/x-tga,Targa VST,true,0
+208,.dcs,image/x-kodak-dcs,Kodak DCS RAW,true,0
+209,.drf,image/x-kodak-drf,Kodak RAW (DRF),true,0
+210,.wmz,image/x-wmz,Compressed Windows Metafile,true,0
+211,.emz,image/x-emz,Compressed Enhanced Metafile,true,0
+212,.cgm,image/cgm,Computer Graphics Metafile,true,0
+213,.afdesign,image/x-afdesign,Affinity Designer preview,true,100
+214,.afpub,image/x-afpub,Affinity Publisher preview,true,0
+215,.procreate,image/x-procreate,Procreate artwork,true,0
+216,.sai2,image/x-sai2,PaintTool SAI 2 canvas,true,0
+217,.miff,image/x-miff,MIFF image,true,102
+218,.cal,image/x-cals,CALS Group 4 scan,true,0
+219,.cals,image/x-cals,CALS Group 4 scan,true,0
+220,.qtif,image/x-quicktime,QuickTime still image,true,0
+221,.qti,image/x-quicktime,QuickTime still image,true,0
+222,.ari,image/x-arriflex-ari,ARRI packed camera frame,true,0
+223,.sti,image/x-sinar-sti,Sinar camera RAW,true,0
+224,.cam,image/x-casio-cam,Casio QV image,true,5
+225,.acr,application/dicom,ACR-NEMA image,true,0
+226,.pgx,image/x-pgx,PGX component,true,0
+227,.sun,image/x-cmu-raster,Sun raster,true,0
+228,.iw44,image/vnd.djvu,IW44 wavelet image,true,0
+229,.mdp,image/x-mdp,MediBang Paint (MDP),true,158
+230,.k25,image/x-kodak-k25,Kodak DC25 RAW,true,6
+231,.heics,image/heic-sequence,HEIC sequence,true,0
+232,.heifs,image/heif-sequence,HEIF sequence,true,0
+233,.qoir,image/qoir,QOIR image,true,13
+234,.sfw,image/x-sfw,Seattle FilmWorks image,true,5
+235,.sff,image/x-sff,Structured Fax File,true,9
+236,.hpgl,application/vnd.hp-hpgl,HP-GL plot,true,137
+237,.plt,application/vnd.hp-hpgl,HP-GL plot,true,3
+238,.dxf,image/vnd.dxf,DXF drawing,true,249
+239,.xisf,image/x-xisf,XISF image,true,198
+240,.eip,image/x-captureone-eip,Capture One Enhanced Image Package,true,0
+241,.xwd,image/x-xwindowdump,X11 Window Dump,true,8
+242,.xcfgz,image/x-compressed-xcf,GIMP gzip image,true,0
+243,.xcfbz2,image/x-compressed-xcf,GIMP bzip2 image,true,0
+244,.sketch,application/vnd.sketch,Sketch preview,true,125
+245,.pxm,image/x-pixelmator,Pixelmator preview,true,15
+246,.pxd,image/x-pixelmator-pro,Pixelmator Pro preview,true,3
+247,.nd2,image/x-nikon-nd2,Nikon microscopy,true,106
+248,.arq,image/x-sony-arq,Sony Pixel Shift (ARQ),true,1
+249,.svga,application/x-svga,SVGA animation,true,111
+250,.lif,image/x-leica-lif,Leica microscopy,true,3
+251,.ics,image/x-ics,Image Cytometry Standard,true,4
+252,.ids,application/x-ics-data,Cytometry companion data,false,0
+253,.ntf,image/nitf,NITF image,true,116
+254,.nitf,image/nitf,NITF image,true,0
+255,.wsq,image/x-wsq,Wavelet scalar quantization,true,2
+256,.pgf,image/x-pgf,Progressive Graphics File,true,1
+257,.avci,image/avci,AVC image,true,0
+258,.avcs,image/avcs,AVC image sequence,true,0
