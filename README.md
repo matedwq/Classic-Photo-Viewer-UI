@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.9/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.9/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.9/ClassicPhotoViewer-1.7.9-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.0/ClassicPhotoViewer-1.8.0-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -98,7 +98,9 @@ The viewer develops supported camera files from the sensor data. It can show an 
 
 Supported sensor layouts include the Canon EOS R1, Nikon ZR, Sony ZV-E1, Panasonic TZ99, Leica C-Lux, M11 and Q2 Monochrom, and Hasselblad 907X with the CFV II 50C back. Early Sony α7 IV and α7S III files with a placeholder model name require a matching internal camera ID, colour filter array and storage layout.
 
-DNG development supports row and column calibration, area-specific mapping tables and polynomials, trim bounds and selected fisheye corrections. Floating-point LinearRaw RGB can use 16-, 24- or 32-bit samples in interleaved or separate planes.
+Small JPEG thumbnails can read several short Huffman codes at once and decode independent restart intervals in parallel. On macOS the viewer keeps a bounded list of nearby filenames and watches for changes while you navigate.
+
+The viewer can apply multiple RGB DNG gain maps in sequence, including channel-specific corrections before or after a supported geometric warp. DNG development supports row and column calibration, area-specific mapping tables and polynomials, trim bounds and selected fisheye corrections. Floating-point LinearRaw RGB can use 16-, 24- or 32-bit samples in interleaved or separate planes.
 
 Canon CR3 and C-RAW support includes 32-bit and 64-bit chunk offsets and tracks in separate media boxes. The Nikon High Efficiency reader uses the slice height recorded by the camera. Sony lossless ARW can use independently indexed tiles. For selected 14-bit, four-channel Sony Pixel Shift ARQ files, the viewer reads the sensor in bands and keeps both green readings through normalisation. Compatible layouts include selected α1 and α1 II geometries. These require an assembled ARQ file.
 
@@ -217,4 +219,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.9_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage84-1.7.9/docs/STAGE_84.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.0_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage85-1.8.0/docs/STAGE_85.md) · [License](LICENSE)

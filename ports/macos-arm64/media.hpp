@@ -31,6 +31,11 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <algorithm>
+#include <chrono>
+#include <sys/event.h>
+#endif
 
 namespace cpv::mac {
 namespace fs=std::filesystem;
@@ -323,11 +328,75 @@ inline bool supported(const fs::path& path){
         return std::equal(value.begin(),value.end(),tail.begin(),tail.end(),
             [](char x,char y){return (x>='A'&&x<='Z'?x+32:x)==y;});
     };
-    return ends(".xcf.gz")||ends(".xcf.bz2");
+    return ends(".xcf.gz")||ends(".xcf.bz2")||ends(".nii.gz");
 }
+#ifdef __APPLE__
+// Keep only names. Arm a directory watch before enumerating so a change
+// during the scan cannot leave a stale list for the next navigation key.
+struct FolderNames {
+    using Clock=std::chrono::steady_clock;
+    fs::path dir;
+    Clock::time_point since=Clock::now();
+    int fd=-1,queue=-1;
+    std::vector<std::string> names;
+    size_t bytes=0;
+    FolderNames(const FolderNames&)=delete;
+    FolderNames& operator=(const FolderNames&)=delete;
+    explicit FolderNames(const fs::path& path):dir(path){
+        if(!dir.is_absolute())return;
+        fd=::open(dir.c_str(),O_EVTONLY|O_DIRECTORY|O_CLOEXEC);
+        if(fd<0)return;
+        queue=::kqueue();
+        if(queue<0)return;
+        struct kevent watch{};
+        EV_SET(&watch,fd,EVFILT_VNODE,EV_ADD|EV_CLEAR,
+               NOTE_WRITE|NOTE_RENAME|NOTE_DELETE|NOTE_REVOKE|NOTE_ATTRIB,0,nullptr);
+        if(::fcntl(queue,F_SETFD,FD_CLOEXEC)<0||::kevent(queue,&watch,1,nullptr,0,nullptr)<0){
+            ::close(queue);queue=-1;
+        }
+    }
+    ~FolderNames(){
+        if(queue>=0)::close(queue);
+        if(fd>=0)::close(fd);
+    }
+    bool current()const{
+        if(queue<0||Clock::now()-since>=std::chrono::seconds(5))return false;
+        struct stat now{},opened{};
+        struct kevent event{};
+        const timespec poll{};
+        return !::stat(dir.c_str(),&now)&&!::fstat(fd,&opened)&&
+               now.st_dev==opened.st_dev&&now.st_ino==opened.st_ino&&
+               ::kevent(queue,nullptr,0,&event,1,&poll)==0;
+    }
+    bool next(const fs::path& file,int delta,fs::path* following,fs::path& result)const{
+        const auto key=file.filename().native();
+        auto it=std::lower_bound(names.begin(),names.end(),key);
+        if(it==names.end()||*it!=key)return false;
+        const auto n=names.size(),i=size_t(it-names.begin());
+        auto step=[&](size_t k){return dir/names[(i+(delta>0?k:n-k))%n];};
+        result=n>1?step(1):file;
+        if(following)*following=n>2?step(2):fs::path{};
+        return true;
+    }
+};
+#endif
 inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=nullptr,std::stop_token stop={}){
-    // Order relative to the current path, with one wrap. Retain two entries
-    // instead of sorting the entire directory on every navigation request.
+    if(stop.stop_requested())throw std::runtime_error("Cancelled");
+#ifdef __APPLE__
+    static std::mutex lock;
+    static std::unique_ptr<FolderNames> last;
+    const auto dir=file.parent_path();
+    {
+        std::lock_guard guard(lock);
+        fs::path result;
+        if(last&&last->dir==dir&&last->current()&&last->next(file,delta,following,result))return result;
+        last.reset();
+    }
+    auto list=std::make_unique<FolderNames>(dir);
+    if(list->queue<0)list.reset();
+#endif
+    // Always select the two nearest neighbours during the first scan.
+    // An unwatched or oversized directory still works in constant space.
     fs::path first,second;
     auto earlier=[&](const auto& a,const auto& b){
         if(b.empty())return true;
@@ -338,7 +407,20 @@ inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=null
     for(auto& entry:fs::directory_iterator(file.parent_path(),fs::directory_options::skip_permission_denied)){
         if(stop.stop_requested())throw std::runtime_error("Cancelled");
         const auto& name=entry.path();
-        if(name==file||!supported(name))continue;
+        if(!supported(name))continue;
+#ifdef __APPLE__
+        if(list){
+            if(entry.is_symlink(ec)||ec)list.reset();
+            else if(entry.is_regular_file(ec)){
+                const auto leaf=name.filename();
+                list->bytes+=leaf.native().size();
+                if(list->names.size()>=32768||list->bytes>1024*1024)list.reset();
+                else list->names.emplace_back(leaf.native());
+            }else if(ec)list.reset();
+            else continue;
+        }
+#endif
+        if(name==file)continue;
         const bool lead=earlier(name,first);
         if(!lead&&(!following||!earlier(name,second)))continue;
         // Only candidates for the two closest positions need a stat.
@@ -346,6 +428,13 @@ inline fs::path adjacent(const fs::path& file,int delta,fs::path* following=null
         if(lead){second=std::move(first);first=name;}
         else second=name;
     }
+#ifdef __APPLE__
+    if(list&&list->names.size()>1&&!stop.stop_requested()){
+        std::sort(list->names.begin(),list->names.end());
+        std::lock_guard guard(lock);
+        if(list->current())last=std::move(list);
+    }
+#endif
     if(following)*following=second;
     return first.empty()?file:first;
 }

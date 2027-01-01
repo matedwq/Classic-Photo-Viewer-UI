@@ -512,28 +512,40 @@ struct Lines {
 namespace {
 // Apply the DNG stage-three operations in camera space before sRGB encoding.
 // The thumbnail path stores only its reduced linear raster.
-void rgb_gain(const Sensor& s,double x,double y,Pixel& v){
-    const auto& g=s.rgb_gain;
+void rgb_gain(const Sensor::GainMap& g,double x,double y,Pixel& v){
     if(g.right&&(x<g.left||y<g.top||x>=g.right||y>=g.bottom))return;
+    if((g.rows>1&&(unsigned(y)-g.top)%g.rows)||(g.cols>1&&(unsigned(x)-g.left)%g.cols))return;
     double u=std::clamp(x*g.scale_x-g.origin_x,0.,double(g.width-1));
     double t=std::clamp(y*g.scale_y-g.origin_y,0.,double(g.height-1));
     unsigned i=unsigned(u),j=unsigned(t);
-    for(unsigned k=0;k<3;++k){
+    auto gain=[&](unsigned c){
         auto at=[&](unsigned row){
-            auto p=g.gains.data()+3*row*g.width+k;
-            return std::lerp(double(p[i*3]),double(p[3*std::min(i+1,g.width-1)]),u-i);
+            auto p=g.gains.data()+g.channels*row*g.width+c;
+            return std::lerp(double(p[i*g.channels]),double(p[g.channels*std::min(i+1,g.width-1)]),u-i);
         };
-        v[k]=float(std::clamp(v[k]*std::lerp(at(j),at(std::min(j+1,g.height-1)),t-j),0.,1.));
-    }
+        return std::lerp(at(j),at(std::min(j+1,g.height-1)),t-j);
+    };
+    const double shared=g.channels==1?gain(0):0;
+    for(unsigned k=g.first;k<g.first+g.planes;++k)
+        v[k]=float(std::clamp(v[k]*(g.channels==1?shared:gain(k)),0.,1.));
 }
 void correct_rgb(const Sensor& s,double x,double y,Pixel& v,bool after){
     const unsigned end=after||!s.warp?unsigned(s.colour.size()):s.warp_position;
     const unsigned col=unsigned(x),row=unsigned(y);
     for(unsigned i=after?s.warp_position:0;;++i){
         if(s.rgb_gain.width&&s.gain_after_warp==after&&i==s.gain_position)
-            rgb_gain(s,x,y,v);
+            rgb_gain(s.rgb_gain,x,y,v);
         if(i==end)break;
-        const auto& [a,coeff]=s.colour[i];
+        const auto& [a,coeff,gain,vignette]=s.colour[i];
+        if(gain.width){rgb_gain(gain,x,y,v);continue;}
+        if(vignette){
+            const double dx=x+s.left-s.center_x,dy=y+s.top-s.center_y;
+            const double r=(dx*dx+dy*dy)*s.inverse_radius2;
+            double factor=0;
+            for(unsigned k=5;k;--k)factor=r*(factor+s.radial[k-1]);
+            for(auto& channel:v)channel=std::clamp(channel*float(1+factor),0.f,1.f);
+            continue;
+        }
         if(col<a.left||col>=a.right||row<a.top||row>=a.bottom)continue;
         const auto u=col-a.left,t=row-a.top;
         if(t%a.rows||u%a.cols)continue;
@@ -663,7 +675,10 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     if(s.orientation>=5)std::swap(out.width,out.height);
     std::vector<Pixel> linear;
-    if(s.warp||s.rgb_gain.width||!s.colour.empty())linear.resize(std::size_t(w)*h);
+    // Only a geometric warp needs neighbours from the reduced linear
+    // image. Point operations can finish the sample in the current row.
+    if(s.warp)linear.resize(std::size_t(w)*h);
+    const double sx=double(s.w)/w,sy=double(s.h)/h;
     // Use identical per-site rounding for repeated levels in calibrated Bayer data.
     std::vector<float> levels;
     if(s.floating.empty()&&s.bayer&&!s.spatial()&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
@@ -714,7 +729,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
                 }
                 if(mono)sum.fill(exposure*sum[0]/count[0]);
                 else for(unsigned c=0;c<3;++c)sum[c]/=count[c];
-                if(s.inverse_radius2){
+                if(s.inverse_radius2&&!s.ordered_radial){
                     double dx=(x0+x1)*.5-s.center_x,dy=(y0+y1)*.5-s.center_y;
                     double r=(dx*dx+dy*dy)*s.inverse_radius2,gain=0;
                     for(unsigned k=5;k;--k)gain=r*(gain+s.radial[k-1]);
@@ -724,14 +739,24 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
                     linear[std::size_t(j)*w+i]={float(sum[0]),float(sum[1]),float(sum[2])};
                     continue;
                 }
-                recover(sum);
-                const auto rgb=apply3(transform,sum);
+                const bool corrected=s.rgb_gain.width||!s.colour.empty();
+                Pixel sample{};
+                if(corrected){
+                    sample={float(sum[0]),float(sum[1]),float(sum[2])};
+                    correct_rgb(s,(s.x-s.left)+(i+.5)*sx,(s.y-s.top)+(j+.5)*sy,sample,false);
+                }else recover(sum);
                 const auto o=s.orientation;
                 unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i;
                 unsigned v=(o==3||o==4||o==6||o==7)?h-1-j:j;
                 if(o>=5)std::swap(u,v);
                 auto dst=out.pixels.data()+4*(std::size_t(v)*out.width+u);
-                for(unsigned c=0;c<3;++c)dst[2-c]=srgb(float(rgb[c]));
+                if(corrected){
+                    for(unsigned c=0;c<3;++c)
+                        dst[2-c]=srgb(float(transform[3*c]*sample[0]+transform[3*c+1]*sample[1]+transform[3*c+2]*sample[2]));
+                }else{
+                    const auto rgb=apply3(transform,sum);
+                    for(unsigned c=0;c<3;++c)dst[2-c]=srgb(float(rgb[c]));
+                }
                 dst[3]=255;
             }
         }
@@ -1247,7 +1272,7 @@ Image render(const Sensor &s, const Image *guide) {
                     auto next=lines.mosaic(x,y+1);
                     for(unsigned k=0;k<3;++k)v[k]=.5f*(v[k]+next[k]);
                 }
-                if(s.inverse_radius2){
+                if(s.inverse_radius2&&!s.ordered_radial){
                     double dx=x+.5-s.center_x,dy=y+.5-s.center_y;
                     double r=(dx*dx+dy*dy)*s.inverse_radius2;
                     double gain=0;

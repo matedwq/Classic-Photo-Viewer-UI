@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS version")
 endif()
-project(ClassicPhotoViewer VERSION 1.7.9 LANGUAGES CXX)
+project(ClassicPhotoViewer VERSION 1.8.0 LANGUAGES CXX)
 if(PROJECT_VERSION_TWEAK STREQUAL "")
   set(PROJECT_VERSION_TWEAK 0)
 endif()
@@ -99,11 +99,19 @@ set(compact_sources src/documents.cpp src/extra_formats.cpp src/scene.cpp
   src/format_metadata.cpp src/container_metadata.cpp src/tiff_metadata.cpp
   src/controls.cpp src/layers.cpp src/canon_crw.cpp src/layers_sprite.cpp
   src/layers_pdn.cpp src/layers_xcf.cpp src/professional.cpp src/av1_filter_header.cpp
-  src/av1_frame_prefix.cpp src/av1_sequence.cpp)
+  src/av1_frame_prefix.cpp src/av1_sequence.cpp
+  src/layers_psd.cpp src/heif_properties.cpp
+  src/avif_container.cpp src/professional_psd.cpp src/av1_grain_header.cpp
+  src/benchmark_encode.cpp src/benchmark_jpeg.cpp src/benchmark_webp.cpp
+  src/benchmark_heif.cpp src/benchmark_av1.cpp src/benchmark_hevc.cpp src/benchmark_jxl.cpp)
 if(MSVC)
   set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/O1>")
 elseif(APPLE)
   set_property(SOURCE ${compact_sources} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
+  # Menu, diagnostics, metadata and reports do not run in the measured kernels.
+  set_property(SOURCE src/controls.cpp src/benchmark_report.cpp src/diagnostic.cpp
+    src/image_properties.cpp src/format_metadata.cpp src/container_metadata.cpp
+    src/tiff_metadata.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Oz>")
 endif()
 target_sources(cpv_codec PRIVATE src/svg.cpp src/scene.cpp src/documents.cpp src/scientific.cpp src/layers.cpp src/layers_psd.cpp src/layers_archive.cpp src/layers_sprite.cpp src/layers_xcf.cpp src/layers_paint.cpp src/layers_pdn.cpp src/metafile.cpp src/lottie.cpp src/jxr.cpp src/extra_formats.cpp src/arch/${CPV_CPU}/pixel_ops.cpp src/professional.cpp src/professional_film.cpp src/professional_psd.cpp src/professional_exr.cpp)
 target_sources(cpv_codec PRIVATE src/avc_intra.cpp src/avc.cpp)

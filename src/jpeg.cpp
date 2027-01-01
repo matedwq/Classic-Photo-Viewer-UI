@@ -155,6 +155,76 @@ struct Huffman {
     std::array<std::uint16_t,256> lookup{};
     struct AcCode {std::uint8_t bits,run;std::int16_t value;};
     std::vector<AcCode> fast;
+#ifndef CPV_JPEG_FORCE_SCALAR
+    // A 1x1 inverse transform depends only on DC. For a 12-bit prefix,
+    // store the bit length, number of AC positions and end-of-block flag.
+    // The final magnitude may extend past the prefix, but never past the
+    // checked reservoir. Ordinary IDCTs keep their coefficient table.
+    std::vector<std::uint16_t> spans;
+    void prepareSpans(){
+        spans.assign(4096,0);
+        for(unsigned n=1;n<=12;++n)for(unsigned j=0;j<count[n];++j){
+            const auto symbol=symbols[offset[n]+j];
+            unsigned size=symbol&15;
+            if(size>10||(!size&&symbol&&symbol!=240))continue;
+            auto value=symbol?((1+(symbol>>4))<<5):0x8000u;
+            const auto base=(first[n]+j)<<(12-n);
+            std::fill_n(spans.begin()+base,1u<<(12-n),std::uint16_t(value+n+size));
+        }
+        // Compose only complete codes from the original prefix. A zero
+        // entry leaves the next code to the bounded Huffman reader.
+        for(unsigned i=0;i<4096;++i){
+            unsigned hit=spans[i];
+            if(!hit||(hit&0x8000))continue;
+            unsigned used=hit&31;
+            while(used<12){
+                auto next=spans[(i<<used)&4095];
+                if(!next||used+(next&31)>12)break;
+                hit+=next;
+                if(next&0x8000)break;
+                used=hit&31;
+            }
+            spans[i]=std::uint16_t(hit);
+        }
+    }
+    void consumeAc(Bits& b)const{
+        unsigned k=1;
+        while(k<64){
+            if(b.c.data.size()-b.c.p>=8){
+                auto* src=b.c.data.data()+b.c.p;
+                std::uint64_t word;
+                std::memcpy(&word,src,8);
+                if(!((~word-0x0101010101010101ull)&word&0x8080808080808080ull)){
+                    const auto bits=(std::uint64_t(b.value)<<56)|(std::byteswap(word)>>8);
+                    unsigned left=56+b.left;
+                    bool end=false;
+                    do{
+                        unsigned hit=spans[(bits>>(left-12))&4095];
+                        const auto next=k+((hit&0x7fff)>>5);
+                        // At the end of a dense block the next bits may
+                        // already belong to DC of the following block.
+                        if(!hit||(hit&31)>left||next>=64)break;
+                        left-=hit&31;
+                        k=next;
+                        if(hit&0x8000){end=true;break;}
+                    }while(left>=12);
+                    const auto used=7-left/8;
+                    if(used){b.c.p+=used;b.value=src[used-1];}
+                    b.left=left&7;
+                    if(end)return;
+                    if(left<22)continue;
+                }
+            }
+            const unsigned symbol=decode(b);
+            if(!symbol)return;
+            const unsigned size=symbol&15;
+            if((!size&&symbol!=240)||size>10)throw ScanDamage("JPEG invalid AC size");
+            k+=1+(symbol>>4);
+            if(k>64)throw ScanDamage("JPEG invalid AC run");
+            if(size)b.get(size);
+        }
+    }
+#endif
     bool ready=false;
     void read(Cursor& c){
         unsigned total=0,code=0;
@@ -563,6 +633,9 @@ struct Decoder {
             auto& h=(spec&16)?ac[spec&3]:dc[spec&3];
             h.read(s);
             h.fast.clear();
+#ifndef CPV_JPEG_FORCE_SCALAR
+            h.spans.clear();
+#endif
         }
     }
     void frame(View payload){
@@ -614,6 +687,16 @@ struct Decoder {
         if(ncomp==1){comp[0].h=comp[0].v=maxh=maxv=1;}
     }
     bool coefficients(Bits& b,Component& p,Block& block,bool direct){
+#ifndef CPV_JPEG_FORCE_SCALAR
+        if(denominator==8&&direct&&!ac[p.ac].spans.empty()){
+            bool eob;
+            p.predictor+=dc[p.dc].difference(b,8,ac[p.ac],eob);
+            if(p.predictor< -2048||p.predictor>=2048)throw ScanDamage("JPEG DC predictor range");
+            block[0]=p.predictor*int(quant[p.q][0]);
+            if(!eob)ac[p.ac].consumeAc(b);
+            return eob;
+        }
+#endif
         unsigned k=1;
 #if defined(__APPLE__) && defined(CPV_ARM64) && !defined(CPV_JPEG_FORCE_SCALAR)
         // Decode short sequential blocks from one prefix. Commit only full
@@ -1197,7 +1280,15 @@ struct Decoder {
                             for(unsigned y=0;y<p.v;++y)for(unsigned x=0;x<p.h;++x){
                                 Block block;
                                 Samples samples;
-                                if(coefficients(input,local[i],block,true))
+                                const bool flat=coefficients(input,local[i],block,true);
+                                if(denominator==8){
+                                    const auto col=mx*p.h+x,row=my*p.v+y;
+                                    if(col<p.sw&&row<p.sh)
+                                        p.plane[std::size_t(row)*p.sw*(p.sharedRow?4:1)+col]=
+                                            Byte((std::clamp(block[0],-1024,1016)+1028)>>3);
+                                    continue;
+                                }
+                                if(flat)
                                     samples.fill(Byte((std::clamp(block[0],-1024,1016)+1028)>>3));
                                 else samples=jpeg_idct::transform(block);
                                 store(p,samples,mx*p.h+x,my*p.v+y);
@@ -1261,7 +1352,10 @@ struct Decoder {
             if(wideQuant[p.q]&&!extended)fail("JPEG 16-bit quantization requires supported extended sequential mode");
 #ifndef CPV_JPEG_FORCE_SCALAR
             if(!arithmetic&&width*height>=16384){
-                if(ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+                if(denominator==8&&precision==8&&!decode_policy.scalar&&!residual&&sensor.empty()&&
+                   std::size_t(width)*height>=1000000){
+                    if(ac[p.ac].spans.empty())ac[p.ac].prepareSpans();
+                }else if(ac[p.ac].fast.empty())ac[p.ac].prepareAc();
                 if(!decode_policy.scalar&&width*height>=262144&&dc[p.dc].fast.empty())dc[p.dc].prepareDc();
             }
 #endif
@@ -1286,7 +1380,8 @@ struct Decoder {
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
         const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
 #ifndef CPV_JPEG_FORCE_SCALAR
-        if(restart&&ns==3&&ncomp==3&&scans==1&&precision==8&&denominator==1&&
+        if(restart&&ns==3&&ncomp==3&&scans==1&&precision==8&&
+           (denominator==1||(denominator==8&&!indexing))&&
            !extended&&!arithmetic&&!crop&&!tiff&&!residual&&sensor.empty()&&!wideColour&&
            !decode_policy.scalar&&!decode_policy.serial&&std::size_t(width)*height>=3000000&&
            restartScan(cols,rows))return;
