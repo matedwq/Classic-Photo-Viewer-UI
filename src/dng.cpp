@@ -273,8 +273,10 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             sites.erase(std::unique(sites.begin(),sites.end()),sites.end());
             continue;
         }
-        if((op==7||op==8)&&(tag==51008||tag==51009)&&(!(flags&1)||(op==8&&tag==51009))){
-            const bool stored=tag==51008;
+        if((op==7||op==8)&&(!(flags&1)||(op==8&&tag==51009))){
+            const bool stored=tag==51008,colour=tag==51022;
+            if(colour)require((s.bayer||s.channels==3)&&s.colour.size()<16);
+            const unsigned planes=colour?3:s.channels;
             unsigned width=stored?s.width:s.right-s.left,height=stored?s.height:s.bottom-s.top;
             raw::Sensor::SampleMap area{body.get(0),body.get(4),body.get(8),body.get(12),
                 body.get(16),body.get(20),body.get(24),body.get(28),{}};
@@ -283,7 +285,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
                 area.bottom=height;area.right=width;
             }
             require(area.top<area.bottom&&area.bottom<=height&&area.left<area.right&&area.right<=width&&
-                    area.plane<s.channels&&area.planes&&area.planes<=s.channels-area.plane&&
+                    area.plane<planes&&area.planes&&area.planes<=planes-area.plane&&
                     area.rows&&area.cols&&area.rows<=65536&&area.cols<=65536);
             const auto count=body.get(32);
             if(op==7)require(count&&count<=65536&&n==36+2*count);
@@ -300,7 +302,16 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
                 return std::clamp(t,0.,1.);
             };
             const auto entries=op==7?count:65536u;
-            if(stored){
+            if(colour){
+                raw::Sensor::AxisCorrection opArea{area.top,area.left,area.bottom,area.right,
+                    area.plane,area.planes,area.rows,area.cols,false,false,{},op==7};
+                std::vector<double> polynomial;
+                if(op==7){
+                    opArea.values.resize(entries);
+                    for(unsigned i=0;i<entries;++i)opArea.values[i]=float(lookup(i));
+                }else polynomial.assign(coeff,coeff+count+1);
+                s.colour.push_back({std::move(opArea),std::move(polynomial)});
+            }else if(stored){
                 require(s.sample_maps.size()<16);
                 area.values.resize(entries);
                 for(unsigned j=0;j<entries;++j)area.values[j]=std::uint16_t(lookup(j)*65535+.5);
@@ -344,6 +355,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
                 s.distortion[c][j]=real(4+8*terms*(c%planes)+8*j);
             s.warp_x=real(n-16);s.warp_y=real(n-8);
             require(s.warp_x>=0&&s.warp_x<=1&&s.warp_y>=0&&s.warp_y<=1);
+            s.warp_position=unsigned(s.colour.size());
             s.warp=true;
             continue;
         }
@@ -374,11 +386,12 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
                 require(g>0&&g<=64);
                 m.gains[j]=g;
             }
+            s.gain_position=unsigned(s.colour.size());
             s.gain_after_warp=s.warp;
             continue;
         }
         if(op==3&&(tag==51022||tag==51008)&&!(flags&1)){
-            require(!s.warp&&!s.rgb_gain.width);
+            require(!s.warp&&!s.rgb_gain.width&&s.colour.empty());
             require(n==56&&!s.inverse_radius2);
             auto real=[&](unsigned offset){
                 return std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
@@ -395,14 +408,17 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             s.inverse_radius2=1./(dx*dx+dy*dy);
             continue;
         }
-        if(tag==51009&&op>=10&&op<=13){
+        if((tag==51009||(tag==51022&&!(flags&1)))&&op>=10&&op<=13){
+            const auto planes=tag==51022?3u:s.channels;
+            if(tag==51022)require(s.bayer||s.channels==3);
             // DeltaPerRow, DeltaPerColumn, ScalePerRow, ScalePerColumn.
             // The vector contains only the sites selected by the pitch.
             raw::Sensor::AxisCorrection a{body.get(0),body.get(4),body.get(8),body.get(12),
                 body.get(16),body.get(20),body.get(24),body.get(28),bool(op&1),op>=12,{}};
+            if(!(a.top|a.left|a.bottom|a.right)){a.bottom=s.bottom-s.top;a.right=s.right-s.left;}
             require(a.top<a.bottom&&a.bottom<=s.bottom-s.top&&a.left<a.right&&a.right<=s.right-s.left&&
-                    a.plane<s.channels&&a.planes&&a.planes<=s.channels-a.plane&&a.rows&&a.cols&&
-                    s.axis.size()<16);
+                    a.plane<planes&&a.planes&&a.planes<=planes-a.plane&&a.rows&&a.cols&&
+                    (tag==51022?s.colour.size():s.axis.size())<16);
             unsigned count=1+(a.column?(a.right-a.left-1)/a.cols:(a.bottom-a.top-1)/a.rows);
             require(body.get(32)==count&&n==36+4*count);
             a.values.reserve(count);
@@ -411,7 +427,8 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
                 require(std::isfinite(v));
                 a.values.push_back(v);
             }
-            s.axis.push_back(std::move(a));
+            if(tag==51022)s.colour.push_back({std::move(a),{}});
+            else s.axis.push_back(std::move(a));
             continue;
         }
         if(op==9&&tag==51009&&!(flags&1)){gain_map(body,n,s);continue;}

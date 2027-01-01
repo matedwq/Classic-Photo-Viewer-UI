@@ -187,8 +187,22 @@ Scene open(TiffInput input){
             check(y<p.h && row.size()==a.stride);
             auto out=selected.data()+size_t(y++)*p.w*unit;
             if(channels==1)std::memcpy(out,row.data(),size_t(unit)*p.w);
-            else for(U x=0;x<p.w;++x)
-                std::memcpy(out+x*unit,row.data()+(x*channels+group)*unit,unit);
+            else {
+                // Constant-size loads also handle unaligned Nikon rows. Keep
+                // the original bytes, including unused bits and float NaNs.
+                auto gather=[&](auto size){
+                    auto src=row.data()+group*size;
+                    for(U x=0;x<p.w;++x)
+                        std::memcpy(out+x*size,src+x*channels*size,size);
+                };
+                switch(unit){
+                    case 1:gather(1u);break;
+                    case 2:gather(2u);break;
+                    case 4:gather(4u);break;
+                    case 6:gather(6u);break;
+                    default:gather(unit);break;
+                }
+            }
         };
         if(!a.compression){
             auto stream=fetch(input,offset,item.length-8,bytes);

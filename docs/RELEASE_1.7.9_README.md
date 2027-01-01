@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.7.9
 
-Native C++23 photo viewer by **matedwq**. [Download 1.7.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.7.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.7.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage83-1.7.9/docs/STAGE_83.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.7.9 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.7.9) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.7.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage84-1.7.9/docs/STAGE_84.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -34,7 +34,7 @@ Open Nikon ND2 microscopy stacks directly from disk, loading only the selected p
 
 Open monolithic XISF 1.0 grayscale and RGB images with inline, embedded or attached samples and page through multidimensional arrays. LZ4, LZ4HC, zlib and Zstandard blocks can use byte shuffling and multiple subblocks. Shell thumbnails can read uncompressed single-plane UInt16 grayscale attachments in strips or use a stored preview. Large files and individual planes remain subject to memory and pixel limits. Inspect complex XISF magnitudes, tiled FITS spectra, PLIO masks, selected Rice-compressed floating point images, spectral FITS planes, selected tiled FITS cubes, NIfTI RGB and RGBA vectors and complex BGR microscope subblocks. JPEG-LS includes integral component subsampling with separate or line-interleaved scans. Grayscale JPEG-LS in DICOM retains the stored sample precision for windowing. The viewer is intended for visual reference and has no diagnostic certification.
 
-The viewer identifies DICOM objects without image pixels separately from decoding failures. It supports selected lossless JPEG RGB frames, tiled FITS cubes with additional unit-tile axes and legacy XISF UInt16 attachments with matching FITS dimensions. NITF support includes selected T.4, tiled JPEG and masked JPEG imagery. The viewer is intended for visual inspection, not medical diagnosis.
+The viewer identifies DICOM objects without image pixels separately from decoding failures. It can follow a frame boundary split between two fragments and read JPEG-LS scans that declare the line count after the first scan. It supports selected lossless JPEG RGB frames, tiled FITS cubes with additional unit-tile axes and legacy XISF UInt16 attachments with matching FITS dimensions. NITF support includes selected T.4, tiled JPEG, masked JPEG and single-block M8 JPEG 2000 imagery. FITS supports integer HCOMPRESS tiles. XISF can read individual volume slices from unshuffled compressed subblocks. The viewer is intended for visual inspection only and has no medical certification.
 
 Texture support includes signed normalized DDS and KTX2 channels, ASTC 3D slices in KTX2 and Basis images with different mip chains. The reader also handles DXT2 and DXT4 alpha, and can identify a direct ASTC level from a KTX2 data format descriptor.
 
@@ -56,7 +56,7 @@ The viewer also reads X11 window dumps (.xwd) and GIMP projects compressed with 
 
 DNG development supports row and column calibration, area-specific mapping tables and polynomials, trim bounds and selected fisheye corrections. Floating-point LinearRaw RGB can use 16-, 24- or 32-bit samples in interleaved or separate planes. Animated WebP playback prepares independent frame rectangles ahead of presentation, with a bounded memory budget.
 
-On supported Bayer and X-Trans sensors the viewer uses measured green values to reduce false colour at edges. DNG processing can repair listed points and rectangular clusters before interpolation. It honours the as-shot white point, checks camera calibration signatures and uses the profile exposure offset. For a near-neutral highlight with one clipped channel, the viewer can estimate that channel from the other two in both the full image and a sensor-derived thumbnail.
+On supported Bayer and X-Trans sensors the viewer uses measured green values to reduce false colour at edges. DNG processing can repair listed points and rectangular clusters before interpolation. On Bayer and linear RGB files it can apply channel tables, polynomials, row and column offsets and scales in the third opcode list. It honours the as-shot white point, checks camera calibration signatures and uses the profile exposure offset. For a near-neutral highlight with one clipped channel, the viewer can estimate that channel from the other two in both the full image and a sensor-derived thumbnail.
 
 For calibrated three-channel DNGs, the viewer applies valid forward matrices in white-balanced camera space. The ICC reader selects perceptual, media-relative or saturation tables when available. Display P3, Rec. 2020 and scene-linear EXR inputs are converted for the display. Supported JPEG XT residual streams can include an independent straight or premultiplied 8-bit opacity plane.
 
@@ -148,7 +148,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 83 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage83-1.7.9) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+The [stage 84 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage84-1.7.9) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 

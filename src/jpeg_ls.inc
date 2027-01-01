@@ -217,6 +217,7 @@ struct Scan {
 };
 void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
     U w = 0, h = 0, depth = 0, count = 0, restart = 0, hp = 0, seen = 0;
+    size_t dnl=0;
     std::array<int, 5> params{};
     byte ids[4]{};
     U sx[4]{},sy[4]{},mx=0,my=0;
@@ -234,7 +235,7 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
         check(pos < b.size());
         byte m = b[pos++];
         if (m == 217) {
-            check(count && seen == (1u << count) - 1);
+            check(!dnl && count && seen == (1u << count) - 1);
             return;
         }
         size_t len = be(b, pos, 2);
@@ -256,11 +257,44 @@ void read(B b, Output &o, std::span<byte> words={}, U precision=0, U width=0) {
                 mx=std::max(mx,sx[i]);my=std::max(my,sy[i]);
                 sampled|=factors!=17;
             }
+            if(!h){
+                // T.87 defers NL until the end of the first scan. Walk
+                // segment lengths before SOS and respect seven-bit stuffing
+                // inside entropy data. Verify this boundary again on decode.
+                size_t i=pos;
+                for(U j=0;j<4096;++j){
+                    check(i<b.size()&&b[i++]==255);
+                    while(i<b.size()&&b[i]==255)++i;
+                    check(i<b.size());
+                    U code=b[i++];
+                    auto n=be(b,i,2);
+                    check(n>=2&&n<=b.size()-i);
+                    i+=n;
+                    if(code!=218)continue;
+                    while(i<b.size()){
+                        if(b[i++]!=255)continue;
+                        while(i<b.size()&&b[i]==255)++i;
+                        check(i<b.size());
+                        auto t=b[i++];
+                        if(t<128||(t>=208&&t<=215))continue;
+                        check(t==220);
+                        dnl=i;
+                        break;
+                    }
+                    break;
+                }
+                check(dnl&&be(b,dnl,2)==4);
+                h=be(b,dnl+2,2);
+                check(h!=0);
+            }
             if(!words.empty())check(count==1&&depth>=precision&&depth<=width*8&&
                                     (width==1||width==2)&&words.size()==size_t(w)*h*width);
             if (!o.init("JPEG-LS", w, h))
                 return;
 
+        } else if (m == 220) {
+            check(dnl&&pos==dnl+4&&seen);
+            dnl=0;
         } else if (m == 248) {
             if(s.size()>=3&&(s[0]==2||s[0]==3)){
                 check(s[1]&&s[2]&&s[2]<=4);

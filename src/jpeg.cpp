@@ -155,17 +155,6 @@ struct Huffman {
     std::array<std::uint16_t,256> lookup{};
     struct AcCode {std::uint8_t bits,run;std::int16_t value;};
     std::vector<AcCode> fast;
-#if defined(__APPLE__) && defined(CPV_ARM64) && !defined(CPV_JPEG_FORCE_SCALAR)
-    struct Pair {AcCode first,second;};
-    std::vector<Pair> pairs;
-    void buildPairs(){
-        pairs.resize(4096);
-        for(unsigned k=0;k<4096;++k){
-            const auto a=fast[k],b=fast[(k<<a.bits)&4095];
-            pairs[k]={a,(a.value&&b.value&&a.bits+b.bits<=12)?b:AcCode{}};
-        }
-    }
-#endif
     bool ready=false;
     void read(Cursor& c){
         unsigned total=0,code=0;
@@ -574,9 +563,6 @@ struct Decoder {
             auto& h=(spec&16)?ac[spec&3]:dc[spec&3];
             h.read(s);
             h.fast.clear();
-#if defined(__APPLE__) && defined(CPV_ARM64) && !defined(CPV_JPEG_FORCE_SCALAR)
-            h.pairs.clear();
-#endif
         }
     }
     void frame(View payload){
@@ -651,9 +637,7 @@ struct Decoder {
                     if(p.predictor< -2048||p.predictor>=2048)throw ScanDamage("JPEG DC predictor range");
                     const auto& q=quant[p.q];
                     block[0]=p.predictor*int(q[0]);
-                    const auto& pairs=ac[p.ac].pairs;
-                    auto key=(bits>>(left-12))&4095;
-                    auto hit=acTable[key];
+                    auto hit=acTable[(bits>>(left-12))&4095];
                     const bool dcSample=denominator==8;
                     if(!dcSample&&(!direct||hit.value||!hit.bits))std::fill(block.begin()+1,block.end(),0);
                     bool end=false;
@@ -667,19 +651,8 @@ struct Decoder {
                             block[pos]=int(hit.value)*int(q[pos]);
                         }
                         ++k;
-                        if(!pairs.empty()&&k<64){
-                            auto second=pairs[key].second;
-                            if(second.bits){
-                                left-=second.bits;
-                                k+=second.run;
-                                if(k>=64)throw ScanDamage("JPEG invalid AC run");
-                                const auto pos=zigzag[k++];
-                                block[pos]=int(second.value)*int(q[pos]);
-                            }
-                        }
                         if(left<12||k==64)break;
-                        key=(bits>>(left-12))&4095;
-                        hit=acTable[key];
+                        hit=acTable[(bits>>(left-12))&4095];
                     }
                     unsigned used=7-left/8;
                     if(used){b.c.p+=used;b.value=src[used-1];}
@@ -732,8 +705,7 @@ struct Decoder {
                     unsigned remaining=8*ahead+b.left;
                     bool done=false;
                     do{
-                        const auto key=(buffer>>(remaining-12))&4095;
-                        const auto hit=table[key];
+                        const auto hit=table[(buffer>>(remaining-12))&4095];
                         if(!hit.bits)break;
                         remaining-=hit.bits;
                         if(!hit.value){done=true;break;}
@@ -744,18 +716,6 @@ struct Decoder {
                             block[pos]=int(hit.value)*int(quant[p.q][pos]);
                         }
                         ++k;
-#if defined(__APPLE__) && defined(CPV_ARM64)
-                        if(!ac[p.ac].pairs.empty()&&k<64){
-                            auto second=ac[p.ac].pairs[key].second;
-                            if(second.bits){
-                                remaining-=second.bits;
-                                k+=second.run;
-                                if(k>=64)throw ScanDamage("JPEG invalid AC run");
-                                const auto pos=zigzag[k++];
-                                block[pos]=int(second.value)*int(quant[p.q][pos]);
-                            }
-                        }
-#endif
                     }while(remaining>=12&&k<64);
                     const auto bytes=ahead-remaining/8;
                     b.left=remaining&7;
@@ -1302,10 +1262,6 @@ struct Decoder {
 #ifndef CPV_JPEG_FORCE_SCALAR
             if(!arithmetic&&width*height>=16384){
                 if(ac[p.ac].fast.empty())ac[p.ac].prepareAc();
-#if defined(__APPLE__) && defined(CPV_ARM64)
-                if(!decode_policy.scalar&&precision==8&&denominator==1&&width*height>=2000000&&ac[p.ac].pairs.empty())
-                    ac[p.ac].buildPairs();
-#endif
                 if(!decode_policy.scalar&&width*height>=262144&&dc[p.dc].fast.empty())dc[p.dc].prepareDc();
             }
 #endif

@@ -436,6 +436,12 @@ Scene dicom(TiffInput input, B header, bool expanded = false) {
                 auto bytes=fetch(input,last.start+last.length-tail,tail,tmp);
                 if (bytes.back()==0) bytes=bytes.first(bytes.size()-1);
                 boundary=bytes.size()>=2 && bytes[bytes.size()-2]==255 && bytes.back()==217;
+                if(bytes.size()==1&&bytes.front()==217&&frames.back().size()>1){
+                    // The item delimiter may fall between FF and D9.
+                    const auto& parts=frames.back();
+                    auto prev=parts[parts.size()-2];
+                    boundary=fetch(input,prev.start+prev.length-1,1,tmp).front()==255;
+                }
             }
         }
         if (boundary) frames.emplace_back();

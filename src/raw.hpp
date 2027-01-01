@@ -44,8 +44,16 @@ struct Sensor {
         bool lookup=false;
     };
     std::vector<AxisCorrection> axis;
+    // DNG OpcodeList3 uses active-area coordinates after interpolation.
+    // Preserve the positions of GainMap and Warp in this instruction list.
+    struct ColourCorrection {
+        AxisCorrection area;
+        std::vector<double> polynomial;
+    };
+    std::vector<ColourCorrection> colour;
+    unsigned gain_position{},warp_position{};
     std::array<unsigned,4> correction_split{};
-    bool spatial() const noexcept{return has_gains||!axis.empty();}
+    bool spatial() const noexcept{return has_gains||!axis.empty()||!colour.empty();}
     struct GainMap{
         unsigned left{},top{},right{},bottom{};
         unsigned width{},height{};

@@ -695,13 +695,20 @@ inline constexpr U grids[][3]={{3,3,3},{4,3,3},{4,4,3},{4,4,4},{5,4,4},
 void astcSlab(Output& o,B slab,U w,U h,U dx,U dy,U dz){
     o.info.width=w;o.info.height=h;
     o.allocate();
-    P tile[36];
-    for (U y=0;y<h;y+=dy) for (U x=0;x<w;x+=dx) {
-        astc(slab.first(16),tile,dx,dy,dz,o.face%dz);
-        slab=slab.subspan(16);
-        for (U j=0;j<std::min(dy,h-y);j++)
-            std::memcpy(o.im.pixels.data()+4*(size_t(y+j)*w+x),tile+dx*j,4*std::min(dx,w-x));
-    }
+    const U cols=(w+dx-1)/dx,rows=(h+dy-1)/dy;
+    check(slab.size()==size_t(cols)*rows*16);
+    U workers=size_t(w)*h<131072?1:o.edge?2:4;
+    heif_parallel_for(0,rows,workers,[&](size_t row){
+        P tile[36];
+        U y=U(row)*dy;
+        for(U x=0;x<w;x+=dx){
+            auto block=slab.subspan((row*cols+x/dx)*16,16);
+            if(!x||std::memcmp(block.data(),block.data()-16,16))
+                astc(block,tile,dx,dy,dz,o.face%dz);
+            for(U j=0;j<std::min(dy,h-y);j++)
+                std::memcpy(o.im.pixels.data()+4*(size_t(y+j)*w+x),tile+dx*j,4*std::min(dx,w-x));
+        }
+    });
 }
 void ktx(B b, Output &o, bool second) {
     if (!second) {
@@ -858,8 +865,25 @@ void ktx(B b, Output &o, bool second) {
         };
         auto ends = section(4), sel = section(8), tables = section(12);
         BasisLZ books(le(g, 0, 2), le(g, 2, 2), ends, sel, tables);
-        basisPixels(o, w, h, books, slice(data, le(desc, 4), le(desc, 8)),
-                    slice(data, le(desc, 12), le(desc, 16)));
+        if(le(desc,0)&2){
+            // KTX2 ETC1S P-frames refer to the same block in the
+            // previous layer, independently for the two payloads.
+            check(faces==1&&o.face<layers&&o.face);
+            auto frame=[&](U i){return slice(g,20+(size_t(mip)*layers+i)*20,20);};
+            U first=o.face;
+            while(first&&(le(frame(first),0)&2))--first;
+            check(!(le(frame(first),0)&2)&&o.face-first<512&&
+                  size_t(w)*h*(1+o.face-first)<=128u<<20);
+            o.im={w,h,std::vector<byte>(size_t(w)*h*4)};
+            std::vector<BasisLZ::Block> rgb,alpha;
+            for(U i=first;i<=o.face;++i){
+                auto d=frame(i);
+                check(bool(le(d,16))==bool(le(desc,16)));
+                books.layer(o,slice(data,le(d,4),le(d,8)),false,&rgb,i==first);
+                if(le(d,16))books.layer(o,slice(data,le(d,12),le(d,16)),true,&alpha,i==first);
+            }
+        }else basisPixels(o, w, h, books, slice(data, le(desc, 4), le(desc, 8)),
+                         slice(data, le(desc, 12), le(desc, 16)));
     } else {
         Codec codec{};
         if (format)
@@ -935,19 +959,32 @@ void basis(B b, Output &o) {
         if (best + 46 <= list.size() && (list[best + 27] & 1) && list[best + 26] == d[3] &&
             le(list,best+23,3)==le(d,0,3))
             alpha = payload(list.subspan(best + 23, 23));
-        if(b[23]==3 && o.face && alpha.empty()) {
+        if(b[23]==3 && o.face) {
             // Predictive texture arrays reference the prior block at the
             // same coordinates. Start at the nearest independent slice.
-            size_t start=best;
-            while(start && !(list[start+4]&2))start-=23;
-            check((list[start+4]&2) && (best-start)/23<512 &&
-                  size_t(w)*h*(1+(best-start)/23)<=128u<<20);
+            std::vector<size_t> chain;
+            for(size_t k=best+23;k;){
+                k-=23;
+                auto frame=list.subspan(k,23);
+                if(frame[3]!=d[3]||(frame[4]&1))continue;
+                check(chain.size()<=o.face&&le(frame,0,3)==o.face-chain.size());
+                chain.push_back(k);
+                if(frame[4]&2)break;
+            }
+            check((list[chain.back()+4]&2)&&chain.size()<=512&&
+                  size_t(w)*h*chain.size()<=128u<<20);
             o.im={w,h,std::vector<byte>(size_t(w)*h*4)};
-            std::vector<BasisLZ::Block> previous;
-            for(size_t i=start;i<=best;i+=23){
-                auto frame=list.subspan(i,23);
-                check(!(frame[4]&1) && frame[3]==d[3] && le(frame,5,2)==w && le(frame,7,2)==h);
-                books.layer(o,payload(frame),false,&previous,i==start);
+            std::vector<BasisLZ::Block> previous,opacity;
+            for(auto it=chain.rbegin();it!=chain.rend();++it){
+                auto frame=list.subspan(*it,23);
+                check(le(frame,5,2)==w&&le(frame,7,2)==h);
+                books.layer(o,payload(frame),false,&previous,it==chain.rbegin());
+                if(!alpha.empty()){
+                    auto mask=slice(list,*it+23,23);
+                    check((mask[4]&1)&&mask[3]==d[3]&&le(mask,0,3)==le(frame,0,3)&&
+                          le(mask,5,2)==w&&le(mask,7,2)==h);
+                    books.layer(o,payload(mask),true,&opacity,it==chain.rbegin());
+                }
             }
         }else basisPixels(o, w, h, books, payload(d), alpha);
     }
