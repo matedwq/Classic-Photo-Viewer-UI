@@ -236,6 +236,20 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
     for(unsigned i=0;i<count;++i){
         auto op=r.get(p),flags=r.get(p+8),n=r.get(p+12);
         Reader body{r.slice(p+16,n),false};p+=16+U(n);
+        if(op==6&&!(flags&1)){
+            // Preserve the original sensor origin for CFA, black levels and
+            // calibration grids. Only the visible rectangle changes.
+            require(n==16);
+            const unsigned x=tag==51008?0:s.left,y=tag==51008?0:s.top;
+            const auto t=body.get(0),l=body.get(4),b=body.get(8),r=body.get(12);
+            require(t<b&&l<r&&b<=(tag==51008?s.height:s.bottom-y)&&
+                    r<=(tag==51008?s.width:s.right-x));
+            const auto endX=std::min(s.x+s.w,x+r),endY=std::min(s.y+s.h,y+b);
+            s.x=std::max(s.x,x+l);s.y=std::max(s.y,y+t);
+            require(s.x<endX&&s.y<endY);
+            s.w=endX-s.x;s.h=endY-s.y;
+            continue;
+        }
         if(op==5&&tag==51008&&s.channels==1){
             // OpcodeList1 coordinates include the optically masked margins.
             // Bound the expanded set as well as the encoded record count.
@@ -259,16 +273,56 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             sites.erase(std::unique(sites.begin(),sites.end()),sites.end());
             continue;
         }
-        if(op==7&&tag==51008&&!(flags&1)){
-            // A phase-specific MapTable precedes black subtraction and gains.
-            unsigned top=body.get(0),left=body.get(4),entries=body.get(32);
-            require(s.bayer&&!s.xtrans&&s.linear.empty()&&top<2&&left<2&&body.get(8)==s.height&&
-                    body.get(12)==s.width&&!body.get(16)&&body.get(20)==1&&body.get(24)==2&&
-                    body.get(28)==2&&entries&&entries<=65536&&n==36+2*entries);
-            auto &table=s.phase_tables[2*top+left];
-            require(table.empty());
-            table.resize(entries);
-            for(unsigned j=0;j<entries;++j)table[j]=std::uint16_t(body.get(36+2*j,2));
+        if((op==7||op==8)&&(tag==51008||tag==51009)&&(!(flags&1)||(op==8&&tag==51009))){
+            const bool stored=tag==51008;
+            unsigned width=stored?s.width:s.right-s.left,height=stored?s.height:s.bottom-s.top;
+            raw::Sensor::SampleMap area{body.get(0),body.get(4),body.get(8),body.get(12),
+                body.get(16),body.get(20),body.get(24),body.get(28),{}};
+            if(!(area.top|area.left|area.bottom|area.right)||
+               (!stored&&!area.top&&!area.left&&area.bottom==s.height&&area.right==s.width)){
+                area.bottom=height;area.right=width;
+            }
+            require(area.top<area.bottom&&area.bottom<=height&&area.left<area.right&&area.right<=width&&
+                    area.plane<s.channels&&area.planes&&area.planes<=s.channels-area.plane&&
+                    area.rows&&area.cols&&area.rows<=65536&&area.cols<=65536);
+            const auto count=body.get(32);
+            if(op==7)require(count&&count<=65536&&n==36+2*count);
+            else require(count<=8&&n==36+8*(count+1));
+            double coeff[9]{};
+            if(op==8)for(unsigned k=0;k<=count;++k){
+                coeff[k]=std::bit_cast<double>((U(body.get(36+8*k))<<32)|body.get(40+8*k));
+                require(std::abs(coeff[k])<=1e6);
+            }
+            auto lookup=[&](unsigned code){
+                if(op==7)return double(body.get(36+2*code,2))/65535.;
+                double t=0;
+                for(unsigned k=count+1;k;--k)t=t*(code/65535.)+coeff[k-1];
+                return std::clamp(t,0.,1.);
+            };
+            const auto entries=op==7?count:65536u;
+            if(stored){
+                require(s.sample_maps.size()<16);
+                area.values.resize(entries);
+                for(unsigned j=0;j<entries;++j)area.values[j]=std::uint16_t(lookup(j)*65535+.5);
+                s.sample_maps.push_back(std::move(area));
+                if(!s.fix_constant&&s.bad_sites.empty())s.before_repair=unsigned(s.sample_maps.size());
+            }else{
+                std::vector<float> lut(entries);
+                for(unsigned j=0;j<entries;++j)lut[j]=float(lookup(j));
+                bool full=op==8&&!area.top&&!area.left&&area.bottom==height&&area.right==width&&
+                          area.rows==1&&area.cols==1&&!s.has_gains;
+                for(unsigned c=area.plane;c<area.plane+area.planes;++c)full&=s.curves[c].empty();
+                if(full){
+                    for(unsigned c=area.plane;c<area.plane+area.planes;++c){
+                        s.curves[c]=lut;
+                        s.correction_split[c]=unsigned(s.axis.size());
+                    }
+                }else{
+                    require(s.axis.size()<16);
+                    s.axis.push_back({area.top,area.left,area.bottom,area.right,area.plane,area.planes,
+                                      area.rows,area.cols,false,false,std::move(lut),true});
+                }
+            }
             continue;
         }
         if(op==4&&tag==51008&&s.channels==1){
@@ -276,16 +330,18 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             s.fix_constant=true;s.bad_sample=body.get(0);
             continue;
         }
-        if(op==1&&tag==51022&&!(flags&1)){
-            auto planes=body.get(0);
-            require(!s.warp&&(planes==1||planes==3)&&n==20+48*planes&&(s.bayer||s.channels==3||(s.channels==1&&planes==1)));
+        if((op==1||op==2)&&tag==51022&&!(flags&1)){
+            const unsigned planes=body.get(0),terms=op==2?4:6;
+            require(!s.warp&&(planes==1||planes==3)&&n==20+8*terms*planes&&
+                    (s.bayer||s.channels==3||(s.channels==1&&planes==1)));
+            s.fisheye=op==2;
             auto real=[&](unsigned offset){
                 double v=std::bit_cast<double>((U(body.get(offset))<<32)|body.get(offset+4));
                 require(std::abs(v)<=64);
                 return v;
             };
-            for(unsigned c=0;c<3;++c)for(unsigned j=0;j<6;++j)
-                s.distortion[c][j]=real(4+48*(c%planes)+8*j);
+            for(unsigned c=0;c<3;++c)for(unsigned j=0;j<terms;++j)
+                s.distortion[c][j]=real(4+8*terms*(c%planes)+8*j);
             s.warp_x=real(n-16);s.warp_y=real(n-8);
             require(s.warp_x>=0&&s.warp_x<=1&&s.warp_y>=0&&s.warp_y<=1);
             s.warp=true;
@@ -359,26 +415,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             continue;
         }
         if(op==9&&tag==51009&&!(flags&1)){gain_map(body,n,s);continue;}
-        if(op!=8||tag!=51009){require(flags&1,"Required DNG opcode");continue;}
-        require(!s.has_gains);
-        auto first=body.get(16),planes=body.get(20),degree=body.get(32);
-        require(!body.get(0)&&!body.get(4)&&body.get(8)==s.height&&body.get(12)==s.width&&
-                first<s.channels&&planes&&planes<=s.channels-first&&body.get(24)==1&&body.get(28)==1&&
-                degree<=8&&n==36+8*(degree+1));
-        double coeff[9]{};
-        for(unsigned k=0;k<=degree;++k){
-            coeff[k]=std::bit_cast<double>((U(body.get(36+8*k))<<32)|body.get(40+8*k));
-            require(std::abs(coeff[k])<=1e6);
-        }
-        for(unsigned a=first;a<first+planes;++a){
-            auto& curve=s.curves[a];require(curve.empty());curve.resize(65536);
-            s.correction_split[a]=unsigned(s.axis.size());
-            for(unsigned v=0;v<65536;++v){
-                double t=0;
-                for(unsigned k=degree+1;k;--k)t=t*(v/65535.)+coeff[k-1];
-                curve[v]=float(std::clamp(t,0.,1.));
-            }
-        }
+        require(flags&1,"Required DNG opcode");
     }
     require(p==r.data.size());
 }
@@ -390,7 +427,8 @@ void sensor(const Ifd& d,raw::Sensor& s,bool separate=false){
             s.width<=65536&&s.height<=65536&&U(s.width)*s.height<=64*Mi&&
             U(s.width)*s.height*s.channels<=150*Mi,"DNG sensor dimensions");
     auto& bits=d.field(258,s.channels);s.depth=bits.number();
-    const bool fp=s.bayer&&(s.depth==16||s.depth==24||s.depth==32)&&d.one(339,1)==3;
+    const bool fp=d.has(339)&&d.field(339,s.channels).number()==3&&
+        (s.depth==16||s.depth==24||s.depth==32);
     require(((s.depth>=8&&s.depth<=16)||fp)&&d.one(284,1)==(separate?2u:1u)&&d.one(266,1)==1&&
             d.one(50975,1)==1&&!d.has(50974)&&!d.has(338));
     for(unsigned c=0;c<s.channels;++c){
@@ -911,10 +949,10 @@ struct Layout {
         info.compression=raw.one(259,1);predictor=raw.one(317,1);
         m11=name=="LEICA M11";
         sigma=name=="SIGMA fp"||name=="SIGMA fp L";
-        floating=s.bayer&&raw.one(339,1)==3;
+        floating=raw.has(339)&&raw.field(339,s.channels).number()==3;
         if(floating){
-            require(shift[0].empty()&&!s.xtrans&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
-                    std::ranges::all_of(s.phase_tables,[](const auto& t){return t.empty();})&&
+            require(U(s.width)*s.height*s.channels<=64*Mi&&shift[0].empty()&&!s.xtrans&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
+                    s.sample_maps.empty()&&
                     ((predictor==1&&info.compression==1)||
                      ((predictor==1||predictor==3||predictor==34894||predictor==34895)&&
                       (info.compression==8||info.compression==32946))));
@@ -927,7 +965,7 @@ struct Layout {
                     s.depth==16 && s.bayer && s.pattern==std::array<unsigned,4>{0,1,1,2} &&
                     (U(s.width)*s.height<=24*Mi||(s.width==5568&&s.height==4872)) &&
                     !s.warp && !s.spatial() &&
-                    !s.rgb_gain.width && s.linear.empty() && s.delta_h.empty() && s.delta_v.empty());
+                    !s.rgb_gain.width && s.sample_maps.empty() && s.linear.empty() && s.delta_h.empty() && s.delta_v.empty());
             break;
         }
         case 52546:
@@ -949,7 +987,7 @@ struct Layout {
         bool singleRgb=!separate&&!tiled&&ny==1&&s.channels==3&&info.compression==7;
         require(U(nx)*ny<=(separate?65536/3:65536)&&U(tw)*th*channels()<=(singleRgb?150:96)*Mi);
         info.reduced_dng=singleRgb&&s.width%4==0&&s.height%4==0&&s.width==s.w&&s.height==s.h&&
-            s.linear.empty()&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&
+            s.linear.empty()&&s.sample_maps.empty()&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&
             s.curves[1].empty()&&s.curves[2].empty()&&!s.warp&&!s.spatial()&&!s.rgb_gain.width&&
             std::all_of(s.black.begin(),s.black.end(),[](double x){return x==0;});
         info.work_pixels=tiled?U(nx)*ny*tw*th:U(s.width)*s.height;
@@ -1062,11 +1100,16 @@ struct Layout {
         if(floating){
             require(bytes.size()==size);
             const unsigned planes=s.depth/8;
-            const unsigned step=predictor==3?1:predictor==34894?2:4;
+            const unsigned step=channels()*(predictor==3?1:predictor==34894?2:4);
             for(unsigned y=0;y<rows&&y+y0<s.height;++y){
                 const auto offset=std::size_t(y)*row;
                 auto p=bytes.data()+offset;
-                auto dst=s.floating.data()+std::size_t(y+y0)*s.width+x0;
+                // Planar strips have one history each. In interleaved
+                // strips each component predicts the same component.
+                auto dst=s.floating.data()+(std::size_t(y+y0)*s.width+x0)*s.channels;
+                auto store=[&](unsigned x,unsigned bits){
+                    dst[separate?3*x+plane:x]=sensor_float(bits,s.depth);
+                };
                 if(predictor!=1){
                     // Delta history spans the MSB-first byte planes of
                     // one padded tile row and resets at the next row.
@@ -1075,12 +1118,12 @@ struct Layout {
                     for(unsigned x=0;x<used;++x){
                         unsigned bits=0;
                         for(unsigned k=0;k<planes;++k)bits=(bits<<8)|p[x+k*stride];
-                        dst[x]=sensor_float(bits,s.depth);
+                        store(x,bits);
                     }
                 }else for(unsigned x=0;x<used;++x,p+=planes){
                     unsigned bits=0;
                     for(unsigned k=0;k<planes;++k)bits=(bits<<8)|p[file.le?planes-1-k:k];
-                    dst[x]=sensor_float(bits,s.depth);
+                    store(x,bits);
                 }
             }
             return;
@@ -1168,7 +1211,7 @@ static raw::Sensor unpackLayout(Layout& layout){
        layout.info.work_pixels*3>64*Mi){
         s.samples=raw::lossless_jpeg(layout.block(0),s.width*3,s.height,layout.precision(jpegFrame(layout.block(0))),layout.legacy,3);
     }else{
-        if(layout.floating)s.floating.resize(std::size_t(s.width)*s.height);
+        if(layout.floating)s.floating.resize(std::size_t(s.width)*s.height*s.channels);
         else s.samples.resize(std::size_t(s.width)*s.height*s.channels);
         // Each mobile DNG strip/tile owns its entropy and predictor state
         // and writes a disjoint rectangle. Bound temporary storage per worker.
@@ -1181,6 +1224,21 @@ static raw::Sensor unpackLayout(Layout& layout){
             });
         }else for(unsigned i=0;i<n;++i)layout.read(i);
     }
+    auto map_samples=[&](unsigned begin,unsigned end){
+        for(unsigned i=begin;i<end;++i){
+            const auto& m=s.sample_maps[i];
+            const auto last=unsigned(m.values.size()-1);
+            for(unsigned y=m.top;y<m.bottom;y+=m.rows){
+                auto* line=s.samples.data()+std::size_t(y)*s.width*s.channels;
+                for(unsigned x=m.left;x<m.right;x+=m.cols)
+                    for(unsigned c=m.plane;c<m.plane+m.planes;++c){
+                        auto& v=line[x*s.channels+c];
+                        v=m.values[std::min(unsigned(v),last)];
+                    }
+            }
+        }
+    };
+    map_samples(0,s.before_repair);
     if(s.fix_constant&&s.xtrans){
         // Collect the complete mask first. A replacement is never an input
         // to another replacement, even across a row or phase boundary.
@@ -1231,14 +1289,6 @@ static raw::Sensor unpackLayout(Layout& layout){
         }
         if(weights)s.samples[i]=std::uint16_t(sum/weights+.5);
     }
-    for(unsigned phase=0;phase<4;++phase){
-        const auto& table=s.phase_tables[phase];
-        if(!table.empty())for(unsigned y=phase/2;y<s.height;y+=2)
-            for(unsigned x=phase%2;x<s.width;x+=2){
-                auto &v=s.samples[y*s.width+x];
-                v=table[std::min<size_t>(v,table.size()-1)];
-            }
-    }
     if(s.fix_constant&&!s.xtrans&&std::find(s.samples.begin(),s.samples.end(),s.bad_sample)!=s.samples.end()){
         // Only measured neighbours of the same CFA colour contribute. Keep
         // repaired sites out of subsequent estimates in a defect cluster.
@@ -1267,6 +1317,7 @@ static raw::Sensor unpackLayout(Layout& layout){
             }
         }
     }
+    map_samples(s.before_repair,unsigned(s.sample_maps.size()));
     if(!s.linear.empty())for(auto& v:s.samples)v=s.linear[std::min<std::size_t>(v,s.linear.size()-1)];
     return std::move(s);
 }
@@ -1318,7 +1369,7 @@ Image strip_dng_thumbnail(TiffInput source,B header,unsigned edge,DngInfo& info)
     require(s.depth==16&&s.orientation>=1&&s.orientation<=8&&!s.xtrans&&!s.spatial()&&
             !s.warp&&!s.rgb_gain.width&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
             s.delta_v.empty()&&s.black_h<=2&&!(s.y%2)&&s.h>=2&&s.w>=2&&
-            std::ranges::all_of(s.phase_tables,[](const auto& t){return t.empty();}));
+            s.sample_maps.empty());
     if(d.has(339))require(d.field(339).number()==1);
     auto& offsets=d.field(273,s.height);
     auto& counts=d.field(279,s.height);

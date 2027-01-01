@@ -58,6 +58,7 @@ struct Object {
     Str ink = "none";
     double size = 1;
     unsigned hatch=6,style=0,charset=0;
+    double angle=0;
 };
 struct Matrix {
     double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
@@ -74,6 +75,8 @@ struct State {
     bool even = true,opaque=true;
     Str background="white";
     unsigned hatch=6,style=0,charset=0;
+    double angle=0;
+    unsigned align=0;
     Matrix matrix() const {
         double sx = wx && dx ? dx / wx : 1, sy = wy && dy ? dy / wy : 1;
         return Matrix{sx, 0, 0, sy, vx - ox * sx, vy - oy * sy} * world;
@@ -242,9 +245,23 @@ struct Reader {
             } else
                 s += ' ';
         }
-        if (!s.empty())
-            add("<text transform='" + dc.matrix().svg() + "' x='" + num(u) + "' y='" + num(v) + "' font-size='" +
-                num(dc.size) + "' fill='" + dc.text + "'>" + s + "</text>");
+        if(s.empty())return;
+        if(dc.align&1){u=dc.x;v=dc.y;}
+        auto mat=dc.matrix();
+        const auto theta=-dc.angle*std::numbers::pi/1800.;
+        const auto co=std::cos(theta),sn=std::sin(theta);
+        if(dc.angle!=0){
+            mat=mat*Matrix{co,sn,-sn,co,u,v};
+            u=v=0;
+        }
+        Str anchor=(dc.align&6)==6?" text-anchor='middle'":(dc.align&6)==2?" text-anchor='end'":"";
+        if((dc.align&24)==8)v-=.2*dc.size;
+        add("<text transform='" + mat.svg() + "' x='" + num(u) + "' y='" + num(v) + "' font-size='" +
+            num(dc.size) + "' fill='" + dc.text + "'"+anchor+">" + s + "</text>");
+        if(dc.align&1){
+            auto advance=.55*n*dc.size;
+            dc.x+=co*advance;dc.y+=sn*advance;
+        }
     }
     void textBox(B b,unsigned n,bool wide,double u,double v,unsigned flags,B rect,bool narrow=false){
         if(flags&16)return; // glyph indices do not carry character codes
@@ -324,6 +341,7 @@ struct Reader {
         if (v.type == 3){
             dc.size = v.size;
             dc.charset=v.charset;
+            dc.angle=v.angle;
         }
     }
     void create(unsigned id, Object o) {
@@ -380,10 +398,11 @@ struct Reader {
             else if (op == 0x2fc)
                 create(id, {2, s(0) == 1 ? "none" : color(le(p, 2)),1,s(0)==2&&p.size()>=8?le(p,6,2):6u});
             else if (op == 0x2fb)
-                create(id, {3, {}, std::abs(s(0)),6,0,p.size()>13?unsigned(p[13]):0u});
+                create(id, {3, {}, std::abs(s(0)),6,0,p.size()>13?unsigned(p[13]):0u,p.size()>=6?s(2):0.});
             else
                 create(id, {});
-        } else if (op == 0x209)
+        } else if(op==0x12e)dc.align=le(p,0,2);
+        else if (op == 0x209)
             dc.text = color(le(p, 0));
         else if (op == 0x214 || op == 0x213)
             line(s(1), s(0), op == 0x214);
@@ -616,6 +635,7 @@ struct Reader {
         else if(op==25)dc.background=color(le(r,8));
         else if (op == 19)
             dc.even = s(8) == 1;
+        else if(op==22)dc.align=le(r,8);
         else if (op == 24)
             dc.text = color(le(r, 8));
         else if (op == 33)
@@ -639,7 +659,7 @@ struct Reader {
         } else if (op == 39)
             create(le(r, 8), {2, le(r, 12) == 1 ? "none" : color(le(r, 16)),1,le(r,12)==2&&r.size()>=24?le(r,20):6u});
         else if (op == 82)
-            create(le(r, 8), {3, {}, std::abs(s(12)),6,0,r.size()>35?unsigned(r[35]):0u});
+            create(le(r, 8), {3, {}, std::abs(s(12)),6,0,r.size()>35?unsigned(r[35]):0u,r.size()>=24?s(20):0.});
         else if (op == 27 || op == 54)
             line(s(8), s(12), op == 27);
         else if (op == 42 || op == 43 || op == 44)
@@ -680,11 +700,22 @@ struct Reader {
             require(n<=16384);
             bool wide=!(flags&512);
             textBox(slice(r,pos,n*(wide?2:1)),n,wide,s(8),s(12),flags&256?flags&~6u:flags,r.subspan(36));
-        } else if (op == 83 || op == 84) {
-            auto n = le(r, 44);
-            require(n <= 16384);
-            if (!(le(r, 52) & 16))
-                textBox(slice(r,le(r,48),n*(op==84?2:1)),n,op==84,s(36),s(40),le(r,52),r.subspan(56));
+        } else if(op==83||op==84||op==96||op==97){
+            // EMR_POLYTEXTOUT stores a contiguous array of EMRTEXT
+            // descriptors. String offsets refer to the enclosing record.
+            bool wide=op==84||op==97;
+            auto runs=op>=96?le(r,36):1u;
+            require(runs<=4096);
+            unsigned total=0;
+            for(unsigned i=0;i<runs;++i){
+                unsigned base=op>=96?40+i*40:36;
+                auto n=le(r,base+8),flags=le(r,base+16);
+                require(n<=16384&&n<=262144-total);
+                total+=n;
+                if(flags&16)continue;
+                auto chars=slice(r,le(r,base+12),n*(wide?2:1));
+                textBox(chars,n,wide,s(base),s(base+4),flags,r.subspan(base+20));
+            }
         } else if (op == 70 && r.size() >= 16 && le(r, 12) == 0x2b464d45) {
             auto n = le(r, 8);
             require(n >= 4);

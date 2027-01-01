@@ -1321,7 +1321,66 @@ struct Paint {
         auto entry = file->objects.find(key);
         if (entry == file->objects.end())
             return;
-        auto obj = entry->second;
+        drawObject(entry->second,key,res,st,depth);
+    }
+    // Inline images use the same colour, filter and stencil pipeline as
+    // named images, but their pixels have no reusable object number.
+    void inlineImage(S& input,S res,State st,U depth){
+        Str dict="<< /Subtype /Image";
+        for(unsigned count=0;;++count){
+            auto key=token(input);
+            if(key=="ID")break;
+            check(count<48&&key.starts_with('/'));
+            auto val=token(input);
+            check(!val.empty()&&dict.size()+key.size()+val.size()<16384);
+            static constexpr std::pair<S,S> names[]={
+                {"/W","/Width"},{"/H","/Height"},{"/BPC","/BitsPerComponent"},
+                {"/CS","/ColorSpace"},{"/D","/Decode"},{"/DP","/DecodeParms"},
+                {"/F","/Filter"},{"/IM","/ImageMask"},{"/I","/Interpolate"}};
+            for(auto [from,to]:names)if(key==from)key=to;
+            if(key=="/ColorSpace"){
+                if(val=="/G")val="/DeviceGray";
+                if(val=="/RGB")val="/DeviceRGB";
+                if(val=="/CMYK")val="/DeviceCMYK";
+            }
+            dict+=' ';dict+=key;dict+=' ';dict+=val;
+        }
+        dict+=" >>";
+        check(!input.empty()&&space(input.front()));
+        input.remove_prefix(input.starts_with("\r\n")?2:1);
+        const U w=integer(fieldOf(dict,"/Width")),h=integer(fieldOf(dict,"/Height"));
+        dimensions(w,h);
+        const bool stencil=fieldOf(dict,"/ImageMask")=="true";
+        S cs=fieldOf(dict,"/ColorSpace"),filter=fieldOf(dict,"/Filter");
+        U bits=stencil?1:integer(fieldOf(dict,"/BitsPerComponent"));
+        U channels=stencil||cs=="/DeviceGray"?1:cs=="/DeviceRGB"?3:cs=="/DeviceCMYK"?4:0;
+        size_t length=0;
+        if(filter.empty()&&channels){
+            // A raw scanline may contain the byte sequence " EI ". The
+            // row pitch, including sub-byte padding, determines its end.
+            check(bits==1||bits==2||bits==4||bits==8||bits==16);
+            length=((size_t(w)*bits*channels+7)/8)*h;
+            check(length<input.size()&&space(input[length]));
+        }else{
+            auto end=input.find("EI",1);
+            while(end!=S::npos){
+                if(space(input[end-1])&&(end+2==input.size()||delimiter(input[end+2]))){
+                    S tail=input.substr(end+2);
+                    trim(tail);
+                    if(tail.empty()||(uint8_t(tail.front())>=32&&uint8_t(tail.front())<=126))break;
+                }
+                end=input.find("EI",end+2);
+            }
+            check(end!=S::npos);
+            length=end-1;
+            if(length&&input[length]=='\n'&&input[length-1]=='\r')--length;
+        }
+        auto data=bytes(input.substr(0,length));
+        input.remove_prefix(length);
+        check(token(input)=="EI");
+        drawObject(Object{dict,data},0,res,st,depth);
+    }
+    void drawObject(Object obj,U key,S res,State st,U depth){
         charge(budget, obj.dict.size());
         S type = fieldOf(obj.dict, "/Subtype");
         if (type == "/Form") {
@@ -1473,7 +1532,7 @@ struct Paint {
                                 dst[0] = dst[1] = dst[2] = 0;
                         }
                     auto id = page.storeImage(std::move(im));
-                    if (stencil) stencils.emplace(key,id);
+                    if (stencil&&key) stencils.emplace(key,id);
                     page.placeImage(id, placement, st.ca, stencil ? S(st.fill) : S{});
                     return;
                 }
@@ -1718,7 +1777,7 @@ struct Paint {
                 }
             }
             auto id=page.storeImage(std::move(im));
-            images.emplace(identity,id);
+            if(key)images.emplace(identity,id);
             page.placeImage(id,st.m * Matrix{1, 0, 0, -1, 0, 1}, st.ca);
         }
     }
@@ -1897,6 +1956,13 @@ void Paint::paint(S input, S resources, State st, U depth) {
             st.width = std::max(.1, v(1));
         else if (op == "rg" || op == "RG" || op == "setrgbcolor" || op == "Xa" || op == "XA")
             setColor(hexColor(v(3), v(2), v(1)), op == "RG" || op == "XA");
+        else if(ps&&op=="sethsbcolor"){
+            const double h=6*(v(3)-std::floor(v(3))),sat=std::clamp(v(2),0.,1.);
+            auto channel=[&](double k){
+                return v(1)*(1-sat*std::clamp(2-std::abs(std::fmod(h+k,6.)-3),0.,1.));
+            };
+            setColor(hexColor(channel(0),channel(4),channel(2)),false);
+        }
         else if (op == "k" || op == "K" || op == "setcmykcolor")
             setColor(cmyk(v(4), v(3), v(2), v(1)), op == "K");
         else if (op == "g" || op == "G" || op == "setgray")
@@ -1916,8 +1982,15 @@ void Paint::paint(S input, S resources, State st, U depth) {
                 st.text = Matrix{1, 0, 0, 1, x, y};
         } else if (op == "l" || op == "L" || op == "lineto")
             point(path.empty() ? "M" : "L", v(2), v(1));
-        else if (op == "rlineto" || op == "rmoveto")
+        else if (op == "rlineto" || op == "rmoveto") {
             point(op == "rlineto" ? "L" : "M", x + v(2), y + v(1));
+            if(ps&&op=="rmoveto")st.text=Matrix{1,0,0,1,x,y};
+        }else if(ps&&op=="rcurveto"&&args.size()>=6&&!path.empty()){
+            double u=x,t=y;
+            point("C",u+v(6),t+v(5));
+            point("",u+v(4),t+v(3));
+            point("",u+v(2),t+v(1));
+        }
         else if (op == "c" || op == "C" || op == "curveto" || op == "v" || op == "V" || op == "y" || op == "Y") {
             bool a = op == "v" || op == "V", b = op == "y" || op == "Y";
             if (!path.empty()) {
@@ -1984,8 +2057,12 @@ void Paint::paint(S input, S resources, State st, U depth) {
             object(args.back(), resources, child, depth);
             endMask(st.mask);
         }
-        else if (op == "BI")
-            break;
+        else if(op=="BI"&&file){
+            beginMask(st.mask);
+            try{inlineImage(input,resources,st,depth);}
+            catch(const std::runtime_error&){endMask(st.mask);break;}
+            endMask(st.mask);
+        }
         else if (ps && (op == "arc" || op == "arcn") && args.size() >= 5) {
             double start = v(2), end = v(1), r = v(3);
             double range = std::clamp(end - start, -360., 360.);
@@ -2260,15 +2337,32 @@ static Scene printDocument(B b) {
     std::vector<S> sheets;
     size_t pos = 0;
     for (;;) {
-        auto next = s.find("\n%%Page:", pos + 1);
-        if (next == S::npos)
-            break;
-        if (pos)
-            sheets.push_back(s.substr(pos, next - pos));
-        pos = next + 1;
+        auto next=s.find("%%Page:",pos+1);
+        while(next!=S::npos&&s[next-1]!='\n'&&s[next-1]!='\r')next=s.find("%%Page:",next+7);
+        if(next==S::npos)break;
+        if(pos)sheets.push_back(s.substr(pos,next-pos));
+        else if(prolog.empty())prolog=s.substr(0,next);
+        pos=next;
         check(sheets.size() < 4096);
     }
-    sheets.push_back(s.substr(pos));
+    // Without DSC page records, only top-level showpage ends a sheet.
+    // token() consumes procedures, strings and comments as a unit.
+    const bool structured=pos!=0;
+    if(!pos&&s.find("showpage")!=S::npos&&s.size()<=32u*1024*1024){
+        S q=s;
+        try{
+            for(U i=0;i<2000000&&!q.empty();++i){
+                S op=token(q);
+                if(op!="showpage")continue;
+                size_t end=s.size()-q.size();
+                sheets.push_back(s.substr(pos,end-pos));
+                pos=end;
+                if(sheets.size()>=4096)break;
+            }
+        }catch(const std::runtime_error&){ /* retain complete sheets */ }
+        if(!sheets.empty()&&prolog.empty())prolog=sheets.front();
+    }
+    if(sheets.empty()||structured)sheets.push_back(s.substr(pos));
     Scene scene{geometry(label, sheet)};
     scene.preview = true;
     scene.pages = U(sheets.size());

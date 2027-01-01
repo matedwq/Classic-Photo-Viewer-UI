@@ -1,5 +1,5 @@
 #include "webp_lossless.hpp"
-#include "decode_policy.hpp"
+#include "heif_parallel.hpp"
 #include "animation_rows.hpp"
 #include "build_architecture.hpp"
 #ifdef CPV_ARM64
@@ -659,10 +659,40 @@ void inverse(Image& im,const Transform& tr){
     }
     if(w!=tr.width)bad("VP8L transform width");
     if(tr.type==2){
-        for(std::size_t i=0;i<im.pixels.size();i+=4){
+        std::size_t i=0;
+#ifdef CPV_ARM64
+        // VP8L channel addition wraps modulo 256, including alpha images.
+        if(!decode_policy.scalar)for(;i+64<=im.pixels.size();i+=64){
+            auto p=vld4q_u8(im.pixels.data()+i);
+            p.val[0]=vaddq_u8(p.val[0],p.val[1]);
+            p.val[2]=vaddq_u8(p.val[2],p.val[1]);
+            vst4q_u8(im.pixels.data()+i,p);
+        }
+#endif
+        for(;i<im.pixels.size();i+=4){
             im.pixels[i]=static_cast<std::uint8_t>(im.pixels[i]+im.pixels[i+1]);
             im.pixels[i+2]=static_cast<std::uint8_t>(im.pixels[i+2]+im.pixels[i+1]);
         }
+        return;
+    }
+    // Colour coefficients are constant within a block. Reconstruct red
+    // before blue. Unlike spatial prediction, rows here are independent.
+    if(tr.type==1&&!decode_policy.scalar){
+        const auto block=1u<<tr.bits;
+        heif_parallel_for(0,h,std::size_t(w)*h>=262144?4:1,[&](std::size_t y){
+            auto* p=im.pixels.data()+4*y*w;
+            auto* coeff=tr.data.pixels.data()+4*(y>>tr.bits)*tr.data.width;
+            for(unsigned left=0;left<w;left+=block,coeff+=4){
+                const int gr=signed_byte(coeff[0]),gb=signed_byte(coeff[1]),rb=signed_byte(coeff[2]);
+                const unsigned count=std::min(block,w-left);
+                // Signed right shift in C++23 rounds towards negative infinity.
+                for(unsigned j=0;j<count;++j,p+=4){
+                    const int green=signed_byte(p[1]);
+                    p[2]=std::uint8_t(p[2]+((gr*green)>>5));
+                    p[0]=std::uint8_t(p[0]+((gb*green)>>5)+((rb*signed_byte(p[2]))>>5));
+                }
+            }
+        });
         return;
     }
     for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){

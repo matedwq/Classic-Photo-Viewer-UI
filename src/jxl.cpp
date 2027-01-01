@@ -2,6 +2,9 @@
 #include <numeric>
 #include <future>
 #include "heif_parallel.hpp"
+#ifdef CPV_ARM64
+#include "arch/arm64/neon.hpp"
+#endif
 namespace cpv {
 namespace {
 constexpr uint8_t magic[]={0,0,0,12,74,88,76,32,13,10,135,10};
@@ -527,7 +530,27 @@ Image Reader::image(Frame& f,Planes* sensor,const OpaqueBands* bands){
             auto dst=im.pixels.data()+at*4;
             auto r=p[0].data.data()+at,g=p[info.gray?0:1].data.data()+at,b=p[info.gray?0:2].data.data()+at;
             const int* alpha=info.alpha?p.back().data.data()+at:nullptr;
-            for(unsigned x=0;x<f.w;++x,dst+=4){
+            unsigned x=0;
+#ifdef CPV_ARM64
+            // Keep the signed range until the final unsigned saturation.
+            // Eight adjacent pixels share one interleaved destination store.
+            if(!decode_policy.scalar){
+                auto pack=[](const int* p){
+                    auto lo=vqmovn_s32(vld1q_s32(p));
+                    auto hi=vqmovn_s32(vld1q_s32(p+4));
+                    return vqmovun_s16(vcombine_s16(lo,hi));
+                };
+                for(;x+8<=f.w;x+=8,dst+=32){
+                    uint8x8x4_t block;
+                    block.val[0]=pack(b+x);
+                    block.val[1]=info.gray?block.val[0]:pack(g+x);
+                    block.val[2]=info.gray?block.val[0]:pack(r+x);
+                    block.val[3]=alpha?pack(alpha+x):vdup_n_u8(255);
+                    vst4_u8(dst,block);
+                }
+            }
+#endif
+            for(;x<f.w;++x,dst+=4){
                 dst[0]=uint8_t(std::clamp(b[x],0,255));dst[1]=uint8_t(std::clamp(g[x],0,255));
                 dst[2]=uint8_t(std::clamp(r[x],0,255));dst[3]=alpha?uint8_t(std::clamp(alpha[x],0,255)):255;
             }

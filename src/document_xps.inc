@@ -326,12 +326,33 @@ static bool takeFillRule(S& path,bool defaultEven) {
     path=rest.substr(1);
     return rest[0]=='0';
 }
-static Scene xps(std::shared_ptr<Zip> a) {
+// A detached .fpage contains no package members. Recognize its root
+// without treating arbitrary XML or a reference to a disk file as a page.
+static bool fixedPageHeader(S s) noexcept {
+    char prefix[512];
+    if(s.starts_with("\xff\xfe")||s.starts_with("\xfe\xff")){
+        size_t n=std::min(sizeof(prefix),(s.size()-2)/2);
+        auto off=s.front()==char(255)?2:3;
+        for(size_t i=0;i<n;++i)prefix[i]=s[off+2*i];
+        s=S(prefix,n);
+    }else if(s.starts_with("\xef\xbb\xbf"))s.remove_prefix(3);
+    s=s.substr(0,512);
+    trim(s);
+    if(s.starts_with("<?xml")){
+        auto end=s.find("?>");
+        if(end==S::npos)return false;
+        s.remove_prefix(end+2);
+        trim(s);
+    }
+    return s.size()>10&&s.starts_with("<FixedPage")&&space(s[10]);
+}
+static Scene xps(std::shared_ptr<Zip> a,Str standalone={}) {
     std::vector<Str> names;
     Str sequence;
     std::vector<Str> docs;
     std::map<Str, Str> parts;
-    for (auto &[path, e] : a->entries) {
+    if(!a) names.emplace_back("page.fpage");
+    else for (auto &[path, e] : a->entries) {
         auto k=folded(path);
         check(parts.emplace(k,path).second);
         if (k.ends_with(".fpage")) names.push_back(path);
@@ -339,7 +360,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
         if (k.ends_with(".fdseq") && sequence.empty()) sequence=path;
     }
     // Interleaved OPC packages keep numbered fragments of one part.
-    for (auto &[path,e]:a->entries) {
+    if(a)for (auto &[path,e]:a->entries) {
         if (!folded(path).ends_with(".fpage/[0].piece")) continue;
         Str base=path.substr(0,path.rfind('/'));
         if (parts.emplace(folded(base),base).second) names.push_back(base);
@@ -380,14 +401,14 @@ static Scene xps(std::shared_ptr<Zip> a) {
     } catch (const std::runtime_error &) {
         // A broken sequence still permits access to the physical parts.
     }
-    a->left=64u<<20;
-    auto first=pageXml(names[0]);
+    if(a)a->left=64u<<20;
+    auto first=a?pageXml(names[0]):std::move(standalone);
     Scene scene{fixedInfo(first)};
     scene.preview = true;
     scene.pages = U(names.size());
     setDocument(scene, [a, pageXml, parts = std::move(parts), names = std::move(names),
                         first = std::move(first)](U i, U edge, bool detailed) {
-        a->left = 64u << 20;
+        if(a)a->left = 64u << 20;
         auto &name = names.at(i);
         Str other;
         if (i)
@@ -409,8 +430,6 @@ static Scene xps(std::shared_ptr<Zip> a) {
         };
         auto groups = [&](S tag, Matrix mat, double alpha = 1.) {
             U count = 0;
-            if (!detailed)
-                return count;
             double opacity = std::clamp(num(field(tag, "Opacity"), 1) * alpha, 0., 1.);
             auto mask=field(tag,"OpacityMask");
             auto found=maskAlpha.find(resourceKey(mask));
@@ -419,6 +438,7 @@ static Scene xps(std::shared_ptr<Zip> a) {
                 out.add("<g opacity=\"" + fmt(opacity) + "\">");
                 ++count;
             }
+            if(!detailed)return count;
             auto clip = field(tag, "Clip");
             if(auto it=geometries.find(resourceKey(clip));it!=geometries.end())clip=it->second;
             if (!clip.empty() && clip.front() != '{') {

@@ -41,6 +41,7 @@ struct Sensor {
         unsigned top,left,bottom,right,plane,planes,rows,cols;
         bool column,scale;
         std::vector<float> values;
+        bool lookup=false;
     };
     std::vector<AxisCorrection> axis;
     std::array<unsigned,4> correction_split{};
@@ -53,10 +54,16 @@ struct Sensor {
     };
     std::array<GainMap,4> gain_maps;
     bool has_gains=false,shared_gain=false;
-    bool fix_constant=false,warp=false,gain_after_warp=false;
+    bool fix_constant=false,warp=false,gain_after_warp=false,fisheye=false;
     unsigned bad_sample{};
     std::vector<unsigned> bad_sites;
-    std::array<std::vector<std::uint16_t>,4> phase_tables;
+    // OpcodeList1 addresses stored sensor samples, including masked pixels.
+    struct SampleMap {
+        unsigned top,left,bottom,right,plane,planes,rows,cols;
+        std::vector<std::uint16_t> values;
+    };
+    std::vector<SampleMap> sample_maps;
+    unsigned before_repair{};
     std::array<std::array<double,6>,3> distortion{};
     double warp_x{},warp_y{};
     GainMap rgb_gain;

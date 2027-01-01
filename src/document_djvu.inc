@@ -595,7 +595,8 @@ static Scene djvu(B b) {
     std::vector<Layer> list;
     B dict;
     std::map<S,B> dictionaries;
-    std::map<S,S> includes,aliases;
+    std::map<S,std::vector<S>> includes;
+    std::map<S,S> aliases;
     auto component=[](B payload){
         S id=view(payload);
         while(!id.empty()&&(id.back()==0||id.back()=='\n'||id.back()=='\r'))id.remove_suffix(1);
@@ -604,11 +605,21 @@ static Scene djvu(B b) {
     auto library=[&](S name){
         // Component IDs take precedence over optional DIRM filenames.
         // An INCL chain is confined to this bundle, even if it cycles.
-        for(unsigned i=0;i<16&&!name.empty();++i){
-            if(auto d=dictionaries.find(name);d!=dictionaries.end())return d->second;
-            if(auto a=includes.find(name);a!=includes.end())name=a->second;
-            else if(auto alias=aliases.find(name);alias!=aliases.end())name=alias->second;
-            else break;
+        // A component can include annotations before the actual shared
+        // shapes. Try siblings in file order, visiting each ID only once.
+        std::array<S,64> queue{name};
+        size_t end=1;
+        auto enqueue=[&](S id){
+            if(id.empty()||end==queue.size())return;
+            for(size_t j=0;j<end;++j)if(queue[j]==id)return;
+            queue[end++]=id;
+        };
+        for(size_t i=0;i<end&&!queue[i].empty();++i){
+            S id=queue[i];
+            if(auto d=dictionaries.find(id);d!=dictionaries.end())return d->second;
+            if(auto a=includes.find(id);a!=includes.end()){
+                for(S other:a->second)enqueue(other);
+            }else if(auto alias=aliases.find(id);alias!=aliases.end())enqueue(alias->second);
         }
         return B{};
     };
@@ -707,7 +718,7 @@ static Scene djvu(B b) {
                 if(!filename.empty()&&filename!=name)aliases.emplace(filename,name);
                 chunks(page,[&](S tag,B payload){
                     if(tag=="Djbz")dictionaries[name]=payload;
-                    else if(tag=="INCL")includes.try_emplace(name,component(payload));
+                    else if(tag=="INCL"&&includes[name].size()<64)includes[name].push_back(component(payload));
                 });
             }
         } catch (const std::runtime_error &) {
