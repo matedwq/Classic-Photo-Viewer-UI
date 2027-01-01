@@ -15,6 +15,7 @@ struct Camera {
     Matrix forward[2]{};
     bool has_forward=false;
 };
+void set_white_xy(Camera& c,double x,double y);
 // Row-major, uncropped unsigned sensor raster. All offsets except the CFA
 // phase and black-level repeats are absolute sensor coordinates.
 struct Sensor {

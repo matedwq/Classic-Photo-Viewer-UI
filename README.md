@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.4/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.4/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.4/ClassicPhotoViewer-1.7.4-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.5/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.5/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.5/ClassicPhotoViewer-1.7.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -101,6 +101,8 @@ Supported sensor layouts include the Canon EOS R1, Nikon ZR, Sony ZV-E1, Panason
 Canon CR3 and C-RAW support includes 32-bit and 64-bit chunk offsets and tracks in separate media boxes. The Nikon High Efficiency reader uses the slice height recorded by the camera. Sony lossless ARW can use independently indexed tiles. For selected 14-bit, four-channel Sony Pixel Shift ARQ files, the viewer reads the sensor in bands and keeps both green readings through normalisation. Compatible layouts include selected α1 and α1 II geometries. These require an assembled ARQ file.
 
 DNG support includes Bayer and selected X-Trans mosaics, linear RGB stored in interleaved or separate planes, and lossless modular JPEG XL tiles. The viewer also handles selected 16-, 24- and 32-bit floating-point Bayer images, paired-row CinemaDNG and Sigma fp and fp L captures. Monochrome DNG processing can repair marked defective pixels from nearby measurements. The thumbnail reader can seek directly to a camera preview, including files whose directory is stored at the end. For large uncompressed DNGs without a preview it can sample aligned bands. For GoPro GPR thumbnails it reads the wavelet bands needed at the requested size.
+
+On supported Bayer and X-Trans sensors the viewer uses measured green values to reduce false colour at edges. DNG processing can repair listed points and rectangular clusters before interpolation. It honours the as-shot white point, checks camera calibration signatures and uses the profile exposure offset. For a near-neutral highlight with one clipped channel, the viewer can estimate that channel from the other two in both the full image and a sensor-derived thumbnail.
 
 A Capture One EIP can display the original camera RAW named by its manifest. Capture One adjustments are not applied. Supported modes include packed Nikon NEFs, high-resolution Panasonic and Olympus captures and selected mobile DNG files from Apple and Samsung.
 
@@ -209,4 +211,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.4_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage79-1.7.4/docs/STAGE_79.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.5_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage80-1.7.5/docs/STAGE_80.md) · [License](LICENSE)
