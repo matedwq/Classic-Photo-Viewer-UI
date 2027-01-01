@@ -158,7 +158,7 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         auto opacity = number<int>(attr(tag, "opacity", "255"));
         require(opacity >= 0 && opacity <= 255);
         auto op = attr(tag, "compositeop", "normal");
-        auto mode = op == "burn" ? Blend::burn : blend(op);
+        auto mode = op=="erase"?Blend::erase:op=="burn"?Blend::burn:blend(op);
         int x = number<int>(attr(tag, "x", "0")), y = number<int>(attr(tag, "y", "0"));
         if (type == "grouplayer") {
             require(!tag.ends_with("/") && !groups.empty() && !x && !y);
@@ -169,7 +169,8 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         }
         require(tag.ends_with("/"));
         if (attr(tag, "visible") == "0") continue;
-        bool adjustment = type == "adjustmentlayer" && attr(tag,"filtername") == "invert" && mode == Blend::normal;
+        auto filter=attr(tag,"filtername");
+        bool adjustment=type=="adjustmentlayer"&&(filter=="invert"||filter=="desaturate")&&mode==Blend::normal;
         if(type=="clonelayer"){
             auto device=devices.find(attr(tag,"clonefromuuid"));
             require(device!=devices.end()&&attr(tag,"clonetype","0")=="0"&&attr(tag,"hasmask","0")=="0");
@@ -200,7 +201,8 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
         bool masked = attr(tag, "hasmask", "0") == "1";
         if(shape){
             require(!masked&&!x&&!y);
-            auto svg=a.get(file->first,4u<<20);
+            if(!file->second.size)continue; // Empty vector device.
+            auto svg=a.get(file->first,12u<<20);
             auto root=text(svg);
             auto first=root.find("<svg ");
             require(first!=Str::npos);
@@ -260,8 +262,15 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
                     unsigned index = v*64+u;
                     if (invert) {
                         auto weight = mul(tile[index], opacity);
-                        for (unsigned k=0;k<3;++k)
-                            dst[k]=Byte((dst[k]*(255-weight)+(255-dst[k])*weight+127)/255);
+                        // Default desaturate uses HSL lightness. Keep alpha
+                        // and the unselected part of the backdrop intact.
+                        auto bounds=std::minmax_element(dst,dst+3);
+                        unsigned gray=(*bounds.first+*bounds.second+1)/2;
+                        for(unsigned k=0;k<3;++k){
+                            unsigned v=filter=="invert"?255-dst[k]:gray;
+                            dst[k]=Byte((dst[k]*(255-weight)+v*weight+127)/255);
+                        }
+                        layer.reset_pixel(dst);
                     } else {
                         auto gray = tile[2*index], alpha = tile[2*index+1];
                         dst[3]=Byte(mul(dst[3],255-mul(255-gray,alpha)));

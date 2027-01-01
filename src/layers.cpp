@@ -162,6 +162,13 @@ void Canvas::merge(Byte* dst,const Canvas& layer,Size pos,unsigned opacity,Blend
 }
 void Canvas::paint(Byte *dst,const Byte *src,unsigned opacity,Blend mode,const double* source) {
     if(!opacity||!(source?source[3]:src[3]))return;
+    if(mode==Blend::erase){
+        auto a=mul(src[3],opacity);
+        dst[3]=Byte(mul(dst[3],255-a));
+        if(!dst[3])std::fill_n(dst,3,Byte{});
+        reset_pixel(dst);
+        return;
+    }
     if(!source && opacity==255 && mode==Blend::normal && src[3]==255){
         std::copy_n(src,4,dst);
         reset_pixel(dst);

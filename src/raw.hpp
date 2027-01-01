@@ -34,6 +34,17 @@ struct Sensor {
     std::vector<double> black,delta_h,delta_v;
     std::vector<std::uint16_t> samples,linear;
     std::array<std::vector<float>,3> curves;
+    // DNG OpcodeList2 works in active-area coordinates on normalized
+    // samples, before interpolation. Keep the position of each existing
+    // map/curve so that clamping occurs in the original operation order.
+    struct AxisCorrection {
+        unsigned top,left,bottom,right,plane,planes,rows,cols;
+        bool column,scale;
+        std::vector<float> values;
+    };
+    std::vector<AxisCorrection> axis;
+    std::array<unsigned,4> correction_split{};
+    bool spatial() const noexcept{return has_gains||!axis.empty();}
     struct GainMap{
         unsigned left{},top{},right{},bottom{};
         unsigned width{},height{};

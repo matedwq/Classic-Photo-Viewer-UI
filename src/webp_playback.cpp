@@ -1,4 +1,4 @@
-#include "decode_policy.hpp"
+#include "heif_parallel.hpp"
 #include "webp_playback.hpp"
 #include <algorithm>
 #include <limits>
@@ -45,23 +45,43 @@ void WebpPlayback::show(std::size_t index){
     }
     auto frame=f;
     if(!animation_.source)throw std::runtime_error("WebP missing source");
-    frame.image=upcoming_.valid()?upcoming_.get():decode_webp_frame(*animation_.source,animation_.ranges.at(index));
+    auto& head=pending_.front();
+    if(head.decoded.valid()){
+        frame.image=head.decoded.get();
+        for(std::size_t j=1;j<pending_.size();++j)pending_[j-1]=std::move(pending_[j]);
+        pending_.back()={};
+    }else frame.image=decode_webp_frame(*animation_.source,animation_.ranges.at(index));
     canvas_->show(std::move(frame));
-    // Only predecode the next independent rectangle. Never dispatch canvas
-    // updates or borrow this object's storage across a move or a window close.
-    auto next=index+1;
-    if(next==animation_.frames.size()){
-        if(animation_.loop_count&&completed_+1>=animation_.loop_count)return;
-        next=0;
-    }
-    const auto range=animation_.ranges.at(next);
-    if(!decode_policy.serial&&std::uint64_t(range.width)*range.height<=2*1024*1024){
+
+    // Entropy streams are independent, disposal and compositing are not.
+    // Keep a contiguous prefix of future rectangles. A failed job is
+    // observed only at its own presentation time. Jobs own their input
+    // even if the window moves or closes during playback.
+    if(decode_policy.serial)return;
+    std::size_t bytes=0,next=index;
+    const auto count=animation_.frames.size();
+    for(auto& slot:pending_){
+        if(++next==count){
+            if(animation_.loop_count&&completed_+1>=animation_.loop_count)return;
+            next=0;
+        }
+        if(next==index)return;
+        if(slot.decoded.valid()){bytes+=slot.bytes;continue;}
+        const auto range=animation_.ranges.at(next);
+        const auto pixels=std::uint64_t(range.width)*range.height;
+        if(pixels>2u*1024*1024||bytes+4*pixels>(12u<<20))return;
         try{
-            upcoming_=std::async(std::launch::async,[data=animation_.source,range,policy=decode_policy]{
-                ScopedDecodePolicy scope(policy);
-                return decode_webp_frame(*data,range);
-            });
-        }catch(const std::system_error&){ /* Thread unavailable. Decode at presentation. */ }
+            auto lane=std::make_unique<DecodeLanes>(2);
+            if(lane->count()<2)return;
+            slot.decoded=std::async(std::launch::async,
+                [data=animation_.source,range,policy=decode_policy,lane=std::move(lane)]() mutable {
+                    auto permit=std::move(lane);
+                    ScopedDecodePolicy scope(policy);
+                    return decode_webp_frame(*data,range);
+                });
+        }catch(const std::system_error&){return;}
+        slot.bytes=std::size_t(pixels)*4;
+        bytes+=slot.bytes;
     }
 }
 bool WebpPlayback::advance(){

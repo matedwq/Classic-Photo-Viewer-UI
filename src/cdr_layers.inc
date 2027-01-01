@@ -66,7 +66,12 @@ struct CorelPage {
       fill.remove_prefix(comma+1);
       return value;
     };
-    if(fill.starts_with("CMYK,USER,")){
+    if(fill.starts_with("CMYK255,USER,")){
+      fill.remove_prefix(13);
+      for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(255-component(255));
+      unsigned k=255-component(255);
+      for(unsigned c=0;c<3;++c)shape.bgra[c]=Byte(mul(shape.bgra[c],k));
+    }else if(fill.starts_with("CMYK,USER,")){
       fill.remove_prefix(10);
       for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(100-component(100));
       unsigned keyInk=100-component(100);
@@ -200,9 +205,18 @@ struct CorelPage {
       };
       unsigned x0 = clip(l, width), x1 = clip(std::ceil(r), width),
                y0 = clip(t, height), y1 = clip(std::ceil(b), height);
+      if(x1<=x0||y1<=y0)continue;
       Size area = Size(x1 - x0) * (y1 - y0);
       require(area <= budget);
       budget -= area;
+      if(!s.ellipse&&l<=x0&&t<=y0&&r>=x1&&b>=y1){
+        // Integral solid interiors need neither coverage nor blending.
+        for(unsigned y=y0;y<y1;++y){
+          auto dst=im.pixels.data()+4*(Size(y)*width+x0);
+          for(unsigned x=x0;x<x1;++x,dst+=4)std::copy_n(s.bgra.data(),4,dst);
+        }
+        continue;
+      }
       for (unsigned y = y0; y < y1; ++y)
         for (unsigned x = x0; x < x1; ++x) {
           double coverage = std::min(x + 1., r) - std::max(double(x), l);

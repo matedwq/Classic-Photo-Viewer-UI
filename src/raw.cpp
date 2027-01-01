@@ -117,7 +117,7 @@ struct HighlightRecovery {
     const Triple& neutral;
     bool enabled;
     explicit HighlightRecovery(const Sensor& s):neutral(s.camera.neutral),
-        enabled(s.bayer&&s.camera.matrix&&!s.has_gains&&!s.inverse_radius2&&
+        enabled(s.bayer&&s.camera.matrix&&!s.spatial()&&!s.inverse_radius2&&
                 !s.warp&&!s.rgb_gain.width&&s.curves[0].empty()&&
                 std::all_of(neutral.begin(),neutral.end(),[](double n){return n>=.05&&n<=8;})){}
     template<class T> void operator()(std::array<T,3>& v)const{
@@ -209,8 +209,21 @@ struct Lines {
         const double raw=s.floating.empty()?double(s.samples[index]):double(s.floating[index]);
         float v=float(std::clamp((raw-black)/(s.white[c]-black),0.,1.));
         if(s.emerald_gain!=1 && !(ax%2 || ay%2))v=float(v*s.emerald_gain);
+        const unsigned phase=s.has_gains&&!s.shared_gain?(ay%2)*2+ax%2:c;
+        auto apply=[&](unsigned begin,unsigned end){
+            for(unsigned i=begin;i<end;++i){
+                const auto& op=s.axis[i];
+                if(c<op.plane||c-op.plane>=op.planes||ax<op.left||ax>=op.right||
+                   ay<op.top||ay>=op.bottom)continue;
+                const unsigned x0=ax-op.left,y0=ay-op.top;
+                if(y0%op.rows||x0%op.cols)continue;
+                const float d=op.values[op.column?x0/op.cols:y0/op.rows];
+                v=std::clamp(op.scale?v*d:v+d,0.f,1.f);
+            }
+        };
+        if(!s.axis.empty())apply(0,s.correction_split[phase]);
         if(s.has_gains){
-            auto& map=s.gain_maps[s.shared_gain?0:(ay%2)*2+ax%2];
+            const auto& map=s.gain_maps[phase];
             if(!map.gains.empty()&&(!s.shared_gain||
                (ax>=map.left&&ax<map.right&&ay>=map.top&&ay<map.bottom))){
                 double u=std::clamp((ax+.5)*map.scale_x-map.origin_x,0.,double(map.width-1));
@@ -225,6 +238,7 @@ struct Lines {
             }
         }
         if(!s.curves[c].empty())v=s.curves[c][unsigned(v*65535+.5f)];
+        if(!s.axis.empty())apply(s.correction_split[phase],unsigned(s.axis.size()));
         return v;
     }
     float* line(unsigned y){return ring.data()+(y%(s.xtrans?5:s.half_pitch_x?4:3))*s.width;}
@@ -246,7 +260,7 @@ struct Lines {
             return;
         }
         if (s.emerald_gain != 1 && s.channels == 1 && s.black_w == 2 && s.black_h == 2 &&
-            s.black.size() == 4 && !s.has_gains && s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty()) {
+            s.black.size() == 4 && !s.spatial() && s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty()) {
             // Sony RGBE uses two alternating black levels in each row.
             // Retain the float rounding before applying the emerald gain.
             const unsigned phase = (y - s.top) % 2;
@@ -261,7 +275,7 @@ struct Lines {
             if (!phase)
                 for (unsigned x = s.left; x < s.right; x += 2)
                     p[x] = float(p[x] * s.emerald_gain);
-        } else if(!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
+        } else if(!s.spatial()&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()){
             const double black=s.black[0],range=s.white[0]-black;
             verify(range>0);
             auto input=s.samples.data()+std::size_t(y)*s.width;
@@ -614,7 +628,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     if(s.warp||s.rgb_gain.width)linear.resize(std::size_t(w)*h);
     // Use identical per-site rounding for repeated levels in calibrated Bayer data.
     std::vector<float> levels;
-    if(s.floating.empty()&&s.bayer&&!s.has_gains&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
+    if(s.floating.empty()&&s.bayer&&!s.spatial()&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
        s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
         const double black=s.black[0],range=s.white[0]-black;
         verify(range>0);
@@ -624,7 +638,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     // Parallelize by sensor work, even for a small requested thumbnail.
     rows(h,unsigned(std::uint64_t(s.w)*s.h/h),[&](unsigned begin,unsigned end){
         Lines samples(s);
-        const bool plain=s.floating.empty() && s.bayer && !s.xtrans && !s.has_gains && s.black.size()==1 &&
+        const bool plain=s.floating.empty() && s.bayer && !s.xtrans && !s.spatial() && s.black.size()==1 &&
             s.delta_h.empty() && s.delta_v.empty() && s.curves[0].empty();
         if(plain)verify(s.white[0]>s.black[0]);
         for(unsigned j=begin;j<end;++j){
@@ -991,7 +1005,7 @@ Image render(const Sensor &s, const Image *guide) {
     // Amortize the exact double-to-float normalization over the frame.
     // Keep per-site calibration for DNG gain maps, curves and RGBE.
     std::vector<float> levels;
-    if(s.floating.empty()&&s.bayer&&!diamond&&s.black.size()==1&&!s.has_gains&&s.emerald_gain==1&&
+    if(s.floating.empty()&&s.bayer&&!diamond&&s.black.size()==1&&!s.spatial()&&s.emerald_gain==1&&
        s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
         const double black=s.black[0],range=s.white[0]-black;
         verify(range>0);
@@ -1001,7 +1015,7 @@ Image render(const Sensor &s, const Image *guide) {
     // Two black levels per row, alternating with CFA phase. Keep the
     // same normalization and rounding as level() for every 16-bit input.
     std::vector<float> phases;
-    if(s.floating.empty()&&s.bayer&&!diamond&&!s.has_gains&&s.emerald_gain==1&&s.black.size()==4&&
+    if(s.floating.empty()&&s.bayer&&!diamond&&!s.spatial()&&s.emerald_gain==1&&s.black.size()==4&&
        s.black_w==2&&s.black_h==2&&s.delta_h.empty()&&s.delta_v.empty()&&
        s.curves[0].empty()&&std::uint64_t(s.w)*s.h>=1024*1024){
         phases.resize(4*65536);
@@ -1017,7 +1031,7 @@ Image render(const Sensor &s, const Image *guide) {
     // once, leaving spatial operations and orientation in the normal path.
     std::array<std::vector<float>,3> channels;
     if(!s.bayer&&!s.stacked_rgb&&!s.subsampled_rg&&s.channels>=3&&s.black.size()==s.channels&&
-       s.black_w==1&&s.black_h==1&&!s.has_gains&&s.delta_h.empty()&&s.delta_v.empty()&&
+       s.black_w==1&&s.black_h==1&&!s.spatial()&&s.delta_h.empty()&&s.delta_v.empty()&&
        std::uint64_t(s.w)*s.h>=1024*1024){
         for(unsigned c=0;c<3;++c){
             const double black=s.black[c],range=s.white[c]-black;

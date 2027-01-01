@@ -26,7 +26,7 @@ struct Layer {
     Rect box, mask;
     std::vector<Plane> planes;
     Str mode;
-    unsigned opacity{}, kind{}, background = 255, flags{};
+    unsigned opacity{}, fillOpacity=255, kind{}, background = 255, flags{};
     bool visible{}, clip{};
     unsigned density=255,vectorDensity=255;
     B path;
@@ -239,6 +239,20 @@ Layer record(Reader &r, bool large) {
         if((key=="vmsk" || key=="vsms") && block.size()>=8 && dword(block,0)==3 && !(dword(block,4)&4))
             l.path=block;
         if(key=="curv")curves(l,block);
+        if(key=="expA"){
+            require(block.size()>=14&&word(block,0)==1);
+            double exposure=std::bit_cast<float>(dword(block,2));
+            double offset=std::bit_cast<float>(dword(block,6));
+            double gamma=std::bit_cast<float>(dword(block,10));
+            require(std::abs(exposure)<=20&&std::abs(offset)<=.5&&gamma>=.009&&gamma<=10);
+            l.adjustment=key;
+            double gain=std::exp2(exposure);
+            for(unsigned i=0;i<256;++i){
+                double s=i/255.;
+                double v=s<=.04045?s/12.92:std::pow((s+.055)/1.055,2.4);
+                l.curve[i]=srgb(float(std::pow(std::clamp(v*gain+offset,0.,1.),1./gamma)));
+            }
+        }
         if((key=="mixr"||key=="selc")&&block.size()>=(key=="mixr"?44u:84u)&&
            word(block,0)==1&&word(block,2)<=1){
             l.coefficients=block;
@@ -310,9 +324,14 @@ Layer record(Reader &r, bool large) {
             }
         }
         if (key == "iOpa" && !block.empty())
-            l.opacity = mul(l.opacity, block[0]);
+            l.fillOpacity = block[0];
         if (block.size() % 2 && !extra.data.empty())
             extra.take(1);
+    }
+    // Fill opacity attenuates paint, not the layer's drop shadow.
+    if(l.kind||!l.shadow[3]){
+        l.opacity=mul(l.opacity,l.fillOpacity);
+        l.fillOpacity=255;
     }
     return l;
 }
@@ -530,6 +549,8 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             if(!shape.empty())alpha=mul(alpha,shape[(dst-g.canvas.image.pixels.data())/4]);
             return alpha;
         };
+        const auto layerOpacity=l.opacity;
+        l.opacity=mul(l.opacity,l.fillOpacity);
         if(l.shadow[3] && !adjustment && !l.clip){
             auto& dst=g.canvas;
             auto width=dst.image.width,height=dst.image.height;
@@ -541,7 +562,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
             if(!l.blur&&shape.empty()){
                 budget.use(box.w,box.h);
                 dst.visit(box.x+l.dx,box.y+l.dy,box.w,box.h,[&](Byte* d,unsigned x,unsigned y){
-                    dst.paint(d,l.shadow.data(),mul(l.opacity,alpha(d,x,y)),l.shadowMode);
+                    dst.paint(d,l.shadow.data(),mul(layerOpacity,alpha(d,x,y)),l.shadowMode);
                 });
             }else{
                 budget.use(width,height);
@@ -554,7 +575,7 @@ Image photoshop_layers(B b, unsigned w, unsigned h, unsigned depth, unsigned mod
                 for(unsigned y=0;y<height;++y)if(y+dy<height)
                     for(unsigned x=0;x<width;++x)if(x+dx<width){
                         auto a=matte[Size(y)*width+x];
-                        if(a)dst.paint(dst.at(x+dx,y+dy),l.shadow.data(),mul(l.opacity,a),l.shadowMode);
+                        if(a)dst.paint(dst.at(x+dx,y+dy),l.shadow.data(),mul(layerOpacity,a),l.shadowMode);
                     }
             }
         }

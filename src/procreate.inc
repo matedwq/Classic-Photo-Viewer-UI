@@ -206,23 +206,26 @@ struct ArtComposite {
         require(prefix.size()==36&&prefix.find_first_not_of("abcdefABCDEF0123456789-")==Str::npos);
         prefix+='/';
     }
-    Image draw(Archive& a,unsigned edge)const{
+    Image draw(Archive& a,unsigned edge,bool mask=false)const{
         require(!prefix.empty());
         bool turn=rotation>2;
         Grid grid(turn?h:w,turn?w:h,edge);
         auto xs=Grid::inverse(w,turn?grid.image.height:grid.image.width);
         auto ys=Grid::inverse(h,turn?grid.image.width:grid.image.height);
         unsigned found=0;
+        const unsigned stride=mask?1:4;
+        // Unwritten mask tiles pass through the paint layer.
+        if(mask)for(Size i=3;i<grid.image.pixels.size();i+=4)grid.image.pixels[i]=255;
         for(unsigned y=0;y<h;y+=tile)for(unsigned x=0;x<w;x+=tile){
             auto base=prefix+std::to_string(x/tile)+"~"+std::to_string(y/tile);
             bool lz4=a.entries.contains(base+".lz4");
             if(!lz4 && !a.entries.contains(base+".chunk"))continue;
             auto width=std::min(tile,w-x),height=std::min(tile,h-y);
-            Size size=4*Size(width)*height;
+            Size size=stride*Size(width)*height;
             if(std::all_of(xs.begin()+x,xs.begin()+x+width,[](int i){return i<0;}) ||
                std::all_of(ys.begin()+y,ys.begin()+y+height,[](int i){return i<0;}))continue;
             // Producers can retain full tile pitch on a partial right/bottom edge.
-            Size padded=4*Size(tile)*tile;
+            Size padded=stride*Size(tile)*tile;
             auto bytes=a.get(lz4?base+".lz4":base+".chunk",padded+padded/8+1024);
             auto rgba=art_tile(bytes,size,lz4,padded);
             auto pitch=rgba.size()==size?width:tile;
@@ -234,7 +237,8 @@ struct ArtComposite {
                     if(flipX!=(rotation==2||rotation==3))u=grid.image.width-1-u;
                     if(flipY!=(rotation==1||rotation==3))v=grid.image.height-1-v;
                     auto dst=grid.at(u,v);
-                    auto src=rgba.data()+4*(j*pitch+i);
+                    auto src=rgba.data()+stride*(j*pitch+i);
+                    if(mask){dst[3]=*src;continue;}
                     unsigned alpha=dst[3]=src[3];
                     if(alpha==255){dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];}
                     else if(alpha)for(unsigned k=0;k<3;++k)
@@ -293,7 +297,13 @@ Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
                                 Blend::saturation,Blend::soft,Blend::darken};
         require(value<std::size(modes));
         auto mask=doc.key(layer,"mask",true);
-        require(mask==doc.count||doc.string(doc.resolve(mask))=="$null");
+        if(mask!=doc.count){
+            mask=doc.resolve(mask);
+            if((doc.object(mask)[0]>>4)!=13){
+                require(doc.string(mask)=="$null");
+                mask=doc.count;
+            }else if(doc.integer(mask,"hidden"))mask=doc.count;
+        }
         auto field=doc.object(doc.key(layer,"opacity"));
         require(field[0]==0x22||field[0]==0x23);
         double opacity=field[0]==0x22?double(std::bit_cast<float>(dword(field,1))):
@@ -305,6 +315,14 @@ Image art_layers(Archive& a,ArtComposite plane,unsigned edge){
         work.use(plane.w,plane.h);
         plane.select(doc,layer);
         auto image=plane.draw(a,edge);
+        if(mask!=doc.count){
+            work.use(plane.w,plane.h);
+            require(image.pixels.size()<=(96u<<20));
+            plane.select(doc,mask);
+            auto coverage=plane.draw(a,edge,true);
+            for(Size i=3;i<image.pixels.size();i+=4)
+                image.pixels[i]=Byte(mul(image.pixels[i],coverage.pixels[i]));
+        }
         for(Size i=0;i<image.pixels.size();i+=4)if(image.pixels[i+3])
             run.paint(canvas.image.pixels.data()+i,image.pixels.data()+i,alpha,modes[value],clipped);
         ++visible;

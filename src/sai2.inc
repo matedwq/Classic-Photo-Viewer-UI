@@ -130,7 +130,9 @@ struct SaiPaint {
         if(!w&&!h)return;
         require(w&&h&&w<=4096&&h<=4096&&match(data,"dpcm"));
         auto key=text(part(layer,44,4));
-        auto mode=key=="mult"?Blend::multiply:blend(key);
+        auto mode=key=="mult"?Blend::multiply:key=="add "?Blend::add:
+                  key=="sub "?Blend::subtract:key=="soft"?Blend::soft:
+                  key=="hard"?Blend::hard:key=="ovrl"?Blend::overlay:blend(key);
         auto opacity=le(layer,48);
         require(opacity<=100);
         Reader in{data.subspan(4)},lengths{in.take(h*4)};
@@ -201,6 +203,7 @@ struct SaiPaint {
         Budget work;
         for(auto i=layers.rbegin();i!=layers.rend();++i){
             require(match(i->subspan(16),"norm")&&(*i)[54]==1);
+            if(!le(*i,48)||(!le(*i,36)&&!le(*i,40)))continue;
             auto stream=streams.find(le(*i,4));
             require(stream!=streams.end());
             paint(canvas,*i,stream->second,work);

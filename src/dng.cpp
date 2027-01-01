@@ -205,7 +205,9 @@ void gain_map(const Reader& body,unsigned n,raw::Sensor& s){
         require(!s.has_gains&&top<bottom&&left<right&&bottom<=ah&&right<=aw);
         s.shared_gain=true;
     }else require(body.get(24)==2&&body.get(28)==2&&top<2&&left<2&&bottom==ah&&right==aw);
-    auto& m=s.gain_maps[shared?0:2*top+left];
+    const unsigned phase=shared?0:2*top+left;
+    s.correction_split[phase]=unsigned(s.axis.size());
+    auto& m=s.gain_maps[phase];
     m.left=left;m.top=top;m.right=right;m.bottom=bottom;
     require(m.gains.empty());
     auto real=[&](unsigned p){
@@ -337,6 +339,25 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             s.inverse_radius2=1./(dx*dx+dy*dy);
             continue;
         }
+        if(tag==51009&&op>=10&&op<=13){
+            // DeltaPerRow, DeltaPerColumn, ScalePerRow, ScalePerColumn.
+            // The vector contains only the sites selected by the pitch.
+            raw::Sensor::AxisCorrection a{body.get(0),body.get(4),body.get(8),body.get(12),
+                body.get(16),body.get(20),body.get(24),body.get(28),bool(op&1),op>=12,{}};
+            require(a.top<a.bottom&&a.bottom<=s.bottom-s.top&&a.left<a.right&&a.right<=s.right-s.left&&
+                    a.plane<s.channels&&a.planes&&a.planes<=s.channels-a.plane&&a.rows&&a.cols&&
+                    s.axis.size()<16);
+            unsigned count=1+(a.column?(a.right-a.left-1)/a.cols:(a.bottom-a.top-1)/a.rows);
+            require(body.get(32)==count&&n==36+4*count);
+            a.values.reserve(count);
+            for(unsigned j=0;j<count;++j){
+                float v=std::bit_cast<float>(body.get(36+4*j));
+                require(std::isfinite(v));
+                a.values.push_back(v);
+            }
+            s.axis.push_back(std::move(a));
+            continue;
+        }
         if(op==9&&tag==51009&&!(flags&1)){gain_map(body,n,s);continue;}
         if(op!=8||tag!=51009){require(flags&1,"Required DNG opcode");continue;}
         require(!s.has_gains);
@@ -351,6 +372,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
         }
         for(unsigned a=first;a<first+planes;++a){
             auto& curve=s.curves[a];require(curve.empty());curve.resize(65536);
+            s.correction_split[a]=unsigned(s.axis.size());
             for(unsigned v=0;v<65536;++v){
                 double t=0;
                 for(unsigned k=degree+1;k;--k)t=t*(v/65535.)+coeff[k-1];
@@ -881,7 +903,7 @@ struct Layout {
         s.balance_edges=s.directional;
         if(!shift[0].empty()){
             require(!s.xtrans&&U(s.width)*s.height<=40*Mi && s.linear.empty() && s.delta_h.empty()&&s.delta_v.empty()&&
-                    !s.has_gains&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&
+                    !s.spatial()&&!s.rgb_gain.width&&!s.warp&&!s.fix_constant&&s.bad_sites.empty()&&
                     !raw.has(51008)&&!raw.has(51009)&&!raw.has(51022));
         }
         info.width=s.width;info.height=s.height;info.crop_width=s.w;info.crop_height=s.h;
@@ -904,7 +926,7 @@ struct Layout {
             require(model.size()>=7 && std::equal(model.begin(),model.begin()+6,"GoPro ") &&
                     s.depth==16 && s.bayer && s.pattern==std::array<unsigned,4>{0,1,1,2} &&
                     (U(s.width)*s.height<=24*Mi||(s.width==5568&&s.height==4872)) &&
-                    !s.warp && !s.has_gains &&
+                    !s.warp && !s.spatial() &&
                     !s.rgb_gain.width && s.linear.empty() && s.delta_h.empty() && s.delta_v.empty());
             break;
         }
@@ -928,7 +950,7 @@ struct Layout {
         require(U(nx)*ny<=(separate?65536/3:65536)&&U(tw)*th*channels()<=(singleRgb?150:96)*Mi);
         info.reduced_dng=singleRgb&&s.width%4==0&&s.height%4==0&&s.width==s.w&&s.height==s.h&&
             s.linear.empty()&&s.delta_h.empty()&&s.delta_v.empty()&&s.curves[0].empty()&&
-            s.curves[1].empty()&&s.curves[2].empty()&&!s.warp&&!s.has_gains&&!s.rgb_gain.width&&
+            s.curves[1].empty()&&s.curves[2].empty()&&!s.warp&&!s.spatial()&&!s.rgb_gain.width&&
             std::all_of(s.black.begin(),s.black.end(),[](double x){return x==0;});
         info.work_pixels=tiled?U(nx)*ny*tw*th:U(s.width)*s.height;
         if(info.compression==52546){
@@ -1293,7 +1315,7 @@ Image strip_dng_thumbnail(TiffInput source,B header,unsigned edge,DngInfo& info)
     raw::Sensor s;
     sensor(d,s);camera(d,s.camera);
     s.orientation=d.one(274,1);
-    require(s.depth==16&&s.orientation>=1&&s.orientation<=8&&!s.xtrans&&!s.has_gains&&
+    require(s.depth==16&&s.orientation>=1&&s.orientation<=8&&!s.xtrans&&!s.spatial()&&
             !s.warp&&!s.rgb_gain.width&&s.linear.empty()&&!s.fix_constant&&s.bad_sites.empty()&&
             s.delta_v.empty()&&s.black_h<=2&&!(s.y%2)&&s.h>=2&&s.w>=2&&
             std::ranges::all_of(s.phase_tables,[](const auto& t){return t.empty();}));
