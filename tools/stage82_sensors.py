@@ -60,6 +60,7 @@ if __name__ == '__main__':
     # The RAW archive's verified captures are retained offline. Try the
     # missing archive entries here as well, from another network.
     online = [r for r in records if 'raw.pixls.us' not in r['source'] or r['status'] == 'unavailable']
-    assert len(records) == 530 and len(online) == 228
+    assert len(records) == 530 and len(online) == 230
+    assert len({r['id'] for r in records}) == len(records)
     for r in online[int(part)::int(count)]:
         print(json.dumps(run(r, old, new)), flush=True)

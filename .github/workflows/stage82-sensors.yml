@@ -1,4 +1,4 @@
-name: Stage 82 · additional camera sensor checks
+name: Stage 82 · compare 230 additional camera records
 on:
   push:
     branches: ['stage82-1.7.7']
