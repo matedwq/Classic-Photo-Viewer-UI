@@ -242,8 +242,10 @@ struct AffinityShapes {
                 auto colour=node.substr(p+5);
                 auto stop=colour.find("GliF");
                 bool ramp=stop!=Str::npos&&stop<colour.find("Dloc_")&&stop<colour.find("rCIL");
-                auto end=colour.find("rCIL");
-                if(end!=Str::npos)colour=colour.substr(0,end);
+                // A curve may have a referenced fill followed by a local
+                // stroke colour. Do not use that stroke as its fill. Shape
+                // nodes can carry nested paint records after the line list.
+                if(path)colour=colour.substr(0,colour.find("rCIL"));
                 auto fill=ramp?gradient(colour.substr(stop),id):hex(colourValue(colour));
                 require(fills.emplace(id,std::move(fill)).second);
             }else require(kind==2 && fills.contains(id));

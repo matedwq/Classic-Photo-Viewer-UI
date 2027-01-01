@@ -1,3 +1,4 @@
+# Verify the candidate with separate Affinity shape and curve fill boundaries.
 # Public release qualification for Windows and portable C++23 targets.
 name: Stage 82 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · artwork, cameras and animation
 on:

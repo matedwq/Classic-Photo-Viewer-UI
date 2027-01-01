@@ -1,3 +1,4 @@
+# Verify the candidate with separate Affinity shape and curve fill boundaries.
 # Public release qualification for Windows and portable C++23 targets.
 name: Stable Stage 82 native release qualification · artwork, cameras and animation
 on:

@@ -1,3 +1,4 @@
+# Verify the candidate with separate Affinity shape and curve fill boundaries.
 # Verify GIF playback, native dispatch and the shipping builds.
 name: Stable Stage 82 SVG, Lottie and SVGA · explicit W3C style comparison
 on:

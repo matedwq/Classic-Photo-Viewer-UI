@@ -1,3 +1,4 @@
+# Verify the candidate with separate Affinity shape and curve fill boundaries.
 # Compare both Windows architectures without waiting for an Apple worker.
 
 name: Stable Stage 82 alternate native timing workers per input · artwork, cameras and animation

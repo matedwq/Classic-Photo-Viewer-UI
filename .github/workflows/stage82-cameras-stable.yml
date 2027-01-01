@@ -1,3 +1,4 @@
+# Verify the candidate with separate Affinity shape and curve fill boundaries.
 name: Stage 82 camera sensor and preview comparisons · artwork, cameras and animation
 on:
   push:
