@@ -217,6 +217,11 @@ struct Lines {
                    ay<op.top||ay>=op.bottom)continue;
                 const unsigned x0=ax-op.left,y0=ay-op.top;
                 if(y0%op.rows||x0%op.cols)continue;
+                if(op.lookup){
+                    const auto index=unsigned(std::clamp(v,0.f,1.f)*65535+.5f);
+                    v=op.values[std::min(index,unsigned(op.values.size()-1))];
+                    continue;
+                }
                 const float d=op.values[op.column?x0/op.cols:y0/op.rows];
                 v=std::clamp(op.scale?v*d:v+d,0.f,1.f);
             }
@@ -539,9 +544,16 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
             const double px=ox+(i+.5)*sx,py=oy+(j+.5)*sy;
             const double x=(px-cx)/radius,y=(py-cy)/radius,r=x*x+y*y;
             Pixel v=linear[std::size_t(j)*w+i];
+            // WarpFisheye uses an odd polynomial in the angle of the
+            // normalized radius. Evaluate the centre by its limiting scale.
+            double r2=r,factor=1;
+            if(s.fisheye&&r>0){
+                const double length=std::sqrt(r),theta=std::atan(length);
+                r2=theta*theta;factor=theta/length;
+            }
             if(s.warp)for(unsigned c=0;c<3;++c){
                 const auto& k=s.distortion[c];
-                auto scale=k[0]+r*(k[1]+r*(k[2]+r*k[3]));
+                auto scale=factor*(k[0]+r2*(k[1]+r2*(k[2]+r2*k[3])));
                 auto dx=x*scale+2*k[4]*x*y+k[5]*(r+2*x*x);
                 auto dy=y*scale+2*k[5]*x*y+k[4]*(r+2*y*y);
                 double u=std::clamp((cx+radius*dx-ox)/sx-.5,0.,double(w-1));
@@ -1030,7 +1042,7 @@ Image render(const Sensor &s, const Image *guide) {
     // endpoints and response curves. Tabulate the exact level() arithmetic
     // once, leaving spatial operations and orientation in the normal path.
     std::array<std::vector<float>,3> channels;
-    if(!s.bayer&&!s.stacked_rgb&&!s.subsampled_rg&&s.channels>=3&&s.black.size()==s.channels&&
+    if(s.floating.empty()&&!s.bayer&&!s.stacked_rgb&&!s.subsampled_rg&&s.channels>=3&&s.black.size()==s.channels&&
        s.black_w==1&&s.black_h==1&&!s.spatial()&&s.delta_h.empty()&&s.delta_v.empty()&&
        std::uint64_t(s.w)*s.h>=1024*1024){
         for(unsigned c=0;c<3;++c){

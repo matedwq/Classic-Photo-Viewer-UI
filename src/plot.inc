@@ -592,6 +592,24 @@ struct DXF {
         };
         for(size_t j=0;j<content.size();++j){
             char c=content[j];
+            if(c=='%'&&j+2<content.size()&&content[j+1]=='%'){
+                char marker=content[j+2];
+                switch(marker){
+                case '%':addUnicode('%');j+=2;continue;
+                case 'd':case 'D':addUnicode(0xb0);j+=2;continue;
+                case 'p':case 'P':addUnicode(0xb1);j+=2;continue;
+                case 'c':case 'C':addUnicode(0x2300);j+=2;continue;
+                case 'u':case 'U':case 'o':case 'O':case 'k':case 'K':j+=2;continue;
+                }
+                if(j+4<content.size()){
+                    unsigned code=0;
+                    auto first=content.data()+j+2;
+                    auto result=::cpv::read_number(first,first+3,code);
+                    if(result.ec==std::errc()&&result.ptr==first+3){
+                        addUnicode(cyrillic_byte(encoding,code));j+=4;continue;
+                    }
+                }
+            }
             if(c=='\\' && content.size()-j>=7 && content.compare(j,3,"\\U+")==0){
                 auto begin=content.data()+j+3;
                 unsigned cp{};

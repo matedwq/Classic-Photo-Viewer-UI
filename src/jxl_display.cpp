@@ -346,8 +346,24 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
         transfer.resize(1u<<j.depth);
         for(unsigned v=0;v<transfer.size();++v)transfer[v]=linear(sample(int(v),j.depth,0));
     }
-    for(size_t i=0;i<out.pixels.size()/4;i++){
+    // For independent transfer curves each integer code always yields
+    // the same final byte. Do the identical float computation once.
+    std::vector<uint8_t> encoded;
+    if(!transfer.empty()&&j.primaries==1&&j.transfer!=16&&j.transfer!=18&&!decode_policy.scalar){
+        encoded.reserve(transfer.size());
+        for(float x:transfer)encoded.push_back(srgb(x));
+    }
+    heif_parallel_for(0,j.height,out.pixels.size()>=1048576?4:1,[&](size_t y){
+      const size_t end=(y+1)*j.width;
+      for(size_t i=y*j.width;i<end;++i){
         float alpha=j.alpha?sample(planes.back().data[i],j.alpha,j.alphaExponent):1.f;
+        if(!encoded.empty()){
+            auto dst=out.pixels.data()+4*i;
+            for(unsigned c=0;c<3;++c)
+                dst[2-c]=encoded[std::clamp(planes[j.gray?0:c].data[i],0,int(encoded.size())-1)];
+            dst[3]=uint8_t(alpha*255+.5f);
+            continue;
+        }
         Pixel rgb{};
         for(unsigned c=0;c<3;c++){
             const int raw=planes[j.gray?0:c].data[i];
@@ -382,7 +398,8 @@ Image colorDisplay(const JxlInfo& j,const Planes& planes,Bytes icc){
         }
         for(unsigned c=0;c<3;c++)out.pixels[4*i+2-c]=srgb(rgb[c]*scale);
         out.pixels[4*i+3]=uint8_t(alpha*255+.5f);
-    }
+      }
+    });
     return out;
 }
 void blendPatch(const Patch& patch,const JxlInfo& j,unsigned colors,const PatchPixel& top,PatchPixel& bottom){

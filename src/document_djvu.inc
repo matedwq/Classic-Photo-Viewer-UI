@@ -12,8 +12,8 @@ struct ZP {
     B input;
     size_t bit = 0;
     U a = 0, c = 0;
-    explicit ZP(B b) : input(b) {
-        check(!b.empty());
+    explicit ZP(B b,bool allowEmptyRefinement=false) : input(b) {
+        check(!b.empty()||allowEmptyRefinement);
         for (int i = 0; i < 16; i++)
             c = c * 2 + next();
     }
@@ -348,6 +348,7 @@ struct JB2 {
 struct Layer {
     B mask, dict, jpeg, fax, front, palette;
     uint8_t turns = 0;
+    bool blank = false;
     std::vector<B> color, ink;
     U w = 0, h = 0;
 };
@@ -444,6 +445,11 @@ struct Dictionary {
     }
 };
 static Image render(const Layer &l, U edge,Dictionary& dictionary) {
+    if(l.blank){
+        U scale=edge?std::max(1u,std::max(l.w,l.h)/edge):1;
+        U w=(l.w+scale-1)/scale,h=(l.h+scale-1)/scale;
+        return {w,h,Bytes(size_t(w)*h*4,255)};
+    }
     if (l.mask.empty() && l.fax.empty()) {
         auto paper = background(l, edge);
         if ((paper.width == l.w && paper.height == l.h) || (edge && std::max(paper.width, paper.height) >= edge))
@@ -595,7 +601,8 @@ static Scene djvu(B b) {
     std::vector<Layer> list;
     B dict;
     std::map<S,B> dictionaries;
-    std::map<S,S> includes,aliases;
+    std::map<S,std::vector<S>> includes;
+    std::map<S,S> aliases;
     auto component=[](B payload){
         S id=view(payload);
         while(!id.empty()&&(id.back()==0||id.back()=='\n'||id.back()=='\r'))id.remove_suffix(1);
@@ -604,11 +611,21 @@ static Scene djvu(B b) {
     auto library=[&](S name){
         // Component IDs take precedence over optional DIRM filenames.
         // An INCL chain is confined to this bundle, even if it cycles.
-        for(unsigned i=0;i<16&&!name.empty();++i){
-            if(auto d=dictionaries.find(name);d!=dictionaries.end())return d->second;
-            if(auto a=includes.find(name);a!=includes.end())name=a->second;
-            else if(auto alias=aliases.find(name);alias!=aliases.end())name=alias->second;
-            else break;
+        // A component can include annotations before the actual shared
+        // shapes. Try siblings in file order, visiting each ID only once.
+        std::array<S,64> queue{name};
+        size_t end=1;
+        auto enqueue=[&](S id){
+            if(id.empty()||end==queue.size())return;
+            for(size_t j=0;j<end;++j)if(queue[j]==id)return;
+            queue[end++]=id;
+        };
+        for(size_t i=0;i<end&&!queue[i].empty();++i){
+            S id=queue[i];
+            if(auto d=dictionaries.find(id);d!=dictionaries.end())return d->second;
+            if(auto a=includes.find(id);a!=includes.end()){
+                for(S other:a->second)enqueue(other);
+            }else if(auto alias=aliases.find(id);alias!=aliases.end())enqueue(alias->second);
         }
         return B{};
     };
@@ -617,6 +634,9 @@ static Scene djvu(B b) {
         check(list.size() < 4096);
         chunks(page.subspan(4), [&](S tag, B p) {
             if (tag == "INFO") {
+                // A bound volume may deliberately contain a blank leaf.
+                // Only an exact, complete INFO-only page qualifies.
+                l.blank=form=="DJVM"&&page.size()==22&&p.size()==10;
                 l.w = be(p, 0, 2);
                 l.h = be(p, 2, 2);
                 U flags = p.size() >= 10 ? p[9] & 7 : 1;
@@ -707,7 +727,7 @@ static Scene djvu(B b) {
                 if(!filename.empty()&&filename!=name)aliases.emplace(filename,name);
                 chunks(page,[&](S tag,B payload){
                     if(tag=="Djbz")dictionaries[name]=payload;
-                    else if(tag=="INCL")includes.try_emplace(name,component(payload));
+                    else if(tag=="INCL"&&includes[name].size()<64)includes[name].push_back(component(payload));
                 });
             }
         } catch (const std::runtime_error &) {

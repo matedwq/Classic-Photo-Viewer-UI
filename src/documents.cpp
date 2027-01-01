@@ -385,7 +385,7 @@ static Matrix matrix(S t) {
 bool signature(B b) noexcept {
     auto s = view(b);
     return s.starts_with("%PDF-") || s.starts_with("%!") || s.starts_with("\305\320\323\306") ||
-           s.starts_with("Rar!\032\007") || s.starts_with("AT&TFORM") || postscriptFragment(s) || fictionBookHeader(s);
+           s.starts_with("Rar!\032\007") || s.starts_with("AT&TFORM") || postscriptFragment(s) || fixedPageHeader(s) || fictionBookHeader(s);
 }
 Scene thumbnail_scene(B b) {
     if (fictionBookHeader(view(b)))
@@ -398,6 +398,10 @@ Scene parse(B b) {
         return rar(b);
     if (s.starts_with("AT&TFORM"))
         return djvu(b);
+    if(fixedPageHeader(s)){
+        check(b.size()<=8u<<20);
+        return xps(nullptr,xmlBytes(b));
+    }
     if (fictionBookHeader(s)) return fictionBook(s);
     return printDocument(b);
 }

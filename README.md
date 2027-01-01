@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.7/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.7/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.7/ClassicPhotoViewer-1.7.7-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewer-1.7.8-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -98,7 +98,7 @@ The viewer develops supported camera files from the sensor data. It can show an 
 
 Supported sensor layouts include the Canon EOS R1, Nikon ZR, Sony ZV-E1, Panasonic TZ99, Leica C-Lux, M11 and Q2 Monochrom, and Hasselblad 907X with the CFV II 50C back. Early Sony α7 IV and α7S III files with a placeholder model name require a matching internal camera ID, colour filter array and storage layout.
 
-DNG development can apply row and column offsets and scale factors to linear sensor samples.
+DNG development supports row and column calibration, area-specific mapping tables and polynomials, trim bounds and selected fisheye corrections. Floating-point LinearRaw RGB can use 16-, 24- or 32-bit samples in interleaved or separate planes.
 
 Canon CR3 and C-RAW support includes 32-bit and 64-bit chunk offsets and tracks in separate media boxes. The Nikon High Efficiency reader uses the slice height recorded by the camera. Sony lossless ARW can use independently indexed tiles. For selected 14-bit, four-channel Sony Pixel Shift ARQ files, the viewer reads the sensor in bands and keeps both green readings through normalisation. Compatible layouts include selected α1 and α1 II geometries. These require an assembled ARQ file.
 
@@ -164,9 +164,11 @@ The viewer reads embedded RGB and grayscale profiles and supports CMYK printer p
 
 Use **Page Up** and **Page Down** to turn pages. The arrow keys and navigation buttons open the previous or next supported file. During zoom, a page can stay visible while the viewer redraws the visible region from its drawing commands. The resolution of a scan depends on the original pixels.
 
+PDF pages can mix inline raster images, vector graphics and text. PostScript files can use explicit page records or top-level showpage commands. The viewer can also display standalone XPS FixedPage XML with local drawing resources.
+
 For PDF text that requests Helvetica without embedding it, the viewer can draw a built-in proportional vector substitute for supported letters, digits and symbols. Its shapes and weights may differ from the original typeface.
 
-The document renderer supports selected embedded fonts, Windows and Mac Cyrillic, CP866, KOI8-R and KOI8-U, axial and nested radial gradients, PostScript shading and multi-part dash patterns. PDF pages can reuse image objects and apply alpha and luminosity masks. XPS can resolve nested resource dictionaries, named transforms and clips, and solid or gradient path opacity masks. DjVu pages can share decoded symbol dictionaries. Drawing previews include EMF triangle gradients and alpha-blended bitmaps, WMF polygons and bitmap placement, DXF transparency, Unicode escapes and dashed hatches. Complex typography, colour management, transparency groups and some CAD patterns may look different from the source application.
+The document renderer supports selected embedded fonts, Windows and Mac Cyrillic, CP866, ISO-8859-5, KOI8-R and KOI8-U, axial and nested radial gradients, PostScript shading and multi-part dash patterns. PDF pages can reuse image objects and apply alpha and luminosity masks. XPS can resolve nested resource dictionaries, named transforms and clips, and solid or gradient path opacity masks. DjVu pages can share decoded symbol dictionaries. Drawing previews include EMF triangle gradients and alpha-blended bitmaps, WMF polygons and bitmap placement, DXF transparency, Unicode escapes and dashed hatches. Complex typography, colour management, transparency groups and some CAD patterns may look different from the source application.
 
 ### Scientific and medical images
 
@@ -215,4 +217,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.7_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage82-1.7.7/docs/STAGE_82.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.7.8_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage83-1.7.8/docs/STAGE_83.md) · [License](LICENSE)

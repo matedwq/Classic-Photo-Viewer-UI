@@ -20,7 +20,7 @@ constexpr unsigned windows_cyrillic(unsigned code){
 
 // A byte is interpreted only under an explicit encoding. A PostScript
 // font may carry that encoding as a suffix, e.g. /Helvetica-KOI8-R.
-enum class Cyrillic { none, windows, dos, koi8r, koi8u, mac };
+enum class Cyrillic { none, windows, dos, koi8r, koi8u, mac, iso5 };
 constexpr Cyrillic cyrillic_encoding(std::string_view name,bool suffix=false){
     if(name.starts_with('/'))name.remove_prefix(1);
     auto matches=[&](std::string_view key){
@@ -40,12 +40,18 @@ constexpr Cyrillic cyrillic_encoding(std::string_view name,bool suffix=false){
         return Cyrillic::dos;
     if(matches("KOI8-R")||matches("KOI8R")||matches("KOI8RENCODING"))return Cyrillic::koi8r;
     if(matches("KOI8-U")||matches("KOI8U")||matches("KOI8UENCODING"))return Cyrillic::koi8u;
+    if(matches("ISO-8859-5")||matches("ISO8859-5")||matches("ISO8859-5ENCODING")||
+       matches("CP28595"))return Cyrillic::iso5;
     if(matches("MACCYRILLIC")||matches("MACCYRILLICENCODING"))return Cyrillic::mac;
     return Cyrillic::none;
 }
 constexpr unsigned cyrillic_byte(Cyrillic page,unsigned c){
     if(c<128||c>255)return c;
     if(page==Cyrillic::windows)return windows_cyrillic(c);
+    if(page==Cyrillic::iso5){
+        if(c<=0xa0||c==0xad)return c;
+        return c==0xf0?0x2116:c==0xfd?0xa7:c+0x360;
+    }
     if(page==Cyrillic::dos){
         if(c<176)return 0x410+c-128;
         if(c>=224&&c<240)return 0x440+c-224;
