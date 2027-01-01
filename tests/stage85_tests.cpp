@@ -145,6 +145,12 @@ void images(){
     for(bool restart:{false,true}){
         auto bytes=baseline(restart);
         auto image=decode_jpeg_reduced(bytes,8);
+        // Exercise the long-magnitude prefix path and in-place luma plane.
+        const auto full=decode_jpeg(bytes);
+        {
+            ScopedDecodePolicy scalar({true,true});
+            check(full.pixels==decode_jpeg(bytes).pixels);
+        }
         check(image.width==256&&image.height==192);
         auto t=decode_thumbnail(bytes,128).bitmap;
         {

@@ -137,6 +137,7 @@ int main() try {
     put(jpg,data);
     auto first=run(jpg);
     check(first.opened==1 && first.thumbnail_failures==0 && first.text.contains("BASELINE"));
+    check(first.text.contains("Thumbnail output: ")&&first.text.contains("Thumbnail source: "));
     std::string note="PRIVATE_91.82736\r\nViewer: SOMETHING";
     std::string marker("\xff\xfe\0",3);
     marker+=char(note.size()+2);

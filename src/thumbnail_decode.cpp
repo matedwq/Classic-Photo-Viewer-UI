@@ -1867,21 +1867,25 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             if(auto result=linked_preview(stream,std::min(edge,limits.output_edge),limits,cancel))return std::move(*result);
         }
     }catch(const std::runtime_error&){cancel.check();}
+    // Seekable JPEGs can fill the final snapshot directly on every host.
+    // Preserve the other Quick Look paths and specialised TIFF/X3F readers.
+    bool direct=starts(signature,{255,216,255});
 #if defined(__APPLE__) && defined(CPV_ARM64)
-    // Quick Look supplies a seekable local stream. Keep one immutable
-    // snapshot while decoding, without copying through a 64 KiB scratch
-    // buffer. TIFF and X3F still have their own prefix/preview readers.
-    if(signature.size()==16 && length<=limits.input_bytes && !cancel.requested &&
-       signature[0]!='I' && signature[0]!='M' && !starts(signature,{'F','O','V','b'}) &&
-       stream.seek(signature.size())){
+    direct=direct||(!cancel.requested&&signature.size()==16&&signature[0]!='I'&&
+                    signature[0]!='M'&&!starts(signature,{'F','O','V','b'}));
+#endif
+    if(direct&&signature.size()==16&&length<=limits.input_bytes&&stream.seek(signature.size())){
+        cancel.check();
         auto storage=std::make_unique_for_overwrite<std::uint8_t[]>(std::size_t(length));
         std::span pixels(storage.get(),std::size_t(length));
         std::copy(signature.begin(),signature.end(),pixels.begin());
         auto rest=pixels.subspan(signature.size());
         bool eof=false;
         while(!rest.empty()){
-            auto read=stream.read(rest.first(std::min<std::size_t>(rest.size(),1u<<20)));
-            if(!read.bytes||read.bytes>std::min<std::size_t>(rest.size(),1u<<20)||
+            cancel.check();
+            const auto count=std::min<std::size_t>(rest.size(),cancel.requested?65536u:1u<<20);
+            auto read=stream.read(rest.first(count));
+            if(!read.bytes||read.bytes>count||
                (read.end&&rest.size()!=read.bytes))
                 throw ThumbnailError(ThumbnailFailure::stream,"Short thumbnail input");
             rest=rest.subspan(read.bytes);
@@ -1892,9 +1896,9 @@ DecodedThumbnail decode_thumbnail_stream(ThumbnailInputStream& stream,std::uint3
             auto end=stream.read({&extra,1});
             if(end.bytes||!end.end)throw ThumbnailError(ThumbnailFailure::stream,"Thumbnail length changed");
         }
+        cancel.check();
         return decode_thumbnail(pixels,edge,limits,cancel,host);
     }
-#endif
     return decode_thumbnail(read_thumbnail_input(stream,limits,cancel,signature),edge,limits,cancel,host);
 }
 } // namespace cpv

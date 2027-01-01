@@ -66,6 +66,8 @@ Kodak DC25 K25 files use the sensor samples for display. A valid camera preview 
 
 ## Photo compatibility and diagnostics
 
+Diagnostic reports separate input reading from viewer decoding and thumbnail generation. Successful thumbnail requests include output dimensions, a source category and any reduced JPEG scale. The report can distinguish saved design composites, partial images, embedded previews and first frames. It excludes file names, paths and image contents.
+
 The viewer reads supported predictive lossless JPEG (SOF3) images and additional TIFF layouts, including legacy ZIP, planar YCbCr, straight RGBA JPEG strips and selected old-style JPEG scans. A damaged JPEG can display its intact rows. Unsupported layouts or missing image data can still prevent a full view.
 
 AVCI images and AVCS image sequences open with the native AVC decoder. The viewer accepts progressive 8-bit 4:2:0 pictures with one or more ordered slices, CAVLC or CABAC, default scaling matrices and square pixels. AVCS supports forward prediction from the preceding picture, including subpixel motion. The viewer applies the conformance crop, colour information and supported still-image transformations. Interlacing, B pictures, multiple active references, custom weights, 8×8 transforms and general video containers remain outside this subset.

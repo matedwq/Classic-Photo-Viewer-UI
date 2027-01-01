@@ -254,9 +254,11 @@ struct Result {
     unsigned pages{};
     Text stage{};
     Text profile="UNKNOWN",compression="UNKNOWN",layout,thumbResult;
-    unsigned depth{},checked{};
+    unsigned depth{},checked{},thumbWidth{},thumbHeight{},thumbScale{};
+    Text thumbSource;
+    bool savedComposite=false;
     Text unit="IMAGE",detail="NOT_RUN";
-    std::uint64_t viewer_us{},thumb_us{},detail_us{};
+    std::uint64_t viewer_us{},thumb_us{},detail_us{},read_us{};
 };
 
 using Clock=std::chrono::steady_clock;
@@ -425,7 +427,11 @@ void first_image(Bytes b, Result& r) {
         r.format=format_token(scene.info.format);
         r.pages=scene.pages;
         r.stage="FIRST_PAGE";
-        accept(scene.draw(0,0),scene.preview?"PREVIEW":"OK");
+        auto image=scene.draw(0,0);
+        r.savedComposite=scene.savedComposite||
+            (scene.projection&&*scene.projection==Scene::Projection::merged);
+        const bool low=scene.projection?*scene.projection==Scene::Projection::thumbnail:scene.preview;
+        accept(image,low?"PREVIEW":"OK");
         r.stage="COMPLETE";
     } else if (has_svg_signature(b)) {
         Image image;
@@ -464,7 +470,7 @@ void first_image(Bytes b, Result& r) {
     } else {
         bool incomplete=false;
         bool base=false;
-        auto image=decode_for_viewer(b,preview,&base,&incomplete);
+        auto image=decode_for_viewer(b,preview,&base,&incomplete,&r.savedComposite);
         accept(image,incomplete?"PARTIAL":(preview||base)?"PREVIEW":"OK");
     }
 }
@@ -614,6 +620,7 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
         r.viewer_us=elapsed(start);
     }else if (n>image_input_limit) r.error="INPUT_LIMIT";
     else try {
+        const auto readStart=Clock::now();
         std::vector<std::uint8_t> bytes(static_cast<size_t>(n));
         if (source.read(bytes).bytes!=n) r.error="READ_ERROR";
         else {
@@ -626,6 +633,7 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
                 if(sibling.read(data).bytes!=size)throw std::runtime_error("Read");
                 return data;
             });
+            r.read_us=elapsed(readStart);
             // Keep a container hint even when the PDF page tree cannot be parsed.
             if (bytes.size()>=5 && Text(reinterpret_cast<const char*>(bytes.data()),5)=="%PDF-")
                 r.format="PDF";
@@ -658,9 +666,23 @@ void check_file(const fs::path& path, Result& r,Scope scope,const Progress& prog
         if(t.info.path.contains("partial"))r.thumbResult="PARTIAL";
         else if(t.info.path.contains("preview"))r.thumbResult="PREVIEW";
         if (r.format=="UNKNOWN") r.format=format_token(t.info.format);
-        if (t.bitmap.width && t.bitmap.height && std::max(t.bitmap.width,t.bitmap.height)<=256)
+        if (t.bitmap.width && t.bitmap.height && std::max(t.bitmap.width,t.bitmap.height)<=256&&
+            t.bitmap.pixels.size()==4ull*t.bitmap.width*t.bitmap.height){
             r.thumb="OK";
-        else r.thumb_error="INVALID_OUTPUT";
+            r.thumbWidth=t.bitmap.width;
+            r.thumbHeight=t.bitmap.height;
+            // Classify only known internal routes. Never copy a path or file field.
+            const auto route=t.info.path;
+            if(route.contains("partial"))r.thumbSource="PARTIAL";
+            else if(route.contains("preview")||route=="camera-small-jpeg"||
+                    route=="heif-thumbnail-item"||route=="png-embedded")r.thumbSource="EMBEDDED";
+            else if(route=="jpeg-reduced-idct")r.thumbSource="REDUCED_IDCT";
+            else if(route.contains("first-frame")||route=="apng-first-rectangle")r.thumbSource="FIRST_FRAME";
+            else if(route.contains("streamed")||route.contains("sparse"))r.thumbSource="STREAMED";
+            else if(route.contains("reduced"))r.thumbSource="REDUCED";
+            else r.thumbSource="DECODED";
+            if(t.info.jpeg_denominator>1)r.thumbScale=t.info.jpeg_denominator;
+        }else r.thumb_error="INVALID_OUTPUT";
     } catch (...) {r.thumb_error=failure();}
     r.thumb_us=elapsed(start);
     if(!header.format.empty()&&r.thumb=="FAILED"){
@@ -741,14 +763,19 @@ void append(std::ostream& out, Report& stats, const Result& r, std::wstring_view
     }
     out<<"Viewer: "<<r.view<<"\r\n";
     if (r.width && r.height) out<<"Decoded: "<<r.width<<"x"<<r.height<<"\r\n";
+    if(r.savedComposite)out<<"Viewer source: SAVED_COMPOSITE\r\n";
     if (r.error!="NONE") out<<"Viewer code: "<<r.error<<"\r\n";
     out<<"Thumbnail 256: "<<r.thumb<<"\r\n";
+    if(r.thumbWidth)out<<"Thumbnail output: "<<r.thumbWidth<<"x"<<r.thumbHeight
+        <<"\r\nThumbnail source: "<<r.thumbSource<<"\r\n";
+    if(r.thumbScale)out<<"Thumbnail JPEG scale: 1/"<<r.thumbScale<<"\r\n";
     if (r.thumb_error!="NONE") out<<"Thumbnail code: "<<r.thumb_error<<"\r\n";
     if(r.detail!="NOT_RUN"){
         out<<"Full check: "<<r.detail<<"\r\nUnit: "<<r.unit<<"\r\nChecked: "<<r.checked
            <<"\r\nFull check us: "<<r.detail_us<<"\r\n";
     }
     out<<"Viewer decode us: "<<r.viewer_us<<"\r\nThumbnail us: "<<r.thumb_us<<"\r\n";
+    if(r.read_us)out<<"Viewer input read us: "<<r.read_us<<"\r\n";
 }
 
 bool available(const fs::path& p) {

@@ -35,9 +35,14 @@ class Neighbours {
     bool forward_{};
 public:
     Neighbours()=default;
-    Neighbours(std::shared_ptr<const Names> names,const std::wstring& name,int delta)
-        :forward_(delta==1){
+    Neighbours(std::shared_ptr<const Names> names,const std::wstring& name,int delta,
+               std::size_t hint=std::size_t(-1)):forward_(delta==1){
         if(!names||names->size()<2)return;
+        if(hint<names->size()&&(*names)[hint]==name){
+            origin_=hint;
+            names_=std::move(names);
+            return;
+        }
         auto it=std::lower_bound(names->begin(),names->end(),name,less);
         if(it==names->end()||*it!=name){
             it=std::lower_bound(names->begin(),names->end(),name,[](const auto& a,const auto& b){
@@ -49,10 +54,11 @@ public:
         names_=std::move(names);
     }
     std::size_t size()const noexcept{return names_?names_->size()-1:0;}
-    const std::wstring& operator[](std::size_t i)const{
+    std::size_t position(std::size_t i)const{
         const auto n=names_->size();
-        return (*names_)[(origin_+(forward_?i+1:n-1-i))%n];
+        return (origin_+(forward_?i+1:n-1-i))%n;
     }
+    const std::wstring& operator[](std::size_t i)const{return (*names_)[position(i)];}
 };
 
 // Used only on the window thread. Keep one short-lived list of names, no
@@ -64,6 +70,7 @@ class Index {
     std::shared_ptr<const Names> names_;
     HANDLE watch_=INVALID_HANDLE_VALUE;
     ULONGLONG started_{};
+    std::size_t hint_=std::size_t(-1);
     bool current()const noexcept{
         return watch_!=INVALID_HANDLE_VALUE&&GetTickCount64()-started_<5000&&
                WaitForSingleObject(watch_,0)==WAIT_TIMEOUT;
@@ -78,11 +85,14 @@ public:
         watch_=INVALID_HANDLE_VALUE;
         directory_.clear();
         names_.reset();
+        hint_=std::size_t(-1);
     }
     Neighbours select(const fs::path& dir,const std::wstring& name,int delta){
         if(names_&&dir==directory_&&current()){
-            Neighbours result(names_,name,delta);
-            if(result.size())return result;
+            // A normal next/previous step lands on the previous selection.
+            // Skipped files or case changes fall back to the ordinal search.
+            Neighbours result(names_,name,delta,hint_);
+            if(result.size()){hint_=result.position(0);return result;}
         }
         clear();
         const auto root=dir.root_path();
@@ -115,7 +125,9 @@ public:
             directory_=dir;
             names_=names;
         }else clear();
-        return Neighbours(std::move(names),name,delta);
+        Neighbours result(std::move(names),name,delta);
+        if(names_&&result.size())hint_=result.position(0);
+        return result;
     }
 };
 }
