@@ -388,3 +388,18 @@ Release binaries were built from [the candidate](https://github.com/matedwq/Clas
 * [Windows source kits](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/53133510412) and the Apple jobs also compiled independently exported sources. [Installer lifecycle tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/53137704041) covered installation of 1.7.7, upgrade to 1.7.8 and removal on four hosts. The Windows checks include Explorer registration. The Apple package includes the viewer and Quick Look extension. The public release contains three installers and three architecture-specific source kits only.
 
 Windows packages are unsigned. The macOS application and Quick Look extension are ad hoc signed. The installer has no Developer ID signature or Apple notarization. The Windows ARM64 host does not measure a physical Snapdragon laptop. Apple measurements use virtual Apple silicon hosts. Manual interaction on individual devices remains outside these automated checks.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.7.8) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/53138919413)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.7.7 and skipped the update from 1.7.8.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.7.8-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewer-1.7.8-Windows-ARM64-source.zip) | 1985730 | `984fc2e1b60a1798223cb67d4f8195a17d0837822f0b3cd475d0b03061e1b255` |
+| [ClassicPhotoViewer-1.7.8-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewer-1.7.8-Windows-x64-AMD64-source.zip) | 1986398 | `b49d4c2e732b13b2679d1869146fb7f3e2e58ee23c1cdc47f41d6d840e085e07` |
+| [ClassicPhotoViewer-1.7.8-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewer-1.7.8-macOS-Apple-silicon-arm64-source.zip) | 1841251 | `c70ec7e11bfd768315997639b01cb62f892b628604f0f1a11c0ffc7735224b72` |
+| [ClassicPhotoViewer-1.7.8-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewer-1.7.8-macOS-Apple-silicon-arm64.pkg) | 6364665 | `1ee4936e8daaa3ae2bddcec34f20cfb4f937e1cb5f4b9562638dbc16bba02128` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewerSetup-arm64.exe) | 13918720 | `d58b3699bf305a1f797d833272ebea83dc461d33b8902785d78139d9371c5aff` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.7.8/ClassicPhotoViewerSetup.exe) | 14657536 | `f073f51722bc6ae75cbaba2909d5516bbac078a413abd581c1d510c99072e998` |
