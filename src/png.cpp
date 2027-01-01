@@ -84,6 +84,35 @@ unsigned paeth(int a,int b,int c){
 // reconstructed left pixel, but its channels are independent of each other.
 template<unsigned N,bool Paeth>
 void predict(const std::uint8_t* src,const std::uint8_t* prev,std::uint8_t* dst,std::size_t row){
+#if defined(__APPLE__) && defined(CPV_ARM64) && defined(CPV_PIXEL_OPS)
+    if(!decode_policy.scalar&&pixel_ops::features().neon){
+        // With lo=min(left,up) and hi=max(left,up), Paeth picks hi when
+        // 3*corner-left-up <= lo, lo when >= hi, and corner otherwise.
+        // Equality must favour a neighbour. Use signed 16-bit lanes.
+        auto left=vdup_n_u8(0),corner=left;
+        auto load=[](const std::uint8_t* p){
+            std::uint64_t word=0;
+            std::memcpy(&word,p,N);
+            return vreinterpret_u8_u64(vcreate_u64(word));
+        };
+        for(std::size_t i=0;i<row;i+=N){
+            auto up=load(prev+i),diff=load(src+i);
+            if constexpr(Paeth){
+                auto a=vreinterpretq_s16_u16(vmovl_u8(left));
+                auto b=vreinterpretq_s16_u16(vmovl_u8(up));
+                auto c=vreinterpretq_s16_u16(vmovl_u8(corner));
+                auto lo=vminq_s16(a,b),hi=vmaxq_s16(a,b);
+                auto t=vsubq_s16(vsubq_s16(vmulq_n_s16(c,3),b),a);
+                auto q=vbslq_s16(vcleq_s16(t,lo),hi,vbslq_s16(vcgeq_s16(t,hi),lo,c));
+                left=vadd_u8(diff,vmovn_u16(vreinterpretq_u16_s16(q)));
+            }else left=vadd_u8(diff,vhadd_u8(left,up));
+            const auto word=vget_lane_u64(vreinterpret_u64_u8(left),0);
+            std::memcpy(dst+i,&word,N);
+            corner=up;
+        }
+        return;
+    }
+#endif
     unsigned left[N]{},corner[N]{};
     for(std::size_t i=0;i<row;i+=N){
         for(unsigned k=0;k<N;++k){
@@ -505,6 +534,10 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
             std::copy_n(bytes.data()+1,filterBpp,current.data());
             for(auto x=filterBpp;x<row;++x)current[x]=std::uint8_t(bytes[x+1]+current[x-filterBpp]);
 #endif
+        }else if(filterBpp==6||filterBpp==8){
+            auto fn=filterBpp==6?(f==4?predict<6,true>:predict<6,false>):
+                                 (f==4?predict<8,true>:predict<8,false>);
+            fn(bytes.data()+1,prev.data(),current.data(),row);
         }else if(filterBpp==3||filterBpp==4){
             auto fn=filterBpp==3?(f==4?predict<3,true>:predict<3,false>):
                                  (f==4?predict<4,true>:predict<4,false>);

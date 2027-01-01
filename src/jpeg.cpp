@@ -155,6 +155,17 @@ struct Huffman {
     std::array<std::uint16_t,256> lookup{};
     struct AcCode {std::uint8_t bits,run;std::int16_t value;};
     std::vector<AcCode> fast;
+#if defined(__APPLE__) && defined(CPV_ARM64) && !defined(CPV_JPEG_FORCE_SCALAR)
+    struct Pair {AcCode first,second;};
+    std::vector<Pair> pairs;
+    void buildPairs(){
+        pairs.resize(4096);
+        for(unsigned k=0;k<4096;++k){
+            const auto a=fast[k],b=fast[(k<<a.bits)&4095];
+            pairs[k]={a,(a.value&&b.value&&a.bits+b.bits<=12)?b:AcCode{}};
+        }
+    }
+#endif
     bool ready=false;
     void read(Cursor& c){
         unsigned total=0,code=0;
@@ -563,6 +574,9 @@ struct Decoder {
             auto& h=(spec&16)?ac[spec&3]:dc[spec&3];
             h.read(s);
             h.fast.clear();
+#if defined(__APPLE__) && defined(CPV_ARM64) && !defined(CPV_JPEG_FORCE_SCALAR)
+            h.pairs.clear();
+#endif
         }
     }
     void frame(View payload){
@@ -637,7 +651,9 @@ struct Decoder {
                     if(p.predictor< -2048||p.predictor>=2048)throw ScanDamage("JPEG DC predictor range");
                     const auto& q=quant[p.q];
                     block[0]=p.predictor*int(q[0]);
-                    auto hit=acTable[(bits>>(left-12))&4095];
+                    const auto& pairs=ac[p.ac].pairs;
+                    auto key=(bits>>(left-12))&4095;
+                    auto hit=acTable[key];
                     const bool dcSample=denominator==8;
                     if(!dcSample&&(!direct||hit.value||!hit.bits))std::fill(block.begin()+1,block.end(),0);
                     bool end=false;
@@ -651,8 +667,19 @@ struct Decoder {
                             block[pos]=int(hit.value)*int(q[pos]);
                         }
                         ++k;
+                        if(!pairs.empty()&&k<64){
+                            auto second=pairs[key].second;
+                            if(second.bits){
+                                left-=second.bits;
+                                k+=second.run;
+                                if(k>=64)throw ScanDamage("JPEG invalid AC run");
+                                const auto pos=zigzag[k++];
+                                block[pos]=int(second.value)*int(q[pos]);
+                            }
+                        }
                         if(left<12||k==64)break;
-                        hit=acTable[(bits>>(left-12))&4095];
+                        key=(bits>>(left-12))&4095;
+                        hit=acTable[key];
                     }
                     unsigned used=7-left/8;
                     if(used){b.c.p+=used;b.value=src[used-1];}
@@ -705,7 +732,8 @@ struct Decoder {
                     unsigned remaining=8*ahead+b.left;
                     bool done=false;
                     do{
-                        const auto hit=table[(buffer>>(remaining-12))&4095];
+                        const auto key=(buffer>>(remaining-12))&4095;
+                        const auto hit=table[key];
                         if(!hit.bits)break;
                         remaining-=hit.bits;
                         if(!hit.value){done=true;break;}
@@ -716,6 +744,18 @@ struct Decoder {
                             block[pos]=int(hit.value)*int(quant[p.q][pos]);
                         }
                         ++k;
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                        if(!ac[p.ac].pairs.empty()&&k<64){
+                            auto second=ac[p.ac].pairs[key].second;
+                            if(second.bits){
+                                remaining-=second.bits;
+                                k+=second.run;
+                                if(k>=64)throw ScanDamage("JPEG invalid AC run");
+                                const auto pos=zigzag[k++];
+                                block[pos]=int(second.value)*int(quant[p.q][pos]);
+                            }
+                        }
+#endif
                     }while(remaining>=12&&k<64);
                     const auto bytes=ahead-remaining/8;
                     b.left=remaining&7;
@@ -1157,6 +1197,69 @@ struct Decoder {
         }
     };
 #endif
+#ifndef CPV_JPEG_FORCE_SCALAR
+    // RST markers are the only boundaries at which both the bit reader
+    // and all DC predictors can be restarted independently. Keep the
+    // ordinary scan intact for nonstandard fill, short reads and recovery.
+    bool restartScan(unsigned cols,unsigned rows){
+        const unsigned mcus=cols*rows;
+        if(!restart||restart<4||mcus<2*restart||mcus/restart>65535)return false;
+        const unsigned parts=(mcus+restart-1)/restart;
+        std::vector<std::size_t> start{c.p};
+        start.reserve(parts+1);
+        auto pos=c.p;
+        while(start.size()<=parts){
+            if(pos>=c.data.size())return false;
+            auto ff=static_cast<const Byte*>(std::memchr(c.data.data()+pos,255,c.data.size()-pos));
+            if(!ff)return false;
+            pos=std::size_t(ff-c.data.data())+1;
+            if(pos==c.data.size())return false;
+            const auto marker=c.data[pos++];
+            if(!marker)continue;
+            if(marker!=(start.size()==parts?0xd9:0xd0+((start.size()-1)&7)))return false;
+            start.push_back(pos);
+        }
+        try{
+            raw::rows(parts,unsigned(std::size_t(width)*height/parts),[&](unsigned begin,unsigned end){
+                for(unsigned part=begin;part<end;++part){
+                    Cursor slice{c.data.subspan(start[part],start[part+1]-2-start[part])};
+                    Bits input{slice};
+                    std::array<Component,3> local;
+                    for(unsigned i=0;i<3;++i){
+                        auto& p=comp[order[i]];
+                        local[i].q=p.q;local[i].dc=p.dc;local[i].ac=p.ac;
+                    }
+                    const auto last=std::min(mcus,(part+1)*restart);
+                    for(unsigned j=part*restart;j<last;++j){
+                        const unsigned mx=j%cols,my=j/cols;
+                        for(unsigned i=0;i<3;++i){
+                            auto& p=comp[order[i]];
+                            for(unsigned y=0;y<p.v;++y)for(unsigned x=0;x<p.h;++x){
+                                Block block;
+                                Samples samples;
+                                if(coefficients(input,local[i],block,true))
+                                    samples.fill(Byte((std::clamp(block[0],-1024,1016)+1028)>>3));
+                                else samples=jpeg_idct::transform(block);
+                                store(p,samples,mx*p.h+x,my*p.v+y);
+                            }
+                        }
+                    }
+                    if(!slice.done())throw ScanDamage("JPEG restart boundary");
+                    if(part+1<parts)input.align(display);
+                }
+            });
+        }catch(const std::runtime_error&){
+            // A damaged interval may have completed after its neighbour
+            // failed. Do not expose any of those samples in a partial view.
+            for(auto& p:comp)std::fill(p.plane.begin(),p.plane.end(),0);
+            return false;
+        }
+        c.p=start.back()-2;
+        if(display)fullRows=height;
+        for(unsigned i=0;i<3;++i)comp[i].sequentialDone=true;
+        return true;
+    }
+#endif
     void sequentialScan(View payload){
         if(!ncomp||++scans>ncomp)fail("JPEG sequential scan count");
         if(crop){
@@ -1199,6 +1302,10 @@ struct Decoder {
 #ifndef CPV_JPEG_FORCE_SCALAR
             if(!arithmetic&&width*height>=16384){
                 if(ac[p.ac].fast.empty())ac[p.ac].prepareAc();
+#if defined(__APPLE__) && defined(CPV_ARM64)
+                if(!decode_policy.scalar&&precision==8&&denominator==1&&width*height>=2000000&&ac[p.ac].pairs.empty())
+                    ac[p.ac].buildPairs();
+#endif
                 if(!decode_policy.scalar&&width*height>=262144&&dc[p.dc].fast.empty())dc[p.dc].prepareDc();
             }
 #endif
@@ -1222,6 +1329,12 @@ struct Decoder {
         const auto& single=comp[order[0]];
         const unsigned cols=interleaved?(width+maxh*8-1)/(maxh*8):(single.fullw+7)/8;
         const unsigned rows=interleaved?(height+maxv*8-1)/(maxv*8):(single.fullh+7)/8;
+#ifndef CPV_JPEG_FORCE_SCALAR
+        if(restart&&ns==3&&ncomp==3&&scans==1&&precision==8&&denominator==1&&
+           !extended&&!arithmetic&&!crop&&!tiff&&!residual&&sensor.empty()&&!wideColour&&
+           !decode_policy.scalar&&!decode_policy.serial&&std::size_t(width)*height>=3000000&&
+           restartScan(cols,rows))return;
+#endif
         auto engine=arithmetic?std::make_unique<JpegArithmetic>(c):nullptr;
         Bits bits{c};unsigned mcu=0,rst=0;
         unsigned resume=0;
