@@ -11,6 +11,22 @@ import sys
 import tempfile
 
 def selection():
+    if sys.argv[1:2] == ['--large']:
+        files = list(map(json.loads, Path('tests/compatibility_corpus.jsonl').read_text().splitlines()))
+        updates = json.loads(Path('tests/compatibility_updates.json').read_text())
+        chosen = []
+        for kind in ('jpg', 'png', 'webp', 'heic', 'avif', 'jxl'):
+            candidates = []
+            for index, r in enumerate(files):
+                if r['group'] != kind or 'invalid/' in r['url']:
+                    continue
+                r.update(updates.get(r['sha256'], {}))
+                if all(not s.startswith('!') for s in r['result']):
+                    r['fmt'] = kind
+                    candidates.append(index)
+            chosen.extend(sorted(candidates, key=lambda i: -files[i]['bytes'])[:10])
+        assert len(chosen) == len({files[i]['sha256'] for i in chosen}) == 60
+        return files, chosen
     if sys.argv[1:2] == ['--camera']:
         from urllib.parse import urlsplit
         files = list(map(json.loads, Path('tests/compatibility_corpus.jsonl').read_text().splitlines()))
@@ -47,7 +63,7 @@ def selection():
 
 if __name__ == '__main__':
     files, chosen = selection()
-    workers = sys.argv[2:] if sys.argv[1:2] == ["--camera"] else sys.argv[1:]
+    workers = sys.argv[2:] if sys.argv[1:2] in (["--camera"], ["--large"]) else sys.argv[1:]
     assert len(workers) == 2
     output = []
     with tempfile.TemporaryDirectory() as folder:
@@ -70,7 +86,7 @@ if __name__ == '__main__':
             if not path:
                 case['unavailable'] = True
                 continue
-            for j in range(4):
+            for j in range(8 if sys.argv[1:2] == ["--large"] else 4):
                 pair = [0., 0.]
                 for k in ((1, 0) if (j+i) % 4 in (1, 2) else (0, 1)):
                     result = subprocess.run([workers[k]], text=True, capture_output=True,
