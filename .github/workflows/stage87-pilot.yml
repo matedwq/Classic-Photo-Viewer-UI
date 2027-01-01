@@ -1,0 +1,65 @@
+name: Stage 87 macOS 26 JPEG XL pilot
+on:
+  push:
+    branches: ['stage87-1.8.2']
+    paths: ['.github/workflows/stage87-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" e40071b0dfacd5832a02e7dcfdffcc7bb5ba021d464018e5fd251ff28ff845cb
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage83_transforms.cpp baseline/tools/
+          for src in baseline .; do
+            printf '\nadd_executable(interleave tools/stage83_transforms.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark_inputs cpv_codec)\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Build both workers and alternate each decode
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            options=(-A "$RUNNER_ARCH" -T v143)
+            export CL=-MP3
+            bin=Release/interleave.exe
+            py=python
+          else
+            options=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+            bin=interleave
+            py=python3
+          fi
+          cmake -S baseline -B base "${options[@]}"
+          cmake -S . -B build "${options[@]}"
+          for dir in base build; do
+            cmake --build "$dir" --target interleave --config Release --parallel 3
+          done
+          "$py" - <<'PY83'
+          from pathlib import Path
+          driver=Path('tools/stage70_interleave.py').read_text()
+          driver=driver[:driver.index('cases=[')]+'cases=[(83,0),(83,1),(83,2)]\n'+driver[driver.index('records=[]'):]
+          Path('pairs.py').write_text(driver)
+          PY83
+          "$py" pairs.py "base/$bin" "build/$bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transforms-${{ matrix.os }}
+          path: interleave.json
+          if-no-files-found: error
