@@ -134,13 +134,27 @@ double temperature(unsigned code){
 }
 void camera(const Ifd& d,raw::Camera& c){
     c.matrix=d.has(50721);
-    d.read(50721,c.color[0]);d.read(50723,c.calibration[0]);
+    // Per-body corrections apply only to the matching reference profile.
+    auto signature=[&](unsigned tag){
+        if(!d.has(tag))return B{};
+        auto bytes=d.field(tag).r.data;
+        while(!bytes.empty()&&!bytes.back())bytes=bytes.first(bytes.size()-1);
+        return bytes;
+    };
+    const bool matched=std::ranges::equal(signature(50931),signature(50932));
+    d.read(50721,c.color[0]);
+    if(matched)d.read(50723,c.calibration[0]);
     if(d.has(50722)){
-        d.read(50722,c.color[1]);d.read(50724,c.calibration[1]);
+        d.read(50722,c.color[1]);
+        if(matched)d.read(50724,c.calibration[1]);
         c.illuminant[0]=temperature(d.one(50778));
         c.illuminant[1]=temperature(d.one(50779));
     }
     d.read(50727,c.analog);d.read(50728,c.neutral);
+    if(c.matrix&&!d.has(50728)&&d.has(50729)){
+        const auto& xy=d.field(50729,2);
+        raw::set_white_xy(c,xy.real(),xy.real(1));
+    }
     // Optional forward matrices must map a neutral reference patch to
     // PCS white. Keep the inverse ColorMatrix path on malformed profiles.
     auto forward=[&](unsigned tag,raw::Matrix& m){
@@ -168,6 +182,10 @@ void camera(const Ifd& d,raw::Camera& c){
         const auto& ev=d.field(50730,1);
         // Some cameras use 0/0 for unspecified optional BaselineExposure.
         if(ev.type!=10||ev.r.get(0)||ev.r.get(4))c.exposure=std::clamp(ev.real(),-8.,8.);
+    }
+    if(d.has(51109)){
+        const auto& offset=d.field(51109,1);
+        if(offset.type==10&&offset.r.get(4))c.exposure=std::clamp(c.exposure+offset.real(),-8.,8.);
     }
     for(unsigned i=0;i<3;++i){
         require(c.analog[i]>0&&c.analog[i]<1024);
@@ -216,23 +234,33 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
     for(unsigned i=0;i<count;++i){
         auto op=r.get(p),flags=r.get(p+8),n=r.get(p+12);
         Reader body{r.slice(p+16,n),false};p+=16+U(n);
-        if(op==5&&tag==51008&&!(flags&1)){
-            // FixBadPixelsList. Coordinates are absolute sensor sites.
-            auto points=body.get(4);
-            require(s.bayer&&body.get(0)<=3&&!body.get(8)&&!s.fix_constant&&s.bad_sites.empty()&&
-                    points<=65536&&n==12+points*8);
+        if(op==5&&tag==51008&&s.channels==1){
+            // OpcodeList1 coordinates include the optically masked margins.
+            // Bound the expanded set as well as the encoded record count.
+            const auto points=body.get(4),rects=body.get(8);
+            require(body.get(0)<=3&&!s.fix_constant&&s.bad_sites.empty()&&
+                    points<=65536&&rects<=65536&&n==12+8*points+16*rects);
+            auto& sites=s.bad_sites;
+            sites.reserve(points);
             for(unsigned j=0;j<points;++j){
                 unsigned y=body.get(12+j*8),x=body.get(16+j*8);
                 require(x<s.width&&y<s.height);
-                s.bad_sites.push_back(y*s.width+x);
+                sites.push_back(y*s.width+x);
             }
-            std::sort(s.bad_sites.begin(),s.bad_sites.end());
+            for(unsigned j=0;j<rects;++j){
+                unsigned k=12+points*8+j*16;
+                unsigned t=body.get(k),l=body.get(k+4),b=body.get(k+8),r=body.get(k+12);
+                require(t<b&&l<r&&b<=s.height&&r<=s.width&&U(b-t)*(r-l)<=65536-sites.size());
+                for(unsigned y=t;y<b;++y)for(unsigned x=l;x<r;++x)sites.push_back(y*s.width+x);
+            }
+            std::sort(sites.begin(),sites.end());
+            sites.erase(std::unique(sites.begin(),sites.end()),sites.end());
             continue;
         }
         if(op==7&&tag==51008&&!(flags&1)){
             // A phase-specific MapTable precedes black subtraction and gains.
             unsigned top=body.get(0),left=body.get(4),entries=body.get(32);
-            require(s.bayer&&s.linear.empty()&&top<2&&left<2&&body.get(8)==s.height&&
+            require(s.bayer&&!s.xtrans&&s.linear.empty()&&top<2&&left<2&&body.get(8)==s.height&&
                     body.get(12)==s.width&&!body.get(16)&&body.get(20)==1&&body.get(24)==2&&
                     body.get(28)==2&&entries&&entries<=65536&&n==36+2*entries);
             auto &table=s.phase_tables[2*top+left];
@@ -241,7 +269,7 @@ void opcodes(const Ifd& d,unsigned tag,raw::Sensor& s){
             for(unsigned j=0;j<entries;++j)table[j]=std::uint16_t(body.get(36+2*j,2));
             continue;
         }
-        if(op==4&&tag==51008&&!(flags&1)){
+        if(op==4&&tag==51008&&s.channels==1){
             require(n==8&&s.channels==1&&body.get(4)<=3&&body.get(0)<=65535&&!s.fix_constant&&s.bad_sites.empty());
             s.fix_constant=true;s.bad_sample=body.get(0);
             continue;
@@ -361,7 +389,7 @@ void sensor(const Ifd& d,raw::Sensor& s,bool separate=false){
         }
         if(side==6){
             // CFAPattern is relative to ActiveArea. Accept translated X-Trans
-            // phases only. Bayer-only repair and gain opcodes assume a 2x2 grid.
+            // phases only. Bayer-only gain opcodes assume a 2x2 grid.
             constexpr char xtrans[]="110112112110201021112110110112021201";
             for(unsigned y=0;y<6&&!s.xtrans;++y)for(unsigned x=0;x<6&&!s.xtrans;++x){
                 unsigned i=0;
@@ -413,7 +441,7 @@ void sensor(const Ifd& d,raw::Sensor& s,bool separate=false){
         require(s.white[c]>0&&s.white[c]<=65535);
     }
     for(unsigned t:{51008,51009,51022})opcodes(d,t,s);
-    if(s.xtrans)require(aw>=6&&ah>=6&&!s.fix_constant&&s.bad_sites.empty()&&!s.has_gains&&
+    if(s.xtrans)require(aw>=6&&ah>=6&&!s.has_gains&&
                         std::ranges::all_of(s.curves,[](auto& c){return c.empty();})&&!s.warp&&!s.rgb_gain.width,"X-Trans DNG opcodes");
 }
 B jpegFrame(B data){
@@ -1131,16 +1159,55 @@ static raw::Sensor unpackLayout(Layout& layout){
             });
         }else for(unsigned i=0;i<n;++i)layout.read(i);
     }
+    if(s.fix_constant&&s.xtrans){
+        // Collect the complete mask first. A replacement is never an input
+        // to another replacement, even across a row or phase boundary.
+        for(unsigned y=s.top;y<s.bottom;++y)for(unsigned x=s.left;x<s.right;++x){
+            const auto i=y*s.width+x;
+            if(s.samples[i]==s.bad_sample){
+                require(s.bad_sites.size()<65536);
+                s.bad_sites.push_back(i);
+            }
+        }
+    }
     for(unsigned i:s.bad_sites){
-        unsigned x=i%s.width,y=i/s.width,total=0,count=0;
-        auto add=[&](unsigned j){
-            if(!std::binary_search(s.bad_sites.begin(),s.bad_sites.end(),j)){total+=s.samples[j];++count;}
+        const unsigned x=i%s.width,y=i/s.width;
+        if(x<s.left||x>=s.right||y<s.top||y>=s.bottom)continue;
+        auto colour=[&](unsigned u,unsigned v){
+            return s.mosaic6[((v-s.top)%6)*6+(u-s.left)%6];
         };
-        if(x>=2)add(i-2);
-        if(x+2<s.width)add(i+2);
-        if(y>=2)add(i-2*s.width);
-        if(y+2<s.height)add(i+2*s.width);
-        if(count)s.samples[i]=std::uint16_t((total+count/2)/count);
+        struct Sample{unsigned value=0,distance=0;};
+        auto find=[&](int dx,int dy){
+            const unsigned step=s.bayer&&!s.xtrans?2:1;
+            for(unsigned k=step;k<=32;k+=step){
+                const unsigned u=x+k*dx,v=y+k*dy;
+                if(u<s.left||u>=s.right||v<s.top||v>=s.bottom)break;
+                if(s.xtrans&&colour(u,v)!=colour(x,y))continue;
+                const unsigned j=v*s.width+u;
+                if(!std::binary_search(s.bad_sites.begin(),s.bad_sites.end(),j))
+                    return Sample{s.samples[j],k};
+            }
+            return Sample{};
+        };
+        // Prefer the smoother bracketing pair. Weight asymmetric brackets
+        // by distance so a linear ramp survives a missing row or column.
+        double sum=0,weights=0;
+        auto pair=[&](Sample a,Sample b){
+            if(!a.distance||!b.distance)return;
+            const double span=a.distance+b.distance;
+            const double w=1/(span+std::abs(double(a.value)-b.value));
+            sum+=w*(a.value*b.distance+b.value*a.distance)/span;
+            weights+=w;
+        };
+        auto l=find(-1,0),r=find(1,0),u=find(0,-1),v=find(0,1);
+        pair(l,r);pair(u,v);
+        if(!weights&&s.xtrans){
+            pair(find(-1,-1),find(1,1));pair(find(-1,1),find(1,-1));
+        }
+        if(!weights)for(auto p:{l,r,u,v})if(p.distance){
+            sum+=double(p.value)/p.distance;weights+=1./p.distance;
+        }
+        if(weights)s.samples[i]=std::uint16_t(sum/weights+.5);
     }
     for(unsigned phase=0;phase<4;++phase){
         const auto& table=s.phase_tables[phase];
@@ -1150,13 +1217,15 @@ static raw::Sensor unpackLayout(Layout& layout){
                 v=table[std::min<size_t>(v,table.size()-1)];
             }
     }
-    if(s.fix_constant&&std::find(s.samples.begin(),s.samples.end(),s.bad_sample)!=s.samples.end()){
+    if(s.fix_constant&&!s.xtrans&&std::find(s.samples.begin(),s.samples.end(),s.bad_sample)!=s.samples.end()){
         // Only measured neighbours of the same CFA colour contribute. Keep
         // repaired sites out of subsequent estimates in a defect cluster.
         // In a monochrome plane the adjacent site measures the same band.
         const unsigned step=s.bayer?2:1;
-        std::vector<std::uint16_t> ring(3*s.width);
-        auto row=[&](unsigned y){return ring.data()+(y%3)*s.width;};
+        constexpr unsigned radius=32;
+        const unsigned rows=std::min(radius+1,s.bottom-s.top);
+        std::vector<std::uint16_t> ring(rows*s.width);
+        auto row=[&](unsigned y){return ring.data()+(y%rows)*s.width;};
         for(unsigned y=s.top;y<s.bottom;++y){
             auto dst=s.samples.data()+y*s.width;
             std::copy_n(dst,s.width,row(y));
@@ -1164,10 +1233,14 @@ static raw::Sensor unpackLayout(Layout& layout){
                 if(dst[x]!=s.bad_sample)continue;
                 unsigned total=0,count=0;
                 auto add=[&](unsigned v){if(v!=s.bad_sample){total+=v;++count;}};
-                if(x>=s.left+step)add(row(y)[x-step]);
-                if(x+step<s.right)add(dst[x+step]);
-                if(y>=s.top+step)add(row(y-step)[x]);
-                if(y+step<s.bottom)add(dst[x+step*s.width]);
+                // Keep the original isolated-site mean. Extend only when
+                // all immediate neighbours belong to the same defect.
+                for(unsigned k=step;k<=radius&&!count;k+=step){
+                    if(x>=s.left+k)add(row(y)[x-k]);
+                    if(x+k<s.right)add(dst[x+k]);
+                    if(y>=s.top+k)add(row(y-k)[x]);
+                    if(y+k<s.bottom)add(dst[x+k*s.width]);
+                }
                 if(count)dst[x]=std::uint16_t((total+count/2)/count);
             }
         }

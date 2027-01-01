@@ -39,6 +39,30 @@ Matrix interpolate(const Matrix& a,const Matrix& b,double t){
     for(unsigned i=0;i<9;++i)m[i]=a[i]+t*(b[i]-a[i]);
     return m;
 }
+double illuminant_fraction(const Camera& c,const Triple& white){
+    const double a=c.illuminant[0],b=c.illuminant[1];
+    if(!a||!b||a==b)return 0;
+    const double sum=white[0]+white[1]+white[2],denom=.1858*sum-white[1];
+    if(std::abs(denom)<1e-9)return 0;
+    const double v=(white[0]-.332*sum)/denom;
+    const double temp=std::clamp(((449*v+3525)*v+6823.3)*v+5520.33,1800.,20000.);
+    return std::clamp((1/temp-1/a)/(1/b-1/a),0.,1.);
+}
+}
+void set_white_xy(Camera& c,double x,double y){
+    // DNG AsShotWhiteXY is a scene white in CIE xy, before analog
+    // balance and individual camera calibration. Work at that illuminant.
+    verify(x>0&&y>0&&x+y<1);
+    const Triple white{x/y,1,(1-x-y)/y};
+    const double t=illuminant_fraction(c,white);
+    auto n=apply3(interpolate(c.color[0],c.color[1],t),white);
+    n=apply3(interpolate(c.calibration[0],c.calibration[1],t),n);
+    for(unsigned k=0;k<3;++k)n[k]*=c.analog[k];
+    const double maximum=*std::max_element(n.begin(),n.end());
+    for(auto& v:n){v/=maximum;verify(v>1e-6&&v<=1);}
+    c.neutral=n;
+}
+namespace {
 // Map camera neutral to the display white using Bradford chromatic adaptation.
 // Estimate the illuminant in chromaticity space, then interpolate dual
 // calibrations in reciprocal temperature. This is a display rendering.
@@ -62,14 +86,9 @@ Matrix display(const Camera& c){
             inv=inverse(m);
             if(!c.neutral[0])n=apply3(m,d65);
             white=apply3(inv,n);
-            double a=c.illuminant[0],b=c.illuminant[1];
-            if(!a||!b||a==b)break;
-            double sum=white[0]+white[1]+white[2];
-            double denom=.1858*sum-white[1];
-            if(std::abs(denom)<1e-9)break;
-            double v=(white[0]-.332*sum)/denom;
-            double temp=std::clamp(((449*v+3525)*v+6823.3)*v+5520.33,1800.,20000.);
-            t=std::clamp((1/temp-1/a)/(1/b-1/a),0.,1.);
+            const double next=illuminant_fraction(c,white);
+            if(next==t)break;
+            t=next;
         }
         if(c.has_forward){
             const auto reference=inverse(individual);
@@ -91,6 +110,27 @@ Matrix display(const Camera& c){
     for(auto& x:result){x*=scale;verify(std::abs(x)<1e6);}
     return result;
 }
+// Clip recovery is restricted to one saturated channel with two agreeing
+// witnesses. Fade smoothly as either witness reaches the sensor ceiling.
+struct HighlightRecovery {
+    const Triple& neutral;
+    bool enabled;
+    explicit HighlightRecovery(const Sensor& s):neutral(s.camera.neutral),
+        enabled(s.bayer&&s.camera.matrix&&!s.has_gains&&!s.inverse_radius2&&
+                !s.warp&&!s.rgb_gain.width&&s.curves[0].empty()&&
+                std::all_of(neutral.begin(),neutral.end(),[](double n){return n>=.05&&n<=8;})){}
+    template<class T> void operator()(std::array<T,3>& v)const{
+        if(!enabled||std::max({v[0],v[1],v[2]})<1)return;
+        const unsigned c=v[0]>=1?0:v[1]>=1?1:2,l=(c+1)%3,r=(c+2)%3;
+        const double peak=std::max(v[l],v[r]);
+        if(peak>=1)return;
+        const double a=v[l]/neutral[l],b=v[r]/neutral[r];
+        const double estimate=.5*(a+b)*neutral[c];
+        if(estimate<=v[c])return;
+        const double weight=std::max(0.,1-25*std::abs(a-b)/(a+b))*std::min(1.,(1-peak)*50);
+        v[c]=T(v[c]+weight*std::min(estimate-v[c],.25));
+    }
+};
 using Transfer = std::array<std::uint8_t,16385>;
 const Transfer& standard_curve(){
     static const auto lut=[]{
@@ -233,7 +273,7 @@ struct Lines {
     // Interior X-Trans pixels repeat every six columns. Map their taps to
     // the five-row ring once, preserving the accumulation order per channel.
     struct Interior {
-        struct Entry { int delta; float weight; };
+        struct Entry { int delta; float weight; int dx,dy; };
         std::array<Entry,24> taps{};
         struct Axis {
             int lo{},hi{};
@@ -245,6 +285,9 @@ struct Lines {
             }
         };
         Axis horizontal{},vertical{};
+        // Nearest measured green on the two adjacent columns and rows.
+        // All offsets address the same five-row buffer as the colour taps.
+        std::array<int,4> guide{};
         unsigned count[3]{};
         Pixel denominator{};
     };
@@ -276,12 +319,21 @@ struct Lines {
                     };
                     bracket(1,0,fast.horizontal);bracket(0,1,fast.vertical);
                 }
+                for(int a=0;a<4;++a){
+                    const int side=(a&1)?1:-1;
+                    for(int t:{0,-1,1,-2,2}){
+                        const int dx=a<2?side:t,dy=a<2?t:side;
+                        if(s.mosaic6[((y+dy+6)%6)*6+(x+dx+6)%6]!=1)continue;
+                        fast.guide[a]=((row+5+dy)%5)*int(s.width)+dx;
+                        break;
+                    }
+                }
                 unsigned next=0;
                 for(unsigned c=0;c<3;++c){
                     for(unsigned i=0;i<kernel.count;++i){
                         const auto& t=kernel.taps[i];
                         if(t.channel!=c)continue;
-                        fast.taps[next++]={((row+5+t.dy)%5)*int(s.width)+t.dx,t.weight};
+                        fast.taps[next++]={((row+5+t.dy)%5)*int(s.width)+t.dx,t.weight,t.dx,t.dy};
                         fast.denominator[c]+=t.weight;
                     }
                     fast.count[c]=next;
@@ -315,8 +367,6 @@ struct Lines {
                 }
                 return result/k.denominator[c];
             };
-            if(measured!=0)v[0]=sum(0);
-            if(measured!=2)v[2]=sum(2);
             if(measured!=1){
                 // Use a linear estimate along a clear edge. Weak texture,
                 // ties and unusual mosaics keep the full 5x5 estimate.
@@ -328,6 +378,37 @@ struct Lines {
                     else if(g*3+.015f<h)v[1]=along;
                     else v[1]=sum(1);
                 }else v[1]=sum(1);
+            }
+            if(measured!=0)v[0]=sum(0);
+            if(measured!=2)v[2]=sum(2);
+            // On a well-resolved step, exclude samples from the far side
+            // only if chroma follows the measured green edge. No sharpening
+            // of fine textures, saturated colour transitions or flat fields.
+            const float l=base[k.guide[0]],r=base[k.guide[1]];
+            const float u=base[k.guide[2]],d=base[k.guide[3]];
+            float h=std::abs(l-r),g=std::abs(u-d);
+            if(std::max(h,g)>.06f+3*std::min(h,g)){
+                const bool horizontal=h>g;
+                const float a=horizontal?l:u,b=horizontal?r:d;
+                const float da=std::abs(a-v[1]),db=std::abs(b-v[1]);
+                if(4*std::min(da,db)<std::max(da,db)){
+                    const int side=da<db?-1:1;
+                    const float weight=1-4*std::min(da,db)/std::max(da,db);
+                    auto refine=[&](unsigned c){
+                        float acc=0,w=0;
+                        for(unsigned i=c?k.count[c-1]:0;i<k.count[c];++i){
+                            const auto& t=k.taps[i];
+                            if((horizontal?t.dx:t.dy)*side<0)continue;
+                            acc+=t.weight*base[t.delta];w+=t.weight;
+                        }
+                        if(w>0){
+                            const float diff=acc/w-v[c];
+                            if(diff*side*(b-a)>0)v[c]+=diff*weight;
+                        }
+                    };
+                    if(measured!=0)refine(0);
+                    if(measured!=2)refine(2);
+                }
             }
             return v;
         }
@@ -343,6 +424,13 @@ struct Lines {
             v[k]/=weights[k];
         }
         return v;
+    }
+    // Interpolate within the measured endpoints, using local green as
+    // the edge coordinate. Do not infer chroma from green alone.
+    static float guided(float a,float b,float ga,float gb,float center,float fallback){
+        float delta=gb-ga;
+        if(std::abs(delta)<.02f||(b-a)*delta<=0)return fallback;
+        return a+(b-a)*std::clamp((center-ga)/delta,0.f,1.f);
     }
     template<int color=-1,int across=-1>
     Pixel bayer(unsigned x,unsigned y,const float* a,const float* b,const float* d){
@@ -360,6 +448,12 @@ struct Lines {
             }
             auto h=across<0?s.pattern[phase^1]:unsigned(across);
             v[h]=(b[l]+b[r])*.5f;v[2-h]=(a[x]+d[x])*.5f;
+            if(s.directional&&s.emerald_gain==1&&l!=r&&a!=d){
+                if(std::abs(b[l]-b[r])>.01f&&std::abs(a[l]-d[l])+std::abs(a[r]-d[r])<std::abs(a[l]-a[r]))
+                    v[h]=guided(b[l],b[r],.5f*(a[l]+d[l]),.5f*(a[r]+d[r]),v[1],v[h]);
+                if(std::abs(a[x]-d[x])>.01f&&std::abs(a[l]-a[r])+std::abs(d[l]-d[r])<std::abs(a[l]-d[l]))
+                    v[2-h]=guided(a[x],d[x],.5f*(a[l]+a[r]),.5f*(d[l]+d[r]),v[1],v[2-h]);
+            }
         }else{
             v[1]=(b[l]+b[r]+a[x]+d[x])*.25f;
             v[2-c]=(a[l]+a[r]+d[l]+d[r])*.25f;
@@ -379,6 +473,13 @@ struct Lines {
                     v[1]=l==r?(a[x]+d[x])*.5f:(b[l]+b[r])*.5f;
                 else v[1]=pair(b[l],b[r],a[x],d[x],v[1]);
                 v[2-c]=pair(a[l],d[r],a[r],d[l],v[2-c]);
+                if(s.emerald_gain==1&&l!=r&&a!=d){
+                    const float xdiff=std::abs(b[l]-b[r]),ydiff=std::abs(a[x]-d[x]);
+                    if(xdiff>3*ydiff+.02f)
+                        v[2-c]=guided(.5f*(a[l]+d[l]),.5f*(a[r]+d[r]),b[l],b[r],v[1],v[2-c]);
+                    else if(ydiff>3*xdiff+.02f)
+                        v[2-c]=guided(.5f*(a[l]+a[r]),.5f*(d[l]+d[r]),a[x],d[x],v[1],v[2-c]);
+                }
             }
         }
         return v;
@@ -409,7 +510,8 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
     const double sx=double(s.w)/w,sy=double(s.h)/h;
     const double ox=s.x-s.left,oy=s.y-s.top,aw=s.right-s.left,ah=s.bottom-s.top;
     const double cx=aw*s.warp_x,cy=ah*s.warp_y;
-    const double radius=std::hypot(std::max(cx,aw-cx),std::max(cy,ah-cy));
+    const double rx=std::max(cx,aw-cx),ry=std::max(cy,ah-cy);
+    const double radius=std::sqrt(rx*rx+ry*ry);
     const auto matrix=display(s.camera);
     if(s.rgb_gain.width&&!s.gain_after_warp){
         rows(h,w,[&](unsigned start,unsigned end){
@@ -432,9 +534,11 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
                 unsigned a=unsigned(u),b=unsigned(t);
                 auto at=[&](unsigned row){
                     const auto p=linear.data()+std::size_t(row)*w;
-                    return std::lerp(p[a][c],p[std::min(a+1,w-1)][c],float(u-a));
+                    const double left=p[a][c];
+                    return left+(p[std::min(a+1,w-1)][c]-left)*(u-a);
                 };
-                v[c]=std::lerp(at(b),at(std::min(b+1,h-1)),float(t-b));
+                const double top=at(b);
+                v[c]=float(top+(at(std::min(b+1,h-1))-top)*(t-b));
             }
             if(s.gain_after_warp)rgb_gain(s,px,py,v);
             auto o=s.orientation;
@@ -460,6 +564,7 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     if(s.orientation>=5)std::swap(out.width,out.height);
     auto matrix=display(s.camera);
+    const HighlightRecovery recover(s);
     rows(h,s.width*step*2,[&](unsigned begin,unsigned end){
         for(unsigned y=begin;y<end;++y)for(unsigned x=0;x<w;++x){
             const unsigned r1=std::min((y+1)*step,s.height/2),c1=std::min((x+1)*step,s.width/2);
@@ -476,6 +581,7 @@ Image render_bayer_thumbnail(const Sensor& s,unsigned edge){
             Triple v{};
             for(unsigned k=0;k<4;++k)v[s.pattern[k]]+=std::max(0.,total[k]/cells-s.black[0])/(s.white[0]-s.black[0]);
             v[1]*=.5;
+            recover(v);
             auto rgb=apply3(matrix,v);
             auto o=s.orientation;
             unsigned u=(o==2||o==3||o==7||o==8)?w-1-x:x,t=((o>=3&&o<=4)||o==6||o==7)?h-1-y:y;
@@ -499,6 +605,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     verify(!s.bayer || (s.w/w>=2 && s.h/h>=2));
     const bool mono=!s.bayer && s.channels==1;
     const auto transform=mono?identity:display(s.camera);
+    const HighlightRecovery recover(s);
     const double exposure=std::exp2(s.camera.exposure);
     Image out{w,h,std::vector<std::uint8_t>(std::size_t(w)*h*4)};
     if(s.orientation>=5)std::swap(out.width,out.height);
@@ -564,6 +671,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
                     linear[std::size_t(j)*w+i]={float(sum[0]),float(sum[1]),float(sum[2])};
                     continue;
                 }
+                recover(sum);
                 const auto rgb=apply3(transform,sum);
                 const auto o=s.orientation;
                 unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i;
@@ -921,23 +1029,7 @@ Image render(const Sensor &s, const Image *guide) {
             }
         }
     }
-    // A single saturated channel can be estimated on a neutral highlight
-    // if both surviving channels agree after white balance. Do this before
-    // the color matrix so a clipped green site cannot tint the result pink.
-    const auto& neutral=s.camera.neutral;
-    const bool highlights=s.bayer&&s.camera.matrix&&!s.has_gains&&!s.inverse_radius2&&
-        !s.warp&&!s.rgb_gain.width&&s.curves[0].empty()&&
-        std::all_of(neutral.begin(),neutral.end(),[](double n){return n>=.05&&n<=8;});
-    auto recover=[&](Pixel& v){
-        if(!highlights||std::max({v[0],v[1],v[2]})<1.f)return;
-        const unsigned c=v[0]>=1?0:v[1]>=1?1:2,l=(c+1)%3,r=(c+2)%3;
-        if(v[l]>=.995f||v[r]>=.995f)return;
-        const double a=v[l]/neutral[l],b=v[r]/neutral[r];
-        const double estimate=.5*(a+b)*neutral[c];
-        if(estimate<=1)return;
-        const double weight=std::max(0.,1-25*std::abs(a-b)/(a+b));
-        v[c]=float(1+weight*std::min(estimate-1,.25));
-    };
+    const HighlightRecovery recover(s);
     rows(height,s.w,[&](unsigned begin,unsigned end){
         Lines lines(s);
         lines.levels=levels;lines.phases=phases;
@@ -1061,16 +1153,6 @@ Image render(const Sensor &s, const Image *guide) {
                 auto a=lines.line(y==s.top?y+1:y-1);
                 auto b=lines.line(y);
                 auto d=lines.line(y+1==s.bottom?y-1:y+1);
-                if(orientation==1){
-                    auto dst=first;
-                    for(unsigned i=0;i<s.w;++i,dst+=4){
-                        auto v=lines.bayer(s.x+i,y,a,b,d);
-                        recover(v);
-                        for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
-                        dst[3]=255;
-                    }
-                    continue;
-                }
                 // The chromatic site and its horizontal green neighbour
                 // always alternate, including odd active-area offsets.
                 const unsigned phase=((y-s.top)&1)*2+((s.x-s.left)&1);

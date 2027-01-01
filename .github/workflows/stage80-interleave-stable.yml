@@ -1,0 +1,61 @@
+# Compare both Windows architectures without waiting for an Apple worker.
+
+name: Stable Stage 80 alternate native timing workers per input
+on:
+  push:
+    branches: ['stage80-1.7.5']
+    paths: ['.github/workflows/stage80-interleave-stable.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" b2ae47063c21f4d533f329c675735dc38f2507c23ea78d77181777dfb132a79a
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage70_interleave.cpp baseline/tools/
+          for src in baseline .; do
+            printf '\nadd_executable(interleave tools/stage70_interleave.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark)\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Build both workers and alternate each decode
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            options=(-A "$RUNNER_ARCH" -T v143)
+            export CL=-MP3
+            bin=Release/interleave.exe
+            py=python
+          else
+            options=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+            bin=interleave
+            py=python3
+          fi
+          cmake -S baseline -B base "${options[@]}"
+          cmake -S . -B build "${options[@]}"
+          for dir in base build; do
+            cmake --build "$dir" --target interleave --config Release --parallel 3
+          done
+          "$py" tools/stage70_interleave.py "base/$bin" "build/$bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interleave-${{ matrix.os }}
+          path: interleave.json
+          if-no-files-found: error
