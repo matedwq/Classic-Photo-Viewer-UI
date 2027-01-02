@@ -1,4 +1,5 @@
 #include "raw_jpeg.hpp"
+#include "raw_parallel.hpp"
 #include <array>
 #include <bit>
 #include <cstring>
@@ -108,6 +109,45 @@ int predict(unsigned mode,int a,int b,int c){
     case 6:return b+((a-c)>>1);
     default:return (a+b)>>1;
     }
+}
+// A restart begins with independent per-component predictors. Locate
+// bounded entropy spans once, without treating a stuffed 0xff as a marker.
+// The decoder still checks the exact sample count and consumes each RST.
+std::vector<Bytes> restartSpans(Bytes data,unsigned count,ScanEnd end){
+    std::vector<Bytes> spans;
+    spans.reserve(count);
+    while(spans.size()<count){
+        auto rest=data;
+        for(;;){
+            check(!rest.empty());
+            auto found=static_cast<const std::uint8_t*>(std::memchr(rest.data(),255,rest.size()));
+            check(found&&found+1!=rest.data()+rest.size());
+            rest=rest.subspan(std::size_t(found-rest.data())+2);
+            if(found[1])break;
+        }
+        while(!rest.empty()&&data[data.size()-rest.size()-1]==255)rest=rest.subspan(1);
+        spans.push_back(data.first(data.size()-rest.size()));
+        data=rest;
+    }
+    check(end.standalone||data.size()<=end.padding);
+    return spans;
+}
+void rgbRow(Stream& bits,std::uint16_t* dst,const std::uint16_t* above,unsigned stride,
+            int center,bool average,bool legacy,const Table& red,const Table& green,const Table& blue){
+    const int mask=center*2-1;
+    int r=above?above[0]:center,g=above?above[1]:center,b=above?above[2]:center;
+    auto triplet=[&](unsigned i){
+        dst[i]=std::uint16_t(r=(r+red.diff(bits,legacy))&mask);
+        dst[i+1]=std::uint16_t(g=(g+green.diff(bits,legacy))&mask);
+        dst[i+2]=std::uint16_t(b=(b+blue.diff(bits,legacy))&mask);
+    };
+    triplet(0);
+    if(average&&above){
+        for(unsigned i=3;i<stride;i+=3){
+            r=(r+above[i])>>1;g=(g+above[i+1])>>1;b=(b+above[i+2])>>1;
+            triplet(i);
+        }
+    }else for(unsigned i=3;i<stride;i+=3)triplet(i);
 }
 }
 std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb,bool kodakPad,ScanEnd end){
@@ -237,6 +277,23 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             unsigned restarts=0,mcus=0,start=0;
             // Restart intervals in non-hierarchical lossless JPEG span whole rows.
             check(!interval||interval%width==0);
+            if(interval&&components==3&&(pred==1||pred==7)&&!reduceRgb&&
+               !decode_policy.serial&&!decode_policy.scalar&&samples.size()>=3000000&&interval/width<rows){
+                unsigned lines=interval/width,count=1+(rows-1)/lines;
+                auto spans=restartSpans(s.data,count,end);
+                raw::rows(count,std::min(lines,rows)*stride,[&](unsigned first,unsigned last){
+                    for(unsigned k=first;k<last;++k){
+                        Stream bits{spans[k]};
+                        auto dst=samples.data()+std::size_t(k)*lines*stride;
+                        for(unsigned j=0;j<std::min(lines,rows-k*lines);++j,dst+=stride)
+                            rgbRow(bits,dst,j?dst-stride:nullptr,stride,center,pred==7,legacy,
+                                   dc[table[0]],dc[table[1]],dc[table[2]]);
+                        check(bits.marker()==(k+1<count?0xd0+(k%8):0xd9)&&bits.data.empty());
+                    }
+                });
+                if(shift)for(auto& a:samples)a=std::uint16_t(a<<shift);
+                return samples;
+            }
             for(unsigned y=0;y<rows;++y){
                 if(interval&&mcus==interval){
                     check(s.marker()==0xd0+(restarts++%8));mcus=0;start=y;
@@ -260,19 +317,9 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                         }
                     }
                     mcus+=width;
-                }else if(pred==1&&components==3){
-                    // Linear RGB mobile strips. Each colour predictor is
-                    // independent, including the row after a restart.
-                    const auto& red=dc[table[0]];
-                    const auto& green=dc[table[1]];
-                    const auto& blue=dc[table[2]];
-                    int r=y==start?center:above[0],g=y==start?center:above[1],b=y==start?center:above[2];
-                    const int mask=center*2-1;
-                    for(unsigned i=0;i<stride;i+=3){
-                        row[i]=std::uint16_t(r=(r+red.diff(s,legacy))&mask);
-                        row[i+1]=std::uint16_t(g=(g+green.diff(s,legacy))&mask);
-                        row[i+2]=std::uint16_t(b=(b+blue.diff(s,legacy))&mask);
-                    }
+                }else if((pred==1||pred==7)&&components==3&&!decode_policy.scalar){
+                    rgbRow(s,row,y==start?nullptr:above,stride,center,pred==7,legacy,
+                           dc[table[0]],dc[table[1]],dc[table[2]]);
                     mcus+=width;
                 }else for(unsigned x=0;x<width;++x,++mcus){
                     for(unsigned c=0;c<components;++c){

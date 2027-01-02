@@ -2,6 +2,8 @@
 #include "heif_direct.hpp"
 #include "hevc_inverse_transform.hpp"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <stdexcept>
 
 namespace cpv {
@@ -29,12 +31,13 @@ struct Reader {
 struct Bits {
     Reader r;
     unsigned left{},current{},zeros{};
+    bool unescaped{};
     unsigned read(unsigned n=1){
         unsigned value=0;
         while(n--){
             if(!left){
                 current=r.get();
-                if(zeros==2){
+                if(!unescaped&&zeros==2){
                     check(current>=3);
                     if(current==3){
                         current=r.get();check(current<=3);zeros=0;
@@ -59,9 +62,14 @@ struct Bits {
 struct Parser {
     VvcStill info;
     unsigned layers{},length{},sid{},pid{},maxWidth{},maxHeight{};
-    bool sequence{},picture{},separate{},ptl{},cropped{},inter{};
+    bool sequence{},picture{},separate{},ptl{},inter{};
     unsigned ctu{};
-    Bits seq{},pic{},slice{};
+    Bits seq{},pic{},ph{},slice{};
+    unsigned left{},top{},right{},bottom{};
+    void window(Bits& b){
+        unsigned dx=info.chroma==1||info.chroma==2?2:1,dy=info.chroma==1?2:1;
+        left=b.ue()*dx;right=b.ue()*dx;top=b.ue()*dy;bottom=b.ue()*dy;
+    }
     void sps(Bits& b){
         check(!sequence&&!picture);
         sid=b.read(4);
@@ -86,8 +94,7 @@ struct Parser {
         if(b.read())b.read();
         maxWidth=b.ue();maxHeight=b.ue();
         check(maxWidth&&maxHeight&&maxWidth<=65535&&maxHeight<=65535);
-        cropped=b.read()!=0;
-        if(cropped)for(int i=0;i<4;++i)b.ue();
+        if(b.read())window(b);
         check(!b.read()&&b.ue()+8==info.depth); // no subpictures
         seq=b;sequence=true;
     }
@@ -98,12 +105,11 @@ struct Parser {
         info.width=b.ue();info.height=b.ue();
         check(info.width&&info.height&&info.width<=maxWidth&&info.height<=maxHeight);
         if(b.read()){
-            cropped=true;
-            unsigned x=(b.ue()+b.ue())*(info.chroma==1||info.chroma==2?2:1);
-            unsigned y=(b.ue()+b.ue())*(info.chroma==1?2:1);
-            check(x<info.width&&y<info.height);
-            info.width-=x;info.height-=y;
-        }
+            check(info.width!=maxWidth||info.height!=maxHeight);
+            window(b);
+        }else if(info.width!=maxWidth||info.height!=maxHeight)left=right=top=bottom=0;
+        check(left+right<info.width&&top+bottom<info.height);
+        info.width-=left+right;info.height-=top+bottom;
         pic=b;picture=true;
     }
     void header(Bits& b){
@@ -130,7 +136,7 @@ struct Parser {
         case 24:check(info.slices!=0);break;
         case 19:
             check(!info.slices&&!separate);
-            header(b);separate=true;break;
+            header(b);ph=b;separate=true;break;
         case 7:case 8:
             if(b.read()){
                 check(!separate&&!info.slices);header(b);

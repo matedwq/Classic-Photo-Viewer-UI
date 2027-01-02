@@ -187,8 +187,51 @@ struct Huffman {
             spans[i]=std::uint16_t(hit);
         }
     }
-    void consumeAc(Bits& b)const{
+    // On an eighth-scale sequential decode the AC magnitudes have no
+    // effect on the pixel. Reuse the unstuffed DC prefix for the first
+    // runs instead of advancing and rebuilding the bit window twice.
+    bool thumbnailBlock(Bits& b,const Huffman& dc,int& predictor)const{
         unsigned k=1;
+        if(!dc.fast.empty()&&b.c.data.size()-b.c.p>=8){
+            auto src=b.c.data.data()+b.c.p;
+            std::uint64_t word;
+            std::memcpy(&word,src,8);
+            if(!((~word-0x0101010101010101ull)&word&0x8080808080808080ull)){
+                auto bits=(std::uint64_t(b.value)<<56)|(std::byteswap(word)>>8);
+                unsigned left=56+b.left;
+                auto hit=dc.fast[(bits>>(left-10))&1023];
+                if(hit.bits){
+                    predictor+=hit.value;
+                    if(predictor< -2048||predictor>=2048)throw ScanDamage("JPEG DC predictor range");
+                    left-=hit.bits;
+                    bool eob=prefix(bits,left,k);
+                    unsigned used=7-left/8;
+                    if(used){b.c.p+=used;b.value=src[used-1];}
+                    b.left=left&7;
+                    if(!eob)consumeAc(b,k);
+                    return eob&&k==1;
+                }
+            }
+        }
+        bool eob;
+        predictor+=dc.difference(b,8,*this,eob);
+        if(predictor< -2048||predictor>=2048)throw ScanDamage("JPEG DC predictor range");
+        if(!eob)consumeAc(b,k);
+        return eob;
+    }
+    bool prefix(std::uint64_t bits,unsigned& left,unsigned& k)const{
+        do{
+            unsigned hit=spans[(bits>>(left-12))&4095];
+            const auto next=k+((hit&0x7fff)>>5);
+            // A dense block can finish without EOB. Leave its last
+            // code to the checked reader to avoid eating the next DC.
+            if(!hit||(hit&31)>left||next>=64)break;
+            left-=hit&31;k=next;
+            if(hit&0x8000)return true;
+        }while(left>=12);
+        return false;
+    }
+    void consumeAc(Bits& b,unsigned k)const{
         while(k<64){
             if(b.c.data.size()-b.c.p>=8){
                 auto* src=b.c.data.data()+b.c.p;
@@ -197,17 +240,7 @@ struct Huffman {
                 if(!((~word-0x0101010101010101ull)&word&0x8080808080808080ull)){
                     const auto bits=(std::uint64_t(b.value)<<56)|(std::byteswap(word)>>8);
                     unsigned left=56+b.left;
-                    bool end=false;
-                    do{
-                        unsigned hit=spans[(bits>>(left-12))&4095];
-                        const auto next=k+((hit&0x7fff)>>5);
-                        // At the end of a dense block the next bits may
-                        // already belong to DC of the following block.
-                        if(!hit||(hit&31)>left||next>=64)break;
-                        left-=hit&31;
-                        k=next;
-                        if(hit&0x8000){end=true;break;}
-                    }while(left>=12);
+                    bool end=prefix(bits,left,k);
                     const auto used=7-left/8;
                     if(used){b.c.p+=used;b.value=src[used-1];}
                     b.left=left&7;
@@ -697,11 +730,8 @@ struct Decoder {
     bool coefficients(Bits& b,Component& p,Block& block,bool direct){
 #ifndef CPV_JPEG_FORCE_SCALAR
         if(denominator==8&&direct&&!ac[p.ac].spans.empty()){
-            bool eob;
-            p.predictor+=dc[p.dc].difference(b,8,ac[p.ac],eob);
-            if(p.predictor< -2048||p.predictor>=2048)throw ScanDamage("JPEG DC predictor range");
+            bool eob=ac[p.ac].thumbnailBlock(b,dc[p.dc],p.predictor);
             block[0]=p.predictor*int(quant[p.q][0]);
-            if(!eob)ac[p.ac].consumeAc(b);
             return eob;
         }
 #endif

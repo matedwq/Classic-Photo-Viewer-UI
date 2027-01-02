@@ -110,7 +110,7 @@ Ifd directory(Reader r,unsigned p,unsigned& entries,bool pentax=false,unsigned b
         // ProRAW's optional profile gain table can occupy several MiB.
         // Its contents are never used to decode an in-camera JPEG.
         const auto at=length<=4?0u:table.get(off+8);
-        if(index&&tag==52525&&length>4){
+        if(index&&(tag==52525||tag==52544)&&length>4){
             require(at<=index->source.length&&length<=index->source.length-at);
             require(d.fields.emplace(tag,Field{{{},r.le},type,count}).second,"Duplicate DNG tag");
             continue;
@@ -574,6 +574,82 @@ float sensor_float(unsigned bits,unsigned depth){
     return bits>>(depth-1)?-v:v;
 }
 
+// Optional SDR rendering metadata. Keep the raw samples, profile and
+// embedded preview independent. Validate all dimensions before allocation.
+void mobileProfile(const Ifd& dir,const Ifd& root,raw::Sensor& s){
+    if(s.channels!=3||s.bayer||(!dir.has(52525)&&!dir.has(52544)&&!root.has(52544)))return;
+    const bool extended=dir.has(52544)||root.has(52544);
+    const auto& map=root.has(52544)?root.fields.at(52544):dir.fields.at(extended?52544:52525);
+    if(map.type!=7||map.r.data.empty())return;
+    // Some writers use the TIFF order for profile tables, others always
+    // use big endian. A nonzero dimension <=4096 has only one valid order.
+    Reader r{map.r.data,map.r.le};
+    if(r.get(0)>4096)r.le=!r.le;
+    auto real=[&](unsigned p){return std::bit_cast<float>(r.get(p));};
+    auto wide=[&](unsigned p){
+        U hi=r.get(p+(r.le?4:0)),lo=r.get(p+(r.le?0:4));
+        return std::bit_cast<double>((hi<<32)|lo);
+    };
+    raw::Sensor::Profile t;
+    t.height=r.get(0);t.width=r.get(4);t.levels=r.get(40);
+    require(t.height&&t.width&&t.levels&&t.height<=4096&&t.width<=4096&&t.levels<=65536);
+    const U count=U(t.height)*t.width*t.levels;
+    unsigned type=extended?r.get(64):3,head=extended?80:64;
+    unsigned bytes=type==0?1:type==3?4:2;
+    require(type<=3&&count<=16*Mi&&r.data.size()==head+count*bytes);
+    t.dy=wide(8);t.dx=wide(16);t.y0=wide(24);t.x0=wide(32);
+    require(t.dy>=1e-9&&t.dy<=16&&t.dx>=1e-9&&t.dx<=16&&std::abs(t.y0)<=16&&std::abs(t.x0)<=16);
+    for(unsigned j=0;j<5;++j){
+        t.weights[j]=real(44+4*j);
+        require(std::abs(t.weights[j])<=64);
+    }
+    if(extended)t.gamma=real(68);
+    require(t.gamma>=.25f&&t.gamma<=4);
+    float low=0,scale=0;
+    if(type<2){
+        low=real(72);float high=real(76);
+        require(low>=0&&low<=high&&high<=65536);
+        scale=(high-low)/(type?65535.f:255.f);
+    }
+    t.gains.resize(std::size_t(count));
+    for(unsigned i=0;i<count;++i){
+        auto bits=r.get(head+i*bytes,bytes);
+        float v=type<2?low+scale*bits:sensor_float(bits,8*bytes);
+        require(v>=0&&v<=65536);
+        t.gains[i]=v;
+    }
+    s.profile=std::move(t);
+    if(!root.has(50940)||root.has(52551))return;
+    // Build the natural cubic spline once. Interpolate its uniform knots
+    // when applying the profile, avoiding a binary search per channel.
+    const auto& f=root.fields.at(50940);
+    if(f.type!=11||f.n<4||f.n>8192||f.n%2)return;
+    struct Point {double x,y,m=0,v=0;};
+    std::vector<Point> a;
+    for(unsigned i=0;i<f.n;i+=2){
+        double x=std::bit_cast<float>(f.r.get(4*i)),y=std::bit_cast<float>(f.r.get(4*i+4));
+        if(!(x>=0&&x<=1&&y>=0&&y<=1)||(!a.empty()&&x-a.back().x<1e-8))return;
+        a.push_back({x,y});
+    }
+    if(a.front().x!=0||a.front().y!=0||a.back().x!=1||a.back().y!=1)return;
+    for(unsigned i=1;i+1<a.size();++i){
+        auto& b=a[i];auto& prev=a[i-1];auto& next=a[i+1];
+        double h=b.x-prev.x,k=next.x-b.x,p=2*(h+k)-h*prev.m;
+        b.m=k/p;
+        b.v=(6*((next.y-b.y)/k-(b.y-prev.y)/h)-h*prev.v)/p;
+    }
+    for(std::size_t i=a.size()-1;i>0;--i)a[i-1].v-=a[i-1].m*a[i].v;
+    auto& curve=s.profile.tone;
+    curve.resize(16385);
+    for(unsigned i=0,j=1;i<=16384;++i){
+        double x=i/16384.;
+        while(x>a[j].x)++j;
+        auto& l=a[j-1];auto& h=a[j];
+        double w=h.x-l.x,b=(x-l.x)/w,c=1-b;
+        curve[i]=float(std::clamp(c*l.y+b*h.y+w*w*((c*c*c-c)*l.v+(b*b*b-b)*h.v)/6,0.,1.));
+    }
+}
+
 // GoPro GPR, SMPTE ST 2073-1 elementary stream, Part 3 Bayer image.
 // Directory tags are big endian even when the containing DNG is little endian.
 namespace vc5 {
@@ -903,7 +979,7 @@ struct Layout {
         info.preview_width=w;info.preview_height=h;
         info.preview_orientation=orientation;
     }
-    explicit Layout(B b,IndexReads* index=nullptr):file{b,!b.empty()&&b[0]=='I'}{
+    explicit Layout(B b,IndexReads* index=nullptr,bool develop=false):file{b,!b.empty()&&b[0]=='I'}{
         const U length=index?index->source.length:b.size();
         require(length<=256*Mi&&(index||has_dng_signature(b)));
         unsigned root=file.get(4);
@@ -975,6 +1051,10 @@ struct Layout {
         separate=raw.one(284,1)==2;
         if(separate)require(raw.one(262)==34892&&raw.one(277)==3);
         sensor(raw,s,separate);camera(main,s.camera);
+        if(develop){
+            try{mobileProfile(raw,main,s);}
+            catch(const std::runtime_error&){s.profile={};} // optional profile only
+        }
         s.directional=s.bayer&&s.camera.matrix&&s.depth>=12;
         s.balance_edges=s.directional;
         if(!shift[0].empty()){
@@ -1361,11 +1441,11 @@ static raw::Sensor unpackLayout(Layout& layout){
     return std::move(s);
 }
 raw::Sensor raw::unpack_dng(B b){
-    Layout layout(b);
+    Layout layout(b,nullptr,true);
     return unpackLayout(layout);
 }
 Image reduced_dng(B b,unsigned edge){
-    Layout layout(b);
+    Layout layout(b,nullptr,true);
     auto &s=layout.s;
     // The shell never allocates four full exposures. If the camera
     // preview is unavailable, reduce the first native exposure only.

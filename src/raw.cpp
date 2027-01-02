@@ -148,6 +148,72 @@ std::uint8_t srgb(float value,const Transfer& lut=standard_curve()){
     return lut[unsigned(std::clamp(value,0.f,1.f)*16384+.5f)];
 }
 using Pixel=std::array<float,3>;
+// ProfileGainTableMap and ProfileGainTableMap2, DNG 1.7.1. Fold the
+// camera/Bradford transform into linear RIMM once. Spatial interpolation
+// and level interpolation commute, so each pixel reads just eight entries.
+struct ProfileRender {
+    const Sensor::Profile& p;
+    struct Tap {unsigned a,b;float t;};
+    std::vector<Tap> horizontal,vertical;
+    std::array<float,9> input{},output{};
+    std::unique_ptr<Transfer> fallback;
+    void meter(const Sensor& s,unsigned w,unsigned h);
+    ProfileRender(const Sensor& s,const Matrix& camera,unsigned w,unsigned h):p(s.profile){
+        if(!p.width)return;
+        constexpr Matrix rimmXYZ{.7976749,.1351917,.0313534,.2880402,.7118741,.0000857,0,0,.82521};
+        // Linear sRGB to D50 PCS, including chromatic adaptation.
+        constexpr Matrix srgbXYZ{.4360747,.3850649,.1430804,.2225045,.7168786,.0606169,.0139322,.0971045,.7141733};
+        auto convert=mul(inverse(rimmXYZ),srgbXYZ);
+        auto forward=mul(convert,camera),back=inverse(convert);
+        for(unsigned i=0;i<9;++i){input[i]=float(forward[i]);output[i]=float(back[i]);}
+        auto taps=[](unsigned count,unsigned extent,unsigned offset,unsigned active,
+                     double origin,double spacing,unsigned n,unsigned step){
+            std::vector<Tap> result(count);
+            for(unsigned i=0;i<count;++i){
+                double xy=((i+.5)*extent/count+offset)/active;
+                double index=std::clamp((xy-origin)/spacing,0.,double(n-1));
+                unsigned a=unsigned(index);
+                result[i]={a*step,std::min(a+1,n-1)*step,float(index-a)};
+            }
+            return result;
+        };
+        horizontal=taps(w,s.w,s.x-s.left,s.right-s.left,p.x0,p.dx,p.width,p.levels);
+        vertical=taps(h,s.h,s.y-s.top,s.bottom-s.top,p.y0,p.dy,p.height,p.width*p.levels);
+        if(p.tone.empty()&&s.camera.matrix&&s.camera.exposure>0)meter(s,w,h);
+    }
+    Pixel linear(unsigned x,unsigned y,const Pixel& v)const{
+        auto product=[](const auto& m,const Pixel& a,unsigned k){
+            return m[k]*a[0]+m[k+1]*a[1]+m[k+2]*a[2];
+        };
+        Pixel r{product(input,v,0),product(input,v,3),product(input,v,6)};
+        const auto& w=p.weights;
+        auto [lo,hi]=std::minmax({r[0],r[1],r[2]});
+        float z=std::clamp(product(w,r,0)+lo*w[3]+hi*w[4],0.f,1.f);
+        if(p.gamma!=1)z=std::pow(z,p.gamma);
+        z=std::min(z*p.levels,float(p.levels-1));
+        unsigned a=unsigned(z),b=std::min(a+1,p.levels-1);
+        auto mix=[](float l,float h,float t){return l+t*(h-l);};
+        auto at=[&](unsigned offset){return mix(p.gains[offset+a],p.gains[offset+b],z-a);};
+        auto u=horizontal[x],t=vertical[y];
+        auto row=[&](unsigned j){return mix(at(j+u.a),at(j+u.b),u.t);};
+        float gain=mix(row(t.a),row(t.b),t.t);
+        for(auto& channel:r){
+            channel*=gain;
+            if(!p.tone.empty()){
+                float pos=std::clamp(channel,0.f,1.f)*16384;
+                unsigned i=std::min(16383u,unsigned(pos));
+                channel=mix(p.tone[i],p.tone[i+1],pos-i);
+            }
+        }
+        return {product(output,r,0),product(output,r,3),product(output,r,6)};
+    }
+    void write(std::uint8_t* dst,unsigned x,unsigned y,const Pixel& v)const{
+        const auto rgb=linear(x,y,v);
+        const auto& transfer=fallback?*fallback:standard_curve();
+        for(unsigned i=0;i<3;++i)dst[2-i]=srgb(rgb[i],transfer);
+        dst[3]=255;
+    }
+};
 // Super CCD samples occupy alternate locations of a diagonal lattice.
 // Reconstruct on the native square pitch before applying the color matrix.
 struct Diamond {
@@ -564,6 +630,46 @@ void correct_rgb(const Sensor& s,double x,double y,Pixel& v,bool after){
         }
     }
 }
+// A linear camera profile can reserve highlight headroom and supply
+// a gain map but no SDR tone curve. Estimate diffuse white from sparse
+// sensor samples, never from the JPEG. Exclude isolated clipped highlights,
+// flat fields and near-black samples. Apply one bounded monotone curve to
+// all channels, preserving black and white and rolling off the highlights.
+void ProfileRender::meter(const Sensor& s,unsigned w,unsigned h){
+    if(s.channels!=3||s.bayer||s.warp||s.w<64||s.h<64||!w||!h)return;
+    Lines lines(s);
+    std::array<unsigned,1024> bins{};
+    constexpr unsigned n=64;
+    for(unsigned j=0;j<n;++j)for(unsigned i=0;i<n;++i){
+        auto at=[](unsigned k,unsigned size){return unsigned((2*k+1)*std::uint64_t(size)/(2*n));};
+        const unsigned x=s.x+at(i,s.w),y=s.y+at(j,s.h);
+        Pixel a{lines.level(x,y,0),lines.level(x,y,1),lines.level(x,y,2)};
+        if(s.rgb_gain.width||!s.colour.empty())
+            correct_rgb(s,x-s.left+.5,y-s.top+.5,a,false);
+        const auto v=linear(at(i,w),at(j,h),a);
+        const float peak=std::max({v[0],v[1],v[2]});
+        if(!std::isfinite(peak))return;
+        ++bins[unsigned(std::clamp(peak,0.f,1.f)*1023+.5f)];
+    }
+    auto quantile=[&](unsigned target){
+        unsigned count=0;
+        for(unsigned i=0;i<bins.size();++i)if((count+=bins[i])>=target)return i;
+        return 1023u;
+    };
+    // Put the 99th percentile near 75% linear white before compression.
+    // Cap the lift at three stops. The rational shoulder joins the linear
+    // segment with unit slope at the knee, mapping gain back to white.
+    const unsigned white=quantile(n*n*99/100);
+    if(white<32||white>=768||quantile(n*n/10)*2>=white)return;
+    const double gain=std::min(8.,768./white);
+    fallback=std::make_unique<Transfer>();
+    constexpr double knee=.6;
+    for(unsigned i=0;i<fallback->size();++i){
+        const double u=gain*i/16384.;
+        const double v=u<=knee?u:knee+(u-knee)/(1+(u-knee)*(1/(1-knee)-1/(gain-knee)));
+        (*fallback)[i]=srgb(float(v));
+    }
+}
 void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Image& out){
     const double sx=double(s.w)/w,sy=double(s.h)/h;
     const double ox=s.x-s.left,oy=s.y-s.top,aw=s.right-s.left,ah=s.bottom-s.top;
@@ -571,6 +677,7 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
     const double rx=std::max(cx,aw-cx),ry=std::max(cy,ah-cy);
     const double radius=std::sqrt(rx*rx+ry*ry);
     const auto matrix=display(s.camera);
+    const ProfileRender profile(s,matrix,w,h);
     if((s.rgb_gain.width&&!s.gain_after_warp)||s.warp_position||(!s.warp&&!s.colour.empty())){
         rows(h,w,[&](unsigned start,unsigned end){
             for(unsigned y=start;y<end;++y)for(unsigned x=0;x<w;++x)
@@ -610,6 +717,7 @@ void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Im
             unsigned u=(o==2||o==3||o==7||o==8)?w-1-i:i,t=(o==3||o==4||o==6||o==7)?h-1-j:j;
             if(o>=5)std::swap(u,t);
             auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+            if(s.profile.width){profile.write(dst,i,j,v);continue;}
             for(unsigned c=0;c<3;++c)
                 dst[2-c]=srgb(float(matrix[3*c]*v[0]+matrix[3*c+1]*v[1]+matrix[3*c+2]*v[2]));
             dst[3]=255;
@@ -679,6 +787,7 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
     // image. Point operations can finish the sample in the current row.
     if(s.warp)linear.resize(std::size_t(w)*h);
     const double sx=double(s.w)/w,sy=double(s.h)/h;
+    const ProfileRender profile(s,transform,w,h);
     // Use identical per-site rounding for repeated levels in calibrated Bayer data.
     std::vector<float> levels;
     if(s.floating.empty()&&s.bayer&&!s.spatial()&&s.black.size()==1&&s.delta_h.empty()&&s.delta_v.empty()&&
@@ -750,7 +859,10 @@ Image render_dng_thumbnail(const Sensor& s,unsigned edge,unsigned rows_out){
                 unsigned v=(o==3||o==4||o==6||o==7)?h-1-j:j;
                 if(o>=5)std::swap(u,v);
                 auto dst=out.pixels.data()+4*(std::size_t(v)*out.width+u);
-                if(corrected){
+                if(s.profile.width){
+                    if(!corrected)sample={float(sum[0]),float(sum[1]),float(sum[2])};
+                    profile.write(dst,i,j,sample);
+                }else if(corrected){
                     for(unsigned c=0;c<3;++c)
                         dst[2-c]=srgb(float(transform[3*c]*sample[0]+transform[3*c+1]*sample[1]+transform[3*c+2]*sample[2]));
                 }else{
@@ -1057,6 +1169,7 @@ Image render(const Sensor &s, const Image *guide) {
     // D1X photosites are twice as tall as they are wide. Interpolate
     // the intermediate scanline in linear light, before the sRGB transfer.
     const unsigned height=s.half_pitch_x?2*s.h:s.h;
+    const ProfileRender profile(s,transform,s.w,height);
     Image out{s.w,height,{}};
     if(s.orientation>=5)std::swap(out.width,out.height);
     out.pixels.resize(std::size_t(s.w)*height*4);
@@ -1285,6 +1398,7 @@ Image render(const Sensor &s, const Image *guide) {
                     unsigned u=(o==2||o==3||o==7||o==8)?s.w-1-i:i,t=(o==3||o==4||o==6||o==7)?height-1-j:j;
                     if(o>=5)std::swap(u,t);
                     auto dst=out.pixels.data()+4*(std::size_t(t)*out.width+u);
+                    if(s.profile.width){profile.write(dst,i,j,v);continue;}
                     for(unsigned c=0;c<3;++c)
                         dst[2-c]=srgb(float(transform[3*c]*v[0]+transform[3*c+1]*v[1]+transform[3*c+2]*v[2]));
                     dst[3]=255;
@@ -1299,6 +1413,7 @@ Image render(const Sensor &s, const Image *guide) {
                 unsigned t=(o==3||o==4||o==6||o==7)?height-1-j:j;
                 if(o>=5)std::swap(u,t);
                 auto p=out.pixels.data()+(std::size_t(t)*out.width+u)*4;
+                if(s.profile.width){profile.write(p,i,j,v);continue;}
                 for(unsigned k=0;k<3;++k)p[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],curve);
                 p[3]=255;
             }
