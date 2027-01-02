@@ -1,0 +1,67 @@
+name: Stage 90 VVC full-resolution and thumbnail portability
+on:
+  push:
+    branches: ['stage90-1.8.5']
+    paths: ['.github/workflows/stage90-vvc.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - name: Build the VVC probe from the release sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          echo 'add_executable(vvc_portability tools/stage90_vvc_portability.cpp)' >> CMakeLists.txt
+          echo 'target_link_libraries(vvc_portability PRIVATE cpv_thumbnail_core cpv_install_common)' >> CMakeLists.txt
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cmake -S . -B out -A ${{ matrix.arch }} -T v143
+          else
+            cmake -S . -B out -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          fi
+          cmake --build out --target vvc_portability --config Release --parallel 4
+      - name: Compare all 508 native and scalar images and five thumbnail sizes
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' -fsSL --retry 3 --max-filesize 666 -o vvc32.heif https://raw.githubusercontent.com/strukturag/libheif/12a259a5882dd99d45ec5fc77e296a3b620d1e2e/fuzzing/data/corpus/vvc32.heif
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            sha=sha256sum
+            exe=out/Release/vvc_portability.exe
+          else
+            sha="shasum -a 256"
+            exe=out/vvc_portability
+          fi
+          echo '4eacc2bb40fc837834dedd923c1fd45cdc98ea4e3ba91ea2edb0c310063a0349  vvc32.heif' | $sha -c -
+          "$exe" tests/stage90-vvc.hex vvc32.heif > vvc.csv
+          tr -d '\r' < vvc.csv > result.csv
+          tr -d '\r' < docs/stage90-vvc-display.csv > expected.csv
+          diff -q expected.csv result.csv
+          git rev-parse HEAD > revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vvc-${{ matrix.os }}
+          path: |
+            result.csv
+            revision.txt
+          if-no-files-found: error
