@@ -699,10 +699,12 @@ static Scene mng(B b, bool single) {
 } // namespace cpv::scene
 #include "mj2.inc"
 #include "photo_views.inc"
+#include "rive.inc"
 namespace cpv {
 bool scene_signature(SceneBytes b) noexcept {
     if (b.size() < 8)
         return false;
+    if(scene::text(b).starts_with("RIVE"))return true;
     if(scene::Cgm::signature(b)||scene::le(b,0,3)==0x15672||scene::iff_anim(b)||scene::flic_signature(b))return true;
     if(collection_signature(b)||science::signature(b)||docs::signature(b)||scene::motion(b)||layers::signature(b))return true;
     auto v = scene::text(b);
@@ -724,6 +726,7 @@ bool scene_signature(SceneBytes b) noexcept {
 Scene parse_scene(SceneBytes b) {
     using namespace scene;
     require(scene_signature(b) && science::within_viewer_limit(b));
+    if(text(b).starts_with("RIVE"))return rive::parse(b);
     if(Cgm::signature(b))return Cgm{b}.parse();
     if(iff_anim(b))return retro<Amiga>(b,"IFF ANIM");
     if(flic_signature(b))return retro<Flic>(b,b[4]==17?"FLI":"FLC");
@@ -847,7 +850,7 @@ void ScenePlayback::open_first_page() {
 Image Scene::poster(unsigned edge) const {
     unsigned first{};
     Image im=first_readable(*this,first,[&](unsigned i){return draw(i,edge);});
-    if (!edge || frames < 2 || (info.format != "Aseprite" && info.format != "TGS" && info.format != "Lottie" && info.format != "SVGA" && info.format != "dotLottie"))
+    if (!edge || frames < 2 || (info.format != "Aseprite" && info.format != "TGS" && info.format != "Lottie" && info.format != "SVGA" && info.format != "dotLottie" && info.format != "Rive"))
         return im;
     auto visible = [](const Image &image) {
         for (size_t i = 3; i < image.pixels.size(); i += 4)

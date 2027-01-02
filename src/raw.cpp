@@ -207,6 +207,70 @@ struct ProfileRender {
         }
         return {product(output,r,0),product(output,r,3),product(output,r,6)};
     }
+    // Integer linear DNGs have at most 65536 input codes per plane.
+    // Work on consecutive columns while the two gain rows are in cache.
+    // Keep the scalar order of both trilinear and curve interpolation.
+    template<bool tone> void scan(const std::uint16_t* source,const std::vector<float>* channels,
+                                  unsigned y,unsigned width,std::uint8_t* dst,std::ptrdiff_t step)const{
+        auto [ta,tb,t]=vertical[y];
+        auto top=p.gains.data()+ta;
+        auto bottom=p.gains.data()+tb;
+        const auto& transfer=fallback?*fallback:standard_curve();
+        const auto& w=p.weights;
+        auto mix=[](float l,float h,float f){return l+f*(h-l);};
+        const float maxIndex=float(p.levels-1);
+        constexpr unsigned n=32;
+        unsigned x=0;
+        for(;x+n<=width;x+=n){
+            alignas(64) float r[n],g[n],b[n],z[n],gain[n];
+            for(unsigned k=0;k<n;++k){
+                const auto* q=source+3*(x+k);
+                r[k]=channels[0][q[0]];g[k]=channels[1][q[1]];b[k]=channels[2][q[2]];
+            }
+            for(unsigned k=0;k<n;++k){
+                float cr=r[k],cg=g[k],cb=b[k];
+                r[k]=input[0]*cr+input[1]*cg+input[2]*cb;
+                g[k]=input[3]*cr+input[4]*cg+input[5]*cb;
+                b[k]=input[6]*cr+input[7]*cg+input[8]*cb;
+                float hi=std::max(std::max(r[k],g[k]),b[k]);
+                float v=w[0]*r[k]+w[1]*g[k]+w[2]*b[k]+hi*w[4];
+                z[k]=std::min(std::clamp(v,0.f,1.f)*p.levels,maxIndex);
+            }
+            for(unsigned k=0;k<n;++k){
+                auto u=horizontal[x+k];
+                unsigned a=unsigned(z[k]),next=std::min(a+1,p.levels-1);
+                auto at=[&](const float* q){return mix(q[a],q[next],z[k]-a);};
+                auto row=[&](const float* q){return mix(at(q+u.a),at(q+u.b),u.t);};
+                gain[k]=mix(row(top),row(bottom),t);
+            }
+            auto apply=[&](float* plane){
+                for(unsigned k=0;k<n;++k){
+                    float v=plane[k]*gain[k];
+                    if constexpr(tone){
+                        float pos=std::clamp(v,0.f,1.f)*16384;
+                        auto a=std::min(16383u,unsigned(pos));
+                        v=mix(p.tone[a],p.tone[a+1],pos-a);
+                    }
+                    plane[k]=v;
+                }
+            };
+            apply(r);apply(g);apply(b);
+            for(unsigned k=0;k<n;++k){
+                float a=r[k],c=g[k],d=b[k];
+                r[k]=output[0]*a+output[1]*c+output[2]*d;
+                g[k]=output[3]*a+output[4]*c+output[5]*d;
+                b[k]=output[6]*a+output[7]*c+output[8]*d;
+            }
+            for(unsigned k=0;k<n;++k){
+                auto q=dst+step*(x+k);
+                q[0]=srgb(b[k],transfer);q[1]=srgb(g[k],transfer);q[2]=srgb(r[k],transfer);q[3]=255;
+            }
+        }
+        for(;x<width;++x){
+            auto q=source+x*3;
+            write(dst+step*x,x,y,{channels[0][q[0]],channels[1][q[1]],channels[2][q[2]]});
+        }
+    }
     void write(std::uint8_t* dst,unsigned x,unsigned y,const Pixel& v)const{
         const auto rgb=linear(x,y,v);
         const auto& transfer=fallback?*fallback:standard_curve();
@@ -1251,6 +1315,14 @@ Image render(const Sensor &s, const Image *guide) {
                 for(unsigned k=0;k<3;++k)dst[2-k]=srgb(m[k*3]*v[0]+m[k*3+1]*v[1]+m[k*3+2]*v[2],*channel[k]);
                 dst[3]=255;
             };
+            if(!decode_policy.scalar&&!channels[0].empty()&&s.profile.width&&s.profile.gamma==1&&
+               s.profile.weights[3]==0&&s.channels==3&&!s.warp&&!s.inverse_radius2&&!s.rgb_gain.width&&
+               s.colour.empty()&&!s.half_pitch_x){
+                auto q=s.samples.data()+(std::size_t(y)*s.width+s.x)*3;
+                if(s.profile.tone.empty())profile.scan<false>(q,channels.data(),j,s.w,first,step);
+                else profile.scan<true>(q,channels.data(),j,s.w,first,step);
+                continue;
+            }
             if (s.stacked_rgb) {
                 const auto pixels = s.samples.data();
                 float black[3],scale[3];

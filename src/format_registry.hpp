@@ -12,7 +12,7 @@ struct RegisteredFormat {
     std::wstring_view description;
     bool thumbnail_eligible;
 };
-inline constexpr std::array<RegisteredFormat,259> registered_formats{{
+inline constexpr std::array<RegisteredFormat,260> registered_formats{{
     {L".bmp",L"image/bmp",L"Bitmap image",true},
     {L".jpg",L"image/jpeg",L"JPEG image",true},
     {L".jpeg",L"image/jpeg",L"JPEG image",true},
@@ -272,6 +272,7 @@ inline constexpr std::array<RegisteredFormat,259> registered_formats{{
     {L".pgf",L"image/x-pgf",L"Progressive Graphics File",true},
     {L".avci",L"image/avci",L"AVC image",true},
     {L".avcs",L"image/avcs",L"AVC image sequence",true},
+    {L".riv",L"application/x-rive",L"Rive animation",true},
 }};
 // Read the ASCII suffix directly from either platform's native filename.
 template<class Char>

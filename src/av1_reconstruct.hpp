@@ -9,6 +9,7 @@ void av1_reconstruct_samples(unsigned depth,std::span<const std::uint16_t> pred,
 // Tile-private, pre-loop-filter raster. Absolute plane coordinates, padded
 // storage, 4x4 readiness. No external pixel source or production dispatch.
 class Av1TileReconstruction {
+    friend class Av1PrefilterAssembler;
     struct Plane {
         unsigned w{},h{},x0{},y0{},x1{},y1{};
         std::vector<std::uint16_t> pixels;

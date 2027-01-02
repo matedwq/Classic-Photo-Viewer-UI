@@ -57,7 +57,11 @@ struct Bits {
     }
     int se(){int v=int(ue());return v%2?(v+1)/2:-v/2;}
     void align(){check(!read(left));}
-    void stop(){check(read());align();check(r.data.empty());}
+    void stop(bool padded=false){
+        check(read());align();
+        if(padded)while(!r.data.empty())check(!r.get());
+        check(r.data.empty());
+    }
 };
 struct Parser {
     VvcStill info;
@@ -65,6 +69,7 @@ struct Parser {
     bool sequence{},picture{},separate{},ptl{},inter{};
     unsigned ctu{};
     Bits seq{},pic{},ph{},slice{};
+    std::optional<Bits> aps[8];
     unsigned left{},top{},right{},bottom{};
     void window(Bits& b){
         unsigned dx=info.chroma==1||info.chroma==2?2:1,dy=info.chroma==1?2:1;
@@ -124,15 +129,23 @@ struct Parser {
         check(nal.size()>2&&!nal[0]&&(nal[1]&7)==1);
         const unsigned type=nal[1]>>3;
         Bits b{{nal.subspan(2)}};
+        if(type==17){
+            check((!declared||declared==type)&&!info.slices);
+            if(!b.read(3)){
+                unsigned id=b.read(5);check(id<8&&!aps[id]);
+                aps[id]=b;
+            }
+            return;
+        }
         if(declared){
             check(type==declared);
             if(type==15)sps(b);
             else if(type==16)pps(b);
-            else check(type==17||type==23);
+            else check(type==23);
             return;
         }
         switch(type){
-        case 17:case 20:case 23:check(!info.slices);break;
+        case 20:case 23:check(!info.slices);break;
         case 24:check(info.slices!=0);break;
         case 19:
             check(!info.slices&&!separate);
@@ -223,7 +236,9 @@ Image decode_vvic(Bytes b,std::uint64_t limit,unsigned workers){
     auto spec=parse(b,h.graph);
     if(props.pixel_info){
         const auto& d=props.pixel_info->depths;
-        check(d.size()==(spec.info.chroma?3u:1u)&&
+        // Some writers describe a single shared bit depth for all planes.
+        // SPS and vvcC have already agreed on chroma and precision.
+        check((d.size()==1||(spec.info.chroma&&d.size()==3))&&
               std::ranges::all_of(d,[&](unsigned n){return n==spec.info.depth;}));
     }
     auto samples=reconstruct(spec,limit);

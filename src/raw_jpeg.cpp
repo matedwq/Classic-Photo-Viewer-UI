@@ -2,6 +2,7 @@
 #include "raw_parallel.hpp"
 #include <array>
 #include <bit>
+#include <memory>
 #include <cstring>
 #include <stdexcept>
 
@@ -99,6 +100,42 @@ struct Table {
         return v<(1<<(n-1))?v+1-(1<<n):v;
     }
 };
+// Fuse a complete short DC word (prefix, amplitude and sign). Longer
+// words and marker-adjacent tails still use the checked scalar reader.
+struct Differences {
+    std::uint16_t entries[4096];
+    explicit Differences(const Table& h){
+        for(unsigned i=0;i<4096;++i){
+            unsigned prefix=h.quick[i>>3],length=prefix>>8,n=prefix&255;
+            unsigned total=length+n;
+            if(!prefix||total>12){entries[i]=0;continue;}
+            unsigned amplitude=(i>>(12-total))&((1u<<n)-1);
+            if(n&&amplitude<(1u<<(n-1)))amplitude+=1-(1u<<n);
+            entries[i]=std::uint16_t((total<<12)|(amplitude&4095));
+        }
+    }
+    int get(Stream& bits,const Table& h,bool legacy)const{
+        if(bits.left<12&&bits.data.size()>=4){
+            std::uint32_t v;
+            std::memcpy(&v,bits.data.data(),4);
+            // A stuffed FF or scan terminator requires byte-wise input.
+            if(!((~v-0x01010101u)&v&0x80808080u)){
+                if constexpr(std::endian::native==std::endian::little)v=std::byteswap(v);
+                bits.cache=bits.cache<<32|v;
+                bits.left+=32;
+                bits.data=bits.data.subspan(4);
+            }
+        }
+        if(bits.left>=12){
+            unsigned hit=entries[(bits.cache>>(bits.left-12))&4095];
+            if(hit){
+                bits.left-=hit>>12;
+                return int((hit&4095)^2048)-2048;
+            }
+        }
+        return h.diff(bits,legacy);
+    }
+};
 int predict(unsigned mode,int a,int b,int c){
     switch(mode){
     case 1:return a;
@@ -133,13 +170,14 @@ std::vector<Bytes> restartSpans(Bytes data,unsigned count,ScanEnd end){
     return spans;
 }
 void rgbRow(Stream& bits,std::uint16_t* dst,const std::uint16_t* above,unsigned stride,
-            int center,bool average,bool legacy,const Table& red,const Table& green,const Table& blue){
+            int center,bool average,bool legacy,const Table& red,const Table& green,const Table& blue,
+            const Differences& dr,const Differences& dg,const Differences& db){
     const int mask=center*2-1;
     int r=above?above[0]:center,g=above?above[1]:center,b=above?above[2]:center;
     auto triplet=[&](unsigned i){
-        dst[i]=std::uint16_t(r=(r+red.diff(bits,legacy))&mask);
-        dst[i+1]=std::uint16_t(g=(g+green.diff(bits,legacy))&mask);
-        dst[i+2]=std::uint16_t(b=(b+blue.diff(bits,legacy))&mask);
+        dst[i]=std::uint16_t(r=(r+dr.get(bits,red,legacy))&mask);
+        dst[i+1]=std::uint16_t(g=(g+dg.get(bits,green,legacy))&mask);
+        dst[i+2]=std::uint16_t(b=(b+db.get(bits,blue,legacy))&mask);
     };
     triplet(0);
     if(average&&above){
@@ -277,7 +315,14 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
             unsigned restarts=0,mcus=0,start=0;
             // Restart intervals in non-hierarchical lossless JPEG span whole rows.
             check(!interval||interval%width==0);
-            if(interval&&components==3&&(pred==1||pred==7)&&!reduceRgb&&
+            std::unique_ptr<Differences> fast[4];
+            if(stride*std::uint64_t(rows)>=32768&&!decode_policy.scalar&&((components==2&&pred==1)||(components==3&&(pred==1||pred==7)))){
+                for(unsigned k=0;k<components;++k){
+                    unsigned t=table[k];
+                    if(!fast[t])fast[t]=std::make_unique<Differences>(dc[t]);
+                }
+            }
+            if(interval&&components==3&&fast[table[0]]&&!reduceRgb&&
                !decode_policy.serial&&!decode_policy.scalar&&samples.size()>=3000000&&interval/width<rows){
                 unsigned lines=interval/width,count=1+(rows-1)/lines;
                 auto spans=restartSpans(s.data,count,end);
@@ -287,7 +332,7 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                         auto dst=samples.data()+std::size_t(k)*lines*stride;
                         for(unsigned j=0;j<std::min(lines,rows-k*lines);++j,dst+=stride)
                             rgbRow(bits,dst,j?dst-stride:nullptr,stride,center,pred==7,legacy,
-                                   dc[table[0]],dc[table[1]],dc[table[2]]);
+                                   dc[table[0]],dc[table[1]],dc[table[2]],*fast[table[0]],*fast[table[1]],*fast[table[2]]);
                         check(bits.marker()==(k+1<count?0xd0+(k%8):0xd9)&&bits.data.empty());
                     }
                 });
@@ -317,9 +362,21 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                         }
                     }
                     mcus+=width;
-                }else if((pred==1||pred==7)&&components==3&&!decode_policy.scalar){
+                }else if(components==2&&pred==1&&fast[table[0]]){
+                    // Two interleaved predictor chains. The first pair in
+                    // each row comes from above, or from the restart centre.
+                    const auto& a=dc[table[0]];const auto& b=dc[table[1]];
+                    const auto& da=*fast[table[0]];const auto& db=*fast[table[1]];
+                    int left=y==start?center:above[0],right=y==start?center:above[1];
+                    for(unsigned i=0;i<stride;i+=2){
+                        left=(left+da.get(s,a,legacy))&(2*center-1);
+                        right=(right+db.get(s,b,legacy))&(2*center-1);
+                        row[i]=std::uint16_t(left);row[i+1]=std::uint16_t(right);
+                    }
+                    mcus+=width;
+                }else if(components==3&&fast[table[0]]){
                     rgbRow(s,row,y==start?nullptr:above,stride,center,pred==7,legacy,
-                           dc[table[0]],dc[table[1]],dc[table[2]]);
+                           dc[table[0]],dc[table[1]],dc[table[2]],*fast[table[0]],*fast[table[1]],*fast[table[2]]);
                     mcus+=width;
                 }else for(unsigned x=0;x<width;++x,++mcus){
                     for(unsigned c=0;c<components;++c){
