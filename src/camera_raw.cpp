@@ -1573,7 +1573,12 @@ void Layout::canon(Bytes b){
     std::vector<Bytes> media;
     while(top.next()){
         if(top.type=="moov"){require(moov.empty());moov=top.body;}
-        if(top.type=="mdat"&&!top.body.empty())media.push_back(top.body);
+        if(top.type=="mdat"&&!top.body.empty()){
+            media.push_back(top.body);
+            // Some exports append a text line ending outside the final
+            // media box. Keep all sample offsets bounded by mdat itself.
+            if(text(top.remaining)=="\n"||text(top.remaining)=="\r\n")break;
+        }
     }
     require(!moov.empty()&&!media.empty());
     Boxes box{moov,budget,{},{}};
@@ -2318,20 +2323,28 @@ raw::Sensor unpack_sony_arq(TiffInput in){
     s.samples.resize(3ull*a.width*a.height);
     constexpr unsigned batch=32;
     const auto stride=8*a.width;
-    buf.resize(batch*stride);
+    if(in.read)buf.resize(batch*stride);
     for(unsigned y=0;y<a.height;){
         const auto local=y%a.rows;
         auto n=std::min({batch,a.height-y,a.rows-local});
-        read(a.offsets[y/a.rows]+std::uint64_t(local)*stride,std::span(buf).first(stride*n));
+        const auto offset=a.offsets[y/a.rows]+std::uint64_t(local)*stride;
+        const std::uint8_t* p;
+        if(in.read){
+            read(offset,std::span(buf).first(stride*n));
+            p=buf.data();
+        }else p=part(in.memory,offset,stride*n).data();
         auto dst=s.samples.data()+3ull*y*a.width;
         y+=n;
-        auto p=buf.data();
+        // Validate all four 14-bit lanes together after the loop. Preserve
+        // the 15-bit green sum and permit vectorized interleaved loads.
+        unsigned high=0;
         for(unsigned i=0;i<n*a.width;++i,p+=8,dst+=3){
             auto word=[&](unsigned x){return unsigned(p[x])+(unsigned(p[x+1])<<8);};
             unsigned r=word(0),g=word(2),g2=word(4),b=word(6);
-            require((r|g|g2|b)<=16383);
+            high|=r|g|g2|b;
             dst[0]=std::uint16_t(r);dst[1]=std::uint16_t(g+g2);dst[2]=std::uint16_t(b);
         }
+        require(high<=16383);
     }
     return s;
 }
@@ -2480,8 +2493,13 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
             visit(root);
             auto subs=root.field(330);
             require(subs.count()<=32);
-            for(unsigned i=0;i<subs.count();++i)
-                if(subs.at(i)<header.size())visit(Ifd(f,subs.at(i),count));
+            for(unsigned i=0;i<subs.count();++i){
+                const auto pos=subs.at(i);
+                if(pos<header.size())visit(Ifd(f,pos,count));
+                else if(format=="NEF"&&pos<length&&length-pos>=6&&
+                        (!result.pending_directory||pos<result.pending_directory))
+                    result.pending_directory=pos;
+            }
             for(unsigned pos=format=="PEF"?root.next:0,k=0;pos&&pos<header.size()&&k<3;++k){
                 Ifd dir(f,pos,count);visit(dir);pos=dir.next;
             }

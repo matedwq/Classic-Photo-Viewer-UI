@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.2/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.2/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.2/ClassicPhotoViewer-1.8.2-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewer-1.8.3-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -72,7 +72,7 @@ TIFF support includes strips and tiles, legacy ZIP, planar YCbCr, selected SGILo
 
 AVCI still images and AVCS sequences support progressive 8-bit 4:2:0 pictures with square pixels, default scaling matrices and one or more ordered slices. The decoder reads CAVLC and CABAC, applies the display crop and honours supported colour information. AVCS can reconstruct preceding frames before a presentation edit. It supports subpixel motion and explicit luma and chroma weights with one active reference. High Profile CAVLC also supports 8×8 prediction and transforms. CABAC with 8×8 transforms, interlacing, B pictures, custom scaling lists and multiple active references remain unsupported.
 
-HEIF can resolve a chain of compatible single-reference HEVC pictures. Timed AVIF can retain the last displayed colour or opacity while processing hidden AV1 references. The diagnostic reader recognises a subset of VVC still-image headers in HEIF. VVC pixel decoding and thumbnails remain unsupported.
+HEIF can resolve a chain of compatible single-reference HEVC pictures. Timed AVIF can retain the last displayed colour or opacity while processing hidden AV1 references. VVC in HEIF supports a subset of single-layer IDR stills and thumbnails. It handles 8-bit and 10-bit monochrome or 4:2:0 samples, one tile and slice, square quadtree blocks, planar and DC prediction and DCT-II residuals. Inter prediction, dual trees, multi-type splits, matrix prediction and active in-loop filters remain unsupported.
 
 HEIC and AVIF grids can reuse a tile in several positions. Supported HEIC images with associated alpha are converted to straight colour. Layered AVIF with a crop or mismatched colour and alpha previews requires both channels at the final resolution. Eligible progressive JPEG XL images can show an early pass while the viewer renders the full-quality result.
 
@@ -98,7 +98,7 @@ The viewer develops supported camera files from the sensor data. It can show an 
 | Capture One Enhanced Image Package | `.eip` |
 | ARRI still frames and Casio QV | `.ari` `.cam` |
 
-Supported sensor layouts include the Canon EOS R1, Nikon ZR, Sony ZV-E1, Panasonic TZ99, Leica C-Lux, M11 and Q2 Monochrom, and Hasselblad 907X with the CFV II 50C back. Early Sony α7 IV and α7S III files with a placeholder model name require a matching internal camera ID, colour filter array and storage layout.
+Supported sensor layouts include the Canon EOS R1, Nikon ZR, Sony ZV-E1, Panasonic TZ99, Leica C-Lux, M11 and Q2 Monochrom, and Hasselblad 907X with the CFV II 50C back. The viewer can develop square 14-bit Nikon Z7 II NEFs, Leica D-Lux 7 RWLs, Hasselblad X1D-50c FFFs, Canon EOS R50 CR3s and DJI Mavic 3 Pro DNGs with sector-padded tiles. Early Sony α7 IV and α7S III files with a placeholder model name require a matching internal camera ID, colour filter array and storage layout.
 
 Small JPEG thumbnails can read several short Huffman codes at once and decode independent restart intervals in parallel. On macOS the viewer keeps a bounded list of nearby filenames and watches for changes while you navigate.
 
@@ -221,4 +221,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.2_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage87-1.8.2/docs/STAGE_87.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.3_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage88-1.8.3/docs/STAGE_88.md) · [License](LICENSE)

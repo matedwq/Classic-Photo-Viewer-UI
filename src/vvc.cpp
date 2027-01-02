@@ -1,5 +1,6 @@
 #include "vvc.hpp"
-#include "heif_properties.hpp"
+#include "heif_direct.hpp"
+#include "hevc_inverse_transform.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -7,7 +8,7 @@ namespace cpv {
 namespace {
 using Bytes=std::span<const std::uint8_t>;
 void check(bool ok){
-    if(!ok)throw std::runtime_error("Invalid or unsupported VVC image headers");
+    if(!ok)throw std::runtime_error("Invalid or unsupported VVC image");
 }
 struct Reader {
     Bytes data;
@@ -23,7 +24,7 @@ struct Reader {
         return v;
     }
 };
-// Only parameter sets and the prefix of an IDR slice are inspected.
+// Header inspection stops before entropy decoding.
 // De-escape on demand, without copying a potentially large slice payload.
 struct Bits {
     Reader r;
@@ -51,18 +52,24 @@ struct Bits {
         while(!read())check(++bits<=20);
         return ((1u<<bits)|read(bits))-1;
     }
+    int se(){int v=int(ue());return v%2?(v+1)/2:-v/2;}
     void align(){check(!read(left));}
+    void stop(){check(read());align();check(r.data.empty());}
 };
 struct Parser {
     VvcStill info;
     unsigned layers{},length{},sid{},pid{},maxWidth{},maxHeight{};
-    bool sequence{},picture{},separate{};
+    bool sequence{},picture{},separate{},ptl{},cropped{},inter{};
+    unsigned ctu{};
+    Bits seq{},pic{},slice{};
     void sps(Bits& b){
         check(!sequence&&!picture);
         sid=b.read(4);
         check(!b.read(4)); // no external video parameter set
-        check(b.read(3)+1==layers&&b.read(2)==info.chroma&&b.read(2)<3);
-        if(b.read()){
+        check(b.read(3)+1==layers&&b.read(2)==info.chroma);
+        ctu=5+b.read(2);check(ctu<=7);
+        ptl=b.read()!=0;
+        if(ptl){
             check(b.read(7)==info.profile);
             b.read();
             check(b.read(8)==info.level);
@@ -79,9 +86,10 @@ struct Parser {
         if(b.read())b.read();
         maxWidth=b.ue();maxHeight=b.ue();
         check(maxWidth&&maxHeight&&maxWidth<=65535&&maxHeight<=65535);
-        if(b.read())for(int i=0;i<4;++i)b.ue();
+        cropped=b.read()!=0;
+        if(cropped)for(int i=0;i<4;++i)b.ue();
         check(!b.read()&&b.ue()+8==info.depth); // no subpictures
-        sequence=true;
+        seq=b;sequence=true;
     }
     void pps(Bits& b){
         check(sequence&&!picture);
@@ -90,18 +98,20 @@ struct Parser {
         info.width=b.ue();info.height=b.ue();
         check(info.width&&info.height&&info.width<=maxWidth&&info.height<=maxHeight);
         if(b.read()){
+            cropped=true;
             unsigned x=(b.ue()+b.ue())*(info.chroma==1||info.chroma==2?2:1);
             unsigned y=(b.ue()+b.ue())*(info.chroma==1?2:1);
             check(x<info.width&&y<info.height);
             info.width-=x;info.height-=y;
         }
-        picture=true;
+        pic=b;picture=true;
     }
     void header(Bits& b){
         check(picture&&b.read());
         b.read();
         check(!b.read()); // IDR, not gradual decoder refresh
-        if(b.read())check(b.read());
+        inter=b.read()!=0;
+        if(inter)check(b.read());
         check(b.ue()==pid);
     }
     void unit(Bytes nal,unsigned declared=0){
@@ -125,7 +135,7 @@ struct Parser {
             if(b.read()){
                 check(!separate&&!info.slices);header(b);
             }else check(separate);
-            ++info.slices;break;
+            slice=b;++info.slices;break;
         default:check(false);
         }
     }
@@ -161,9 +171,7 @@ struct Parser {
         check(r.data.empty()&&picture&&maxWidth==w&&maxHeight==h);
     }
 };
-}
-VvcStill inspect_vvc_still(Bytes bytes){
-    auto g=parse_heif_properties(bytes);
+Parser parse(Bytes bytes,const HeifProperties& g){
     const auto* item=g.items.find(g.items.primary_id);
     check(item&&item->type==fourcc('v','v','c','1')&&item->located&&item->extents.size()==1);
     Parser p;
@@ -189,6 +197,31 @@ VvcStill inspect_vvc_still(Bytes bytes){
         p.unit(r.take(r.get(p.length)));
     }
     check(p.info.slices!=0);
-    return p.info;
+    return p;
+}
+#include "vvc_intra.inc"
+}
+VvcStill inspect_vvc_still(Bytes b){return parse(b,parse_heif_properties(b)).info;}
+HevcVisiblePicture decode_vvc_intra(Bytes b,std::uint64_t limit){
+    return reconstruct(parse(b,parse_heif_properties(b)),limit);
+}
+Image decode_vvic(Bytes b,std::uint64_t limit,unsigned workers){
+    auto h=parse_heif_for_display(b);
+    auto id=h.graph.items.primary_id;
+    auto props=select_heif_image_properties(h,id,false,false,true);
+    for(const auto& r:h.graph.references){
+        if((r.from==id&&(r.type==fourcc('p','r','e','m')||r.type==fourcc('d','i','m','g')))||
+           (r.type==fourcc('a','u','x','l')&&std::ranges::find(r.to,id)!=r.to.end()))
+            throw HeifUnsupported("Dependent VVC image");
+    }
+    auto spec=parse(b,h.graph);
+    if(props.pixel_info){
+        const auto& d=props.pixel_info->depths;
+        check(d.size()==(spec.info.chroma?3u:1u)&&
+              std::ranges::all_of(d,[&](unsigned n){return n==spec.info.depth;}));
+    }
+    auto samples=reconstruct(spec,limit);
+    auto color=resolve_heif_color(samples.vui,props.nclx);
+    return apply_heif_transforms(render_heif_srgb(samples,color,b,props.icc,workers),props);
 }
 }

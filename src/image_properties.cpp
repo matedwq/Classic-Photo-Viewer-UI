@@ -14,6 +14,7 @@
 #include "apng.hpp"
 #include "webp_container.hpp"
 #include "heif_alpha.hpp"
+#include "vvc.hpp"
 #include "avif_raster.hpp"
 #include "hevc_sps.hpp"
 #include "format_metadata.hpp"
@@ -254,6 +255,15 @@ void heif(ImageProperties& p,B b,unsigned dw,unsigned dh){
     auto h=parse_heif_for_display(b);
     auto id=h.graph.items.primary_id;auto item=h.graph.items.find(id);
     if(!item)return;
+    if(container.vvc_brand&&item->type==fourcc('v','v','c','1')){
+        const auto still=inspect_vvc_still(b);
+        p.add(F::format,"HEIF");p.add(F::codec,"VVC / H.266");basic(p,F::primary_item,id);
+        source(p,still.width,still.height,dw,dh);
+        p.add(F::bit_depth,std::to_string(still.depth)+" bits per sample");
+        if(still.chroma)p.add(F::chroma,still.chroma==1?"4:2:0":still.chroma==2?"4:2:2":"4:4:4");
+        else p.add(F::color_model,"Monochrome");
+        return;
+    }
     bool grid=item->type==fourcc('g','r','i','d');
     if(!grid&&item->type!=fourcc('h','v','c','1'))return;
     p.add(F::format,"HEIF / HEIC");basic(p,F::primary_item,id);

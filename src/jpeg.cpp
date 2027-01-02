@@ -1814,7 +1814,7 @@ struct Decoder {
                 denominator=1;ncomp=nc;
                 for(unsigned i=0;i<nc;++i)comp[i].id=p[6+3*i];
                 const bool rgb=nc==3&&rgbColor();
-                auto values=raw::lossless_jpeg(c.data,w*nc,h,bits,false,nc,false,0,false,false,false,!tiff);
+                auto values=raw::lossless_jpeg(c.data,w*nc,h,bits,false,nc,false,0,false,false,false,{.standalone=!tiff});
                 const unsigned maximum=(1u<<bits)-1;
                 const int centre=1<<(bits-1);
                 Image image{w,h,std::vector<Byte>(std::size_t(w)*h*4)};
