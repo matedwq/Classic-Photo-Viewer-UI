@@ -156,6 +156,8 @@ struct ProfileRender {
     struct Tap {unsigned a,b;float t;};
     std::vector<Tap> horizontal,vertical;
     std::array<float,9> input{},output{};
+    std::unique_ptr<Transfer> fallback;
+    void meter(const Sensor& s,unsigned w,unsigned h);
     ProfileRender(const Sensor& s,const Matrix& camera,unsigned w,unsigned h):p(s.profile){
         if(!p.width)return;
         constexpr Matrix rimmXYZ{.7976749,.1351917,.0313534,.2880402,.7118741,.0000857,0,0,.82521};
@@ -177,8 +179,9 @@ struct ProfileRender {
         };
         horizontal=taps(w,s.w,s.x-s.left,s.right-s.left,p.x0,p.dx,p.width,p.levels);
         vertical=taps(h,s.h,s.y-s.top,s.bottom-s.top,p.y0,p.dy,p.height,p.width*p.levels);
+        if(p.tone.empty()&&s.camera.matrix&&s.camera.exposure>0)meter(s,w,h);
     }
-    void write(std::uint8_t* dst,unsigned x,unsigned y,const Pixel& v)const{
+    Pixel linear(unsigned x,unsigned y,const Pixel& v)const{
         auto product=[](const auto& m,const Pixel& a,unsigned k){
             return m[k]*a[0]+m[k+1]*a[1]+m[k+2]*a[2];
         };
@@ -202,7 +205,12 @@ struct ProfileRender {
                 channel=mix(p.tone[i],p.tone[i+1],pos-i);
             }
         }
-        for(unsigned i=0;i<3;++i)dst[2-i]=srgb(product(output,r,3*i));
+        return {product(output,r,0),product(output,r,3),product(output,r,6)};
+    }
+    void write(std::uint8_t* dst,unsigned x,unsigned y,const Pixel& v)const{
+        const auto rgb=linear(x,y,v);
+        const auto& transfer=fallback?*fallback:standard_curve();
+        for(unsigned i=0;i<3;++i)dst[2-i]=srgb(rgb[i],transfer);
         dst[3]=255;
     }
 };
@@ -620,6 +628,46 @@ void correct_rgb(const Sensor& s,double x,double y,Pixel& v,bool after){
                 v[c]=std::clamp(a.scale?v[c]*d:v[c]+d,0.f,1.f);
             }
         }
+    }
+}
+// A linear camera profile can reserve highlight headroom and supply
+// a gain map but no SDR tone curve. Estimate diffuse white from sparse
+// sensor samples, never from the JPEG. Exclude isolated clipped highlights,
+// flat fields and near-black samples. Apply one bounded monotone curve to
+// all channels, preserving black and white and rolling off the highlights.
+void ProfileRender::meter(const Sensor& s,unsigned w,unsigned h){
+    if(s.channels!=3||s.bayer||s.warp||s.w<64||s.h<64||!w||!h)return;
+    Lines lines(s);
+    std::array<unsigned,1024> bins{};
+    constexpr unsigned n=64;
+    for(unsigned j=0;j<n;++j)for(unsigned i=0;i<n;++i){
+        auto at=[](unsigned k,unsigned size){return unsigned((2*k+1)*std::uint64_t(size)/(2*n));};
+        const unsigned x=s.x+at(i,s.w),y=s.y+at(j,s.h);
+        Pixel a{lines.level(x,y,0),lines.level(x,y,1),lines.level(x,y,2)};
+        if(s.rgb_gain.width||!s.colour.empty())
+            correct_rgb(s,x-s.left+.5,y-s.top+.5,a,false);
+        const auto v=linear(at(i,w),at(j,h),a);
+        const float peak=std::max({v[0],v[1],v[2]});
+        if(!std::isfinite(peak))return;
+        ++bins[unsigned(std::clamp(peak,0.f,1.f)*1023+.5f)];
+    }
+    auto quantile=[&](unsigned target){
+        unsigned count=0;
+        for(unsigned i=0;i<bins.size();++i)if((count+=bins[i])>=target)return i;
+        return 1023u;
+    };
+    // Put the 99th percentile near 75% linear white before compression.
+    // Cap the lift at three stops. The rational shoulder joins the linear
+    // segment with unit slope at the knee, mapping gain back to white.
+    const unsigned white=quantile(n*n*99/100);
+    if(white<32||white>=768||quantile(n*n/10)*2>=white)return;
+    const double gain=std::min(8.,768./white);
+    fallback=std::make_unique<Transfer>();
+    constexpr double knee=.6;
+    for(unsigned i=0;i<fallback->size();++i){
+        const double u=gain*i/16384.;
+        const double v=u<=knee?u:knee+(u-knee)/(1+(u-knee)*(1/(1-knee)-1/(gain-knee)));
+        (*fallback)[i]=srgb(float(v));
     }
 }
 void rectify(const Sensor& s,std::vector<Pixel>& linear,unsigned w,unsigned h,Image& out){

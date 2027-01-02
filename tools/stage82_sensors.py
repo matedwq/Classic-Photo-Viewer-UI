@@ -33,7 +33,12 @@ def check(row, path, old, new):
         assert pair[0].startswith('thumb ') and pair[1].startswith('viewer ')
     from stage89_colour import compare
     assert a[0].split()[-1] == b[0].split()[-1]
-    assert compare(item['sha'], a[1].split()[-1], b[1].split()[-1])
+    before_hash, after_hash = a[1].split()[-1], b[1].split()[-1]
+    assert compare(item['sha'], before_hash, after_hash), (item['id'], before_hash, after_hash)
+    if before_hash != after_hash:
+        scalar, _ = probe(new, path, '--scalar-view')
+        assert scalar[1].split()[-1] == after_hash
+        assert scalar[0].split()[-1] == b[0].split()[-1]
     before, after = a[0].split(), b[0].split()
     assert before[1] == after[1]
     if row['format'] in {'NEF', 'DNG'}:

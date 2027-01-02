@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stage 89 paired WebP and JPEG XL transforms · RAW and VVC
 on:
   push:

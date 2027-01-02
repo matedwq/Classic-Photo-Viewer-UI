@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stable Stage 89 public file replay with separate offline retries · RAW and VVC
 on:
   push:

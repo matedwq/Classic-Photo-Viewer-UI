@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stage 89 full image, five thumbnail sizes and first cycle · RAW and VVC
 on:
   push:

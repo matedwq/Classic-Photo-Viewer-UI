@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stage 89 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · RAW and VVC
 on:
   push:

@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stable Stage 89 macos-26 Apple qualification and performance tests · RAW and VVC
 on:
   push:

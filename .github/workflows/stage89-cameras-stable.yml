@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stage 89 camera sensor and preview comparisons · RAW and VVC
 on:
   push:

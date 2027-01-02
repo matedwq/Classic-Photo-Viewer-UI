@@ -581,10 +581,15 @@ void mobileProfile(const Ifd& dir,const Ifd& root,raw::Sensor& s){
     const bool extended=dir.has(52544)||root.has(52544);
     const auto& map=root.has(52544)?root.fields.at(52544):dir.fields.at(extended?52544:52525);
     if(map.type!=7||map.r.data.empty())return;
-    // DNG embedded parameter streams use network byte order.
-    Reader r{map.r.data,false};
+    // Some writers use the TIFF order for profile tables, others always
+    // use big endian. A nonzero dimension <=4096 has only one valid order.
+    Reader r{map.r.data,map.r.le};
+    if(r.get(0)>4096)r.le=!r.le;
     auto real=[&](unsigned p){return std::bit_cast<float>(r.get(p));};
-    auto wide=[&](unsigned p){return std::bit_cast<double>((U(r.get(p))<<32)|r.get(p+4));};
+    auto wide=[&](unsigned p){
+        U hi=r.get(p+(r.le?4:0)),lo=r.get(p+(r.le?0:4));
+        return std::bit_cast<double>((hi<<32)|lo);
+    };
     raw::Sensor::Profile t;
     t.height=r.get(0);t.width=r.get(4);t.levels=r.get(40);
     require(t.height&&t.width&&t.levels&&t.height<=4096&&t.width<=4096&&t.levels<=65536);

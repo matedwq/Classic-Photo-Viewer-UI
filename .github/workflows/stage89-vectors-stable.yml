@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stable Stage 89 SVG, Lottie and SVGA · explicit W3C style comparison · RAW and VVC
 on:
   push:

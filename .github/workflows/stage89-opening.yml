@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stable Stage 89 open 360 pinned public images with both native macOS readers · RAW and VVC
 on:
   push:

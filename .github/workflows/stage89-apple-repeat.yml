@@ -1,3 +1,4 @@
+# Qualify the final profile byte order and SDR rendering changes.
 name: Stable Stage 89 repeat CPV-2 on independent Apple workers · RAW and VVC
 on:
   push:

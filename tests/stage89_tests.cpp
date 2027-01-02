@@ -66,26 +66,27 @@ void pictures(){
 }
 
 // Linear RGB, tiled gain field, a neutral ramp and half-pixel sample positions.
-B linearDng(unsigned type,bool invalid=false){
+B linearDng(unsigned type,bool invalid=false,bool little=false){
     const unsigned w=48,h=32,num=12,bits=14+num*12,offset=bits+6;
     B data(offset);
     auto le=[&](unsigned at,unsigned n,unsigned bytes=4){
         while(bytes--){data[at++]=std::uint8_t(n);n>>=8;}
     };
-    auto be=[&](std::uint64_t value,unsigned size=4){
-        while(size--)data.push_back(std::uint8_t(value>>(8*size)));
+    auto parameter=[&](std::uint64_t value,unsigned size=4){
+        for(unsigned i=0;i<size;++i)
+            data.push_back(std::uint8_t(value>>(8*(little?i:size-1-i))));
     };
-    auto real=[&](float value){be(std::bit_cast<std::uint32_t>(value));};
-    for(unsigned v:{2u,2u})be(v);
-    for(auto v:{1.,1.,0.,0.})be(std::bit_cast<std::uint64_t>(v),8);
-    be(invalid?0xffffffffu:2);
+    auto real=[&](float value){parameter(std::bit_cast<std::uint32_t>(value));};
+    for(unsigned v:{2u,2u})parameter(v);
+    for(auto v:{1.,1.,0.,0.})parameter(std::bit_cast<std::uint64_t>(v),8);
+    parameter(invalid?0xffffffffu:2);
     for(float f:{.25f,.5f,.25f,0.f,0.f})real(f);
-    if(type!=4){be(type);real(1);real(1);real(2);}
+    if(type!=4){parameter(type);real(1);real(1);real(2);}
     for(int y=0;y<2;++y)for(int x=0;x<2;++x)for(int z=0;z<2;++z){
         int high=(x+y+z)&1;
-        if(type==0)be(high?255:0,1);
-        else if(type==1)be(high?65535:0,2);
-        else if(type==2)be(high?0x4000:0x3c00,2);
+        if(type==0)parameter(high?255:0,1);
+        else if(type==1)parameter(high?65535:0,2);
+        else if(type==2)parameter(high?0x4000:0x3c00,2);
         else real(high?2.f:1.f);
     }
     unsigned pixels=unsigned(data.size());
@@ -102,8 +103,8 @@ B linearDng(unsigned type,bool invalid=false){
     return data;
 }
 void mobile(){
-    for(unsigned type=0;type<=4;++type){
-        auto s=raw::unpack_dng(linearDng(type));
+    for(bool little:{false,true})for(unsigned type=0;type<=4;++type){
+        auto s=raw::unpack_dng(linearDng(type,false,little));
         check(s.profile.gains.size()==8);
         auto im=raw::render(s);
         check(raw::render_dng_thumbnail(s,48,32).pixels==im.pixels);
@@ -119,9 +120,34 @@ void mobile(){
             int expected=int(std::lround(255*(v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055)));
             for(unsigned c=0;c<3;++c)check(std::abs(im.pixels[4*(48*y+x)+c]-expected)<=1);
         }
-        auto bad=raw::unpack_dng(linearDng(type,true));
+        auto bad=raw::unpack_dng(linearDng(type,true,little));
         check(bad.profile.gains.empty()&&bad.samples==s.samples);
     }
+}
+void profileHeadroom(){
+    auto s=raw::unpack_dng(linearDng(4,false,true));
+    s.width=s.w=s.right=s.height=s.h=s.bottom=96;
+    s.samples.resize(96*96*3);
+    s.camera.matrix=true;
+    s.camera.exposure=1;
+    std::fill(s.profile.gains.begin(),s.profile.gains.end(),1.f);
+    for(unsigned j=0;j<96;++j)for(unsigned x=0;x<96;++x)
+        for(unsigned k=0;k<3;++k)s.samples[(96*j+x)*3+k]=x==95&&j==0?255:x/6;
+    const auto photo=raw::render(s);
+    check(photo.pixels==raw::render_dng_thumbnail(s,96,96).pixels);
+    for(unsigned k=0;k<3;++k){
+        check(!photo.pixels[k]&&photo.pixels[4*95+k]==255);
+        for(unsigned i=1;i<96;++i)check(photo.pixels[4*i+k]>=photo.pixels[4*(i-1)+k]);
+    }
+    // An explicit curve always wins, including an identity curve.
+    s.profile.tone.resize(16385);
+    for(unsigned i=0;i<=16384;++i)s.profile.tone[i]=float(i)/16384;
+    auto explicitCurve=raw::render(s);
+    check(photo.pixels[4*48+1]>explicitCurve.pixels[4*48+1]);
+    std::fill(s.samples.begin(),s.samples.end(),12);
+    auto uniform=raw::render(s);
+    s.profile.tone.clear();
+    check(uniform.pixels==raw::render(s).pixels);
 }
 void restart(){
     // A DC table with category zero, one code per component. Every
@@ -146,6 +172,6 @@ void restart(){
 }
 }
 int main()try{
-    pictures();mobile();restart();
+    pictures();mobile();profileHeadroom();restart();
     std::cout<<"VVC, linear RGB colour and independent JPEG intervals passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
