@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.8.7
 
-Native C++23 photo viewer by **matedwq**. [Download 1.8.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.8.7) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.8.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage91-1.8.7/docs/STAGE_91.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.8.7 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.8.7) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.8.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage92-1.8.7/docs/STAGE_92.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -50,7 +50,7 @@ The viewer can combine supported layers in Photoshop, MediBang Paint (.mdp), Kri
 
 The viewer can draw selected Affinity curves with solid strokes and clipping, Sketch Bézier paths, local symbols, gradients and single-style text. It can also render selected CorelDRAW curves and outlines. Linked effects may be missing from a reconstructed page. Text uses the viewer’s built-in glyphs and may differ from the original typeface. The viewer also supports selected Photoshop exposure and global hue, saturation and lightness adjustments, CLIP group blending, monochrome Procreate masks and multi-block Pixelmator bitmap layers.
 
-The viewer also reads X11 window dumps (.xwd) and GIMP projects compressed with gzip or bzip2. Photoshop and PSB support includes selected channel mixers, CMYK adjustments, duotone proofs, curves, masks and effects. Krita projects can use local SVG shapes with grouped clips and dense gradients, clones and solid generators. Procreate, Clip Studio Paint and original Pixelmator files support selected clipping stacks. Affinity and CorelDRAW can use selected shapes, fills and saved page previews. Sketch can render simple artboards and free pages with bitmaps, rounded rectangles, borders and ellipses. Single-file .pxd can use a saved preview or selected local vector layers. PaintTool SAI 2 supports selected unprotected DPCM paint layers, a stored composite and JSSF thumbnails. Original SAI 1 projects are unsupported. The viewer cannot reconstruct every adjustment, mask, blend mode or text effect.
+The viewer also reads X11 window dumps (.xwd) and GIMP projects compressed with gzip or bzip2. Photoshop and PSB support includes selected channel mixers, CMYK adjustments, master hue and saturation adjustments, duotone proofs, curves, masks and effects. Krita projects can use local SVG shapes with grouped clips and dense gradients, clones and solid generators. Procreate, Clip Studio Paint and original Pixelmator files support selected clipping stacks. Affinity supports selected curves with clipped children. CorelDRAW can show selected transformed paths and strokes as a partial preview. Sketch can render simple artboards and free pages with bitmaps, rounded rectangles, borders, ellipses, cubic paths and selected local symbols. Single-file .pxd can use a saved preview or selected local vector layers. PaintTool SAI 2 supports selected unprotected DPCM paint layers, a stored composite and JSSF thumbnails. Original SAI 1 projects are unsupported. The viewer cannot reconstruct every adjustment, mask, blend mode or text effect.
 
 ## Camera, image and drawing support
 
@@ -162,7 +162,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 91 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage91-1.8.7) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+The [stage 92 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage92-1.8.7) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 
