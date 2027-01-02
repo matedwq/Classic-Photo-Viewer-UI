@@ -31,7 +31,9 @@ def check(row, path, old, new):
     b, _ = probe(new, path, '--view')
     for pair in (a, b):
         assert pair[0].startswith('thumb ') and pair[1].startswith('viewer ')
-    assert all(x.split()[-1] == y.split()[-1] for x, y in zip(a, b))
+    from stage89_colour import compare
+    assert a[0].split()[-1] == b[0].split()[-1]
+    assert compare(item['sha'], a[1].split()[-1], b[1].split()[-1])
     before, after = a[0].split(), b[0].split()
     assert before[1] == after[1]
     if row['format'] in {'NEF', 'DNG'}:
@@ -42,7 +44,7 @@ def check(row, path, old, new):
     assert a[0].split()[4:] == b[0].split()[4:] and a[1].split()[1:3] == b[1].split()[1:3]
     expected = row['sensor_sha256_175'] or probe(old, path, '--samples')[1]
     assert digest == expected
-    return dict(item, verified=True, same=True, match=True, sensor=digest,
+    return dict(item, verified=True, same=a[1].split()[-1] == b[1].split()[-1], match=True, sensor=digest,
                 log=log[:2], old=a[:2], build=b[:2])
 
 

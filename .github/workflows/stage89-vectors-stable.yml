@@ -1,0 +1,46 @@
+name: Stable Stage 89 SVG, Lottie and SVGA · explicit W3C style comparison · RAW and VVC
+on:
+  push:
+    branches: ['stage89-1.8.4']
+    paths: ['.github/workflows/stage89-vectors-stable.yml','tools/stage59_vectors.py']
+permissions:
+  contents: read
+jobs:
+  vectors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - name: Build the native probes
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target cpv_thumbnail_core
+          for name in stage42_replay stage51_replay stage51_smil stage61_replay; do
+            g++ -O2 -DNDEBUG -std=c++23 -Isrc -Ibuild/generated "tools/$name.cpp" build/libcpv_thumbnail_core.a build/libcpv_codec.a -lpthread -o "build/$name"
+          done
+      - name: Verify local SVGA bitmaps, animation, seeks and nonblank thumbnails
+        if: matrix.part == 0
+        run: |
+          set -eo pipefail
+          python3 tools/stage61_samples.py build/stage61_replay --all | tee svga.txt
+      - name: Compare verified inputs against the frozen pixel and playback records
+        run: |
+          set -eo pipefail
+          python3 tools/stage59_vectors.py ${{ matrix.part }} | tee vector.txt
+          test "$(wc -l < vector.txt)" -eq $(( (1446 - ${{ matrix.part }}) / 4 ))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vectors-${{ matrix.part }}
+          path: |
+            vector.txt
+            svga.txt
+          if-no-files-found: error
+      - name: Require a local recheck for changed or unavailable inputs
+        run: '! grep -q " ERR " vector.txt'

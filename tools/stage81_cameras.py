@@ -37,7 +37,8 @@ def test(row, old, new):
             assert a['kind'] == row['before'] and b['kind'] == 'viewer', (a, b)
             assert a['poster'] == b['poster'] and a['route']==b['route'], (a, b)
             if a['kind'] == 'viewer':
-                assert a['size'] == b['size'] and a['display'] == b['display'], (a, b)
+                from stage89_colour import compare
+                assert a['size'] == b['size'] and compare(row['sha'], a['display'], b['display']), (a, b)
             if trials:
                 for prev, now in zip(trials[0], (a, b)):
                     assert all(now[k] == prev[k] for k in prev if k != 'us'), row['id']

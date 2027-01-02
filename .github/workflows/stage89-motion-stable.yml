@@ -1,0 +1,97 @@
+name: Stable Stage 89 real animation pairs, exact thumbnails and sparse regions · RAW and VVC
+on:
+  push:
+    branches: ['stage89-1.8.4']
+    paths: ['.github/workflows/stage89-motion-stable.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 105
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" f2096ebefe05f73d02c5394ec7950fa206fd094f9e3558c8454a3550d315050c
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage77_motion.cpp baseline/tools/
+          for src in baseline .; do
+            printf '\nadd_executable(real_motion tools/stage77_motion.cpp)\ntarget_link_libraries(real_motion PRIVATE cpv_benchmark)\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Compare 72 GIF, animated WebP and APNG files
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            options=(-A "$RUNNER_ARCH" -T v143)
+            export CL=-MP3
+            bin=Release/real_motion.exe
+            py=python
+          else
+            options=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+            bin=real_motion
+            py=python3
+          fi
+          cmake -S baseline -B base "${options[@]}"
+          cmake -S . -B build "${options[@]}"
+          for dir in base build; do
+            cmake --build "$dir" --target real_motion --config Release --parallel 3
+          done
+          "$py" tools/stage77_motion.py "base/$bin" "build/$bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-motion-${{ matrix.os }}
+          path: real-motion.json
+          if-no-files-found: error
+      - name: Compare all 41 former refusals, Apple PNGs and native TIFF crops
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py=python
+            loc=build/Release
+            export CL=-MP3
+          else
+            py=python3
+            loc=build
+          fi
+          for pair in stage77_raster:raster stage77_regions:regions stage48_playback:play stage42_replay:replay; do
+            printf '\nadd_executable(%s tools/%s.cpp)\ntarget_link_libraries(%s PRIVATE cpv_thumbnail_core)\n' "${pair#*:}" "${pair%:*}" "${pair#*:}" >> CMakeLists.txt
+          done
+          cmake -S . -B build
+          cmake --build build --target raster regions play replay --config Release --parallel 4
+          "$py" tools/stage77_focus.py "$loc/raster.exe" "$loc/regions.exe" > regions.txt
+          test "$(wc -l < regions.txt)" -eq 43
+      - name: Verify every frame and five sizes on this architecture
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            py=python
+            cp build/Release/{play,replay}.exe build/
+          else
+            py=python3
+          fi
+          "$py" tools/stage68_loops.py 0 1 > loops.txt
+          test "$(wc -l < loops.txt)" -eq 1864
+          ! grep -q ' ERR ' loops.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.os }}
+          path: |
+            regions.txt
+            loops.txt
+          if-no-files-found: error

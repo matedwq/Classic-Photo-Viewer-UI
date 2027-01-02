@@ -1,0 +1,71 @@
+name: Stage 89 camera sensor and preview comparisons · RAW and VVC
+on:
+  push:
+    branches: ['stage89-1.8.4']
+    paths: ['.github/workflows/stage89-cameras-stable.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  cameras:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - name: Build the same camera probe for both releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" f2096ebefe05f73d02c5394ec7950fa206fd094f9e3558c8454a3550d315050c
+          git -C old checkout --detach FETCH_HEAD
+          for tree in old .; do
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$tree" -B "$tree/out" -A ${{ matrix.arch }} -T v143
+            else
+              cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            fi
+            cmake --build "$tree/out" --target stage49_camera --config Release --parallel 4
+          done
+      - name: Check sensor words, viewer and five shell sizes against 1.8.3
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage81_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe > cameras.jsonl
+          else
+            python3 tools/stage81_cameras.py old/out/stage49_camera out/stage49_camera > cameras.jsonl
+          fi
+      - name: Verify five additional sensor modes and compare native thumbnails
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage89_cameras.py old/out/Release/stage49_camera.exe out/Release/stage49_camera.exe > stage89.jsonl
+          else
+            python3 tools/stage89_cameras.py old/out/stage49_camera out/stage49_camera > stage89.jsonl
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: camera-${{ matrix.os }}
+          path: |
+            cameras.jsonl
+            stage89.jsonl
+          if-no-files-found: error

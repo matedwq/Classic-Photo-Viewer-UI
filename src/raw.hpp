@@ -79,6 +79,15 @@ struct Sensor {
     std::array<std::array<double,6>,3> distortion{};
     double warp_x{},warp_y{};
     GainMap rgb_gain;
+    // DNG 1.6/1.7 profile tables are sampled in linear RIMM after
+    // camera calibration. These are distinct from OpcodeList gain maps.
+    struct Profile {
+        unsigned width{},height{},levels{};
+        double x0{},y0{},dx{},dy{};
+        std::array<float,5> weights{};
+        float gamma=1;
+        std::vector<float> gains,tone;
+    } profile;
     // DNG FixVignetteRadial, applied in linear light after demosaicing.
     std::array<double,5> radial{};
     double center_x{},center_y{},inverse_radius2{};
