@@ -7,9 +7,10 @@ struct AffinityShapes {
         auto offset=le(file,16);
         require(!le(file,20));
         B table=file.subspan(std::min<Size>(offset,file.size()));
-        require((match(table,"#FAT")||match(table,"#FT4")) && table.size()>=102 &&
+        require((match(table,"#FAT")||match(table,"#FT2")||match(table,"#FT4")) && table.size()>=102 &&
                 le(table,44)>=1 && le(table,44)<=256 &&
                 (match(table.subspan(95),"doc.dat")||
+                 (match(table,"#FT2")&&table.size()>=106&&word(table,97,true)==7&&match(table.subspan(99),"doc.dat"))||
                  (table.size()>=110&&word(table,101,true)==7&&match(table.subspan(103),"doc.dat"))) && !le(table,68) && !le(table,76) && !le(table,84));
         Size start=le(table,64),size=le(table,72),packed=le(table,80);
         require(start>=72 && size && size<=(8<<20) && packed>4 && packed<=(8<<20) && start+packed+4<=offset);
@@ -162,12 +163,22 @@ struct AffinityShapes {
         };
         // A local path stores each knot and its two handles as three
         // ordered records. Consume complete contours only. Unknown point
-        // layouts, open paths and stroked paths still require a saved proof.
+        // layouts and unknown brush definitions still require a saved proof.
         unsigned points=65536;
-        auto curve=[&](Str node){
+        auto curve=[&](Str node,std::string& stroke){
             auto style=find(node,"ytSL");
             auto line=find(node.substr(style),",ataD")+style;
-            require(le(bytes(node),line)==12&&!le(bytes(node),line+4)&&!real(node,find(node,"\nthgW")));
+            auto weight=find(node,"\nthgW");
+            double thickness=real(node,weight);
+            require(le(bytes(node),line)==12&&!le(bytes(node),line+4)&&thickness>=0&&thickness<=4096);
+            if(thickness){
+                // Only use a local stroke colour in the line record. A
+                // later sibling or a referenced brush cannot supply it.
+                auto end=find(node,"svrC");
+                require(weight<end);
+                auto colour=node.substr(weight,end-weight);
+                stroke=" stroke='"+hex(colourValue(colour))+"' stroke-width='"+std::to_string(thickness)+"'";
+            }
             auto path=node.substr(find(node,"svrC"));
             require(path.starts_with(Str("\1DvCP\1\0""0ataD\1\0\3",15)));
             unsigned contours=le(bytes(path),15);
@@ -221,7 +232,8 @@ struct AffinityShapes {
             require(path||ellipse||(node.find("RNhS")!=Str::npos && node.find("!RChS")!=Str::npos));
             require(node.find("vrCP")==Str::npos&&node.find("txeT")==Str::npos);
             auto child=node.find("\xb1""dlhC");
-            if(child!=Str::npos)require(le(bytes(node),child+5)==0);
+            auto clipped=child==Str::npos?0u:le(bytes(node),child+5);
+            require(clipped<=budget);
             double x=0,y=0,dx=0,dy=0;
             if(!path){
                 auto rect=find(node,"&BphS");
@@ -249,11 +261,25 @@ struct AffinityShapes {
                 auto fill=ramp?gradient(colour.substr(stop),id):hex(colourValue(colour));
                 require(fills.emplace(id,std::move(fill)).second);
             }else require(kind==2 && fills.contains(id));
-            auto tag=path?curve(node):ellipse?("<ellipse cx='"+std::to_string(x+dx/2)+"' cy='"+std::to_string(y+dy/2)+
+            std::string stroke;
+            auto tag=path?curve(node,stroke):ellipse?("<ellipse cx='"+std::to_string(x+dx/2)+"' cy='"+std::to_string(y+dy/2)+
                 "' rx='"+std::to_string(dx/2)+"' ry='"+std::to_string(dy/2)):
                 ("<rect x='"+std::to_string(x)+"' y='"+std::to_string(y)+
                 "' width='"+std::to_string(dx)+"' height='"+std::to_string(dy));
-            return tag+"'"+matrix+" fill='"+fills.at(id)+"' opacity='"+std::to_string(opacity(node))+"'/>";
+            if(!clipped)return tag+"'"+matrix+" fill='"+fills.at(id)+"' opacity='"+std::to_string(opacity(node))+"'"+stroke+"/>";
+            // Clipped descendants use the parent geometry and transform.
+            // Composite their pixels before applying the parent's opacity.
+            auto key="clip"+std::to_string(budget);
+            auto out="<g"+matrix+" opacity='"+std::to_string(opacity(node))+"'>"+
+                tag+"' fill='"+fills.at(id)+"'"+stroke+"/><defs><clipPath id='"+key+"'>"+tag+"'/></clipPath></defs>"+
+                "<g clip-path='url(#"+key+")'>";
+            std::vector<std::string> nested;
+            for(unsigned k=0;k<clipped;++k)nested.push_back(self(self,depth+1));
+            for(auto it=nested.rbegin();it!=nested.rend();++it){
+                require(it->size()+out.size()<=4u<<20);
+                out+=*it;
+            }
+            return out+"</g></g>";
         };
         std::vector<std::string> shapes;
         for(unsigned i=0;i<count;++i)shapes.push_back(layer(layer,0));

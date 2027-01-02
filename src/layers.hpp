@@ -140,6 +140,7 @@ bool signature(B) noexcept;
 Scene parse(B);
 Scene archive(B,unsigned edge=0);
 struct Archive;
+Scene pixelmator_pro(Archive&);
 Scene pixelmator_canvas(std::shared_ptr<Archive>);
 Scene clip_poster(B);
 Scene medibang(B);

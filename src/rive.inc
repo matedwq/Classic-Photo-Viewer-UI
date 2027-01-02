@@ -1,10 +1,11 @@
-// RIVE 7 vector subset. Only typed numbers are passed to the native SVG
-// rasterizer. Asset contents and names never become markup or file paths.
+// RIVE 7 preview. The native rasterizer receives generated geometry, escaped
+// text and numeric handles to local images. No asset name becomes a path.
 namespace cpv::scene::rive {
 struct Object {
     unsigned kind{};
     std::map<unsigned,double> fields;
     std::vector<unsigned> children;
+    std::shared_ptr<const std::string> label;
     double get(unsigned key,double fallback=0) const {
         auto it=fields.find(key);
         return it==fields.end()?fallback:it->second;
@@ -19,6 +20,10 @@ struct Reader {
     B bytes;
     size_t pos=4,properties{};
     std::map<unsigned,unsigned> toc;
+    struct Asset {unsigned kind; B blob;};
+    std::vector<Asset> assets;
+    bool contents{};
+    unsigned characters{};
     unsigned var(){
         unsigned v=0;
         for(unsigned shift=0;shift<=28;shift+=7){
@@ -62,26 +67,42 @@ struct Reader {
         case 975:case 976:case 1040:case 1041:return 2;
         default:
             if((k>=7&&k<=18)||(k>=63&&k<=66)||(k>=79&&k<=87)||(k>=89&&k<=91)||
-               (k>=104&&k<=109)||(k>=337&&k<=340)||(k>=498&&k<=519)||(k>=1057&&k<=1058)||k==1066||k==1067||(k>=640&&k<=645)||
+               (k>=96&&k<=101)||(k>=104&&k<=109)||(k>=337&&k<=340)||(k>=498&&k<=519)||(k>=1057&&k<=1058)||k==1066||k==1067||(k>=640&&k<=645)||
                (k>=806&&k<=811)||(k>=1103&&k<=1107))return 2;
             return 0;
         }
     }
     Object read(unsigned type){
         Object obj{type};
+        // FileAssetContents belongs to the preceding file asset. Count
+        // non-images as well so their ordinals cannot alias a bitmap.
+        if(type==105||type==141||type==406||type==529){
+            require(assets.size()<4096);
+            assets.push_back({type,{}});
+            contents=true;
+        }else if(type!=106)contents=false;
         for(unsigned k;(k=var());){
             require(++properties<=500000&&obj.fields.size()<512);
             double v{};
             switch(wire(k)){
             case 0:v=var();break;
             case 1:{
-                auto n=var();require(n<=bytes.size()-pos);pos+=n;continue;
+                auto n=var();require(n<=bytes.size()-pos);
+                if(type==106&&k==212&&contents)assets.back().blob=bytes.subspan(pos,n);
+                if(type==135&&k==268&&n){
+                    require(n<=8192&&characters+n<=65536);
+                    characters+=n;
+                    obj.label=std::make_shared<const std::string>(
+                        reinterpret_cast<const char*>(bytes.data()+pos),n);
+                }
+                pos+=n;continue;
             }
             case 2:v=std::bit_cast<float>(word());require(std::isfinite(v));break;
             default:v=word();break;
             }
             obj.fields[k]=v;
         }
+        if(type==106)contents=false;
         return obj;
     }
 };
@@ -138,10 +159,55 @@ static String paint(unsigned rgba,String name){
     for(unsigned i=0;i<6;++i)s[5-i]="0123456789abcdef"[(rgba>>(4*i))&15];
     return " "+name+"=\"#"+s+"\" "+name+"-opacity=\""+num((rgba>>24)/255.)+"\"";
 }
+// A keyframe changes a small subset of a board. Share all unchanged
+// geometry and styles with the immutable movie, including during seeks.
+struct Sample {
+    const std::vector<Object>& base;
+    std::vector<std::unique_ptr<Object>> changes;
+    size_t size()const{return base.size();}
+    const Object& operator[](size_t i)const{
+        return !changes.empty()&&changes[i]?*changes[i]:base[i];
+    }
+};
 struct Canvas {
-    const std::vector<Object>& objects;
+    const Sample& objects;
     String xml;
-    unsigned shapes{},gradients{};
+    const std::map<unsigned,Image>& rasters;
+    unsigned shapes{},gradients{},characters{};
+    void label(const Object& n){
+        double x=0,y=0;
+        for(auto id:n.children){
+            auto& run=objects[id];
+            if(run.kind!=135||!run.label)continue;
+            unsigned ref=run.id(272,~0u);
+            if(ref>=objects.size()||objects[ref].kind!=137)continue;
+            auto& face=objects[ref];
+            auto attrs=style(face);
+            if(attrs==" fill=\"none\"")continue;
+            double size=face.get(274,12);
+            require(size>0&&size<=2048&&characters+run.label->size()<=65536);
+            characters+=unsigned(run.label->size());
+            String line;
+            auto emit=[&]{
+                if(line.empty())return;
+                xml+="<text x='"+
+                    num(x)+"' y='"+num(y+size)+"' font-size='"+num(size)+"'"+attrs+">"+line+"</text>";
+                line.clear();++shapes;
+            };
+            unsigned columns=0;
+            for(unsigned char c:*run.label){
+                if(c=='\n'){emit();x=0;columns=0;y+=size*1.2;continue;}
+                if(c<32)continue;
+                if(c=='&')line+="&amp;";
+                else if(c=='<')line+="&lt;";
+                else if(c=='>')line+="&gt;";
+                else line+=char(c);
+                if((c&192)!=128)++columns;
+            }
+            emit();x+=size*.6*columns;
+            require(xml.size()<=(8u<<20));
+        }
+    }
     String path(const Object& p)const{
         struct Point {double x,y,ix,iy,ox,oy;};
         std::vector<Point> pts;
@@ -208,6 +274,17 @@ struct Canvas {
         require(depth<64&&xml.size()<8u<<20);
         const auto& n=objects[index];
         if(index&&n.kind!=1)xml+=group(n);
+        if(n.kind==134)label(n);
+        if(n.kind==100){
+            auto id=n.id(206,~0u);
+            if(auto it=rasters.find(id);it!=rasters.end()){
+                auto& im=it->second;
+                xml+="<image href='#local"+std::to_string(id)+"' x='"+num(-double(im.width)*n.get(380,.5))+
+                    "' y='"+num(-double(im.height)*n.get(381,.5))+"' width='"+num(im.width)+
+                    "' height='"+num(im.height)+"'/>";
+                ++shapes;
+            }
+        }
         if(n.kind==1||n.kind==3||n.kind==409){
             String attrs=style(n);
             if(n.kind!=3){
@@ -258,7 +335,7 @@ struct Canvas {
                 double sx=n.get(663,w)/w,sy=n.get(664,h)/h;
                 xml+="<g transform=\"scale("+xy(sx,sy)+")\">";
                 draw(i,depth+1);xml+="</g>";
-            }else if(kind==1||kind==2||kind==3||kind==409||kind==147||kind==92||kind==451||kind==452)
+            }else if(kind==1||kind==2||kind==3||kind==100||kind==134||kind==409||kind==147||kind==92||kind==451||kind==452)
                 draw(i,depth+1);
         }
         xml+="</g>";
@@ -336,6 +413,54 @@ struct Movie:Board {
     };
     std::vector<Clock> clocks;
     size_t allocated{};
+    std::map<unsigned,Image> rasters;
+    void images(const Reader& r){
+        size_t budget=16u<<20,bytes=32u<<20;
+        std::vector<bool> attempted(r.assets.size());
+        for(auto& o:objects){
+            if(o.kind!=100)continue;
+            auto id=o.id(206,~0u);
+            if(id>=r.assets.size()||attempted[id])continue;
+            attempted[id]=true;
+            auto [kind,b]=r.assets[id];
+            if(kind!=105||b.empty()||b.size()>bytes)continue;
+            bytes-=b.size();
+            // Never dispatch local assets to a recursive document decoder.
+            Image image;
+            try{
+                if(has_png_signature(b)){
+                    auto w=pro::dword(b,16),h=pro::dword(b,20);
+                    require(std::uint64_t(w)*h<=budget);
+                    image=decode_png(b);
+                }else if(has_webp_signature(b)){
+                    auto info=parse_webp(b);
+                    require(!info.animated&&info.frames.size()==1&&std::uint64_t(info.width)*info.height<=budget);
+                    image=decode_webp_frame(b,info.frames.front());
+                }else if(b.size()>4&&b[0]==255&&b[1]==216){
+                    // Bound the dimensions before invoking the JPEG decoder.
+                    pro::Reader header{b.subspan(2)};
+                    for(;;){
+                        require(header.byte()==255);
+                        auto marker=header.byte();
+                        while(marker==255)marker=header.byte();
+                        auto v=header.u16();require(v>=2);
+                        auto segment=header.take(v-2);
+                        if(marker>=192&&marker<=194){
+                            auto h=pro::word(segment,1),w=pro::word(segment,3);
+                            require(w&&h&&std::uint64_t(w)*h<=budget);
+                            break;
+                        }
+                        require(marker!=218&&marker!=217);
+                    }
+                    image=decode_jpeg(b);
+                }else continue;
+            }catch(const std::runtime_error&){continue;}
+            auto area=size_t(image.width)*image.height;
+            require(area&&area<=budget);
+            budget-=area;
+            rasters.emplace(id,std::move(image));
+        }
+    }
     void attach(const std::vector<Board>& boards,std::vector<bool>& active,unsigned which,
                 unsigned parent,unsigned depth,double speed,unsigned remap,double position){
         require(which<boards.size()&&!active[which]&&depth<24);
@@ -350,6 +475,7 @@ struct Movie:Board {
             auto& copy=objects.emplace_back(o);
             for(auto& i:copy.children)i+=base;
             if(o.kind==147&&o.fields.contains(296))copy.fields[296]+=base;
+            if(o.kind==135&&o.fields.contains(272))copy.fields[272]+=base;
         }
         for(auto& a:source.tracks){
             allocated+=a.keys.size();
@@ -404,6 +530,7 @@ struct Movie:Board {
         width=boards[0].width;height=boards[0].height;
         std::vector<bool> active(boards.size());
         attach(boards,active,0,0,0,1,~0u,-1);
+        images(r);
     }
     std::vector<double> evaluate(unsigned frame)const{
         std::vector<double> values;
@@ -428,21 +555,24 @@ struct Movie:Board {
         return values;
     }
     Image render(const std::vector<double>& values,unsigned edge)const{
-        std::vector<Object> sample;
+        Sample board{objects,{}};
         if(!tracks.empty()){
-            sample=objects;
+            board.changes.resize(objects.size());
             for(size_t i=0;i<tracks.size();++i){
                 const auto& a=tracks[i];
-                sample[a.target].fields[a.property]=values[i];
+                auto& changed=board.changes[a.target];
+                if(!changed)changed=std::make_unique<Object>(objects[a.target]);
+                changed->fields[a.property]=values[i];
             }
         }
-        const auto& board=sample.empty()?objects:sample;
         Canvas c{board,"<svg width=\""+num(width)+"\" height=\""+num(height)+"\" viewBox=\"0 0 "+
-            xy(objects[0].get(7),objects[0].get(8))+"\">"};
+            xy(objects[0].get(7),objects[0].get(8))+"\">",rasters};
         c.draw(0,0);require(c.shapes>0);
         c.xml+="</svg>";
         Image im;
-        read_svg({reinterpret_cast<const std::uint8_t*>(c.xml.data()),c.xml.size()},&im,edge);
+        SvgAssets local;
+        local.rasterLibrary=&rasters;
+        read_svg({reinterpret_cast<const std::uint8_t*>(c.xml.data()),c.xml.size()},&im,edge,0,nullptr,&local);
         return im;
     }
 };

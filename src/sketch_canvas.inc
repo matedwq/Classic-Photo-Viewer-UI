@@ -127,9 +127,66 @@ struct SketchBoard {
         std::optional<Ramp> ramp;
         std::string glyphs;
     };
+    // Only numbers from the local point list enter the path, never strings
+    // from a document. CurveFrom and CurveTo are outgoing/incoming handles.
+    unsigned pointsLeft=32768, visits=8192;
+    Size pathBudget=4u<<20;
+    std::string contour(const J& layer,double x,double y,double width,double height){
+        auto& pts=json::member(layer,"points",K::array).array;
+        require(pts.size()>=2&&pts.size()<=pointsLeft);
+        pointsLeft-=unsigned(pts.size());
+        auto xy=[&](const J& p,Str key){
+            auto [a,b]=point(json::member(p,key,K::string).text);
+            auto u=x+a*width,v=y+b*height;
+            require(std::abs(u)<=1000000&&std::abs(v)<=1000000);
+            return std::to_string(u)+" "+std::to_string(v)+" ";
+        };
+        std::string d="M"+xy(pts[0],"point");
+        bool closed=flag(layer,"isClosed",true);
+        for(Size i=0;i+1<pts.size()|| (closed&&i<pts.size());++i){
+            auto& a=pts[i]; auto& b=pts[(i+1)%pts.size()];
+            require(!scalar(a,"cornerRadius")&&!scalar(b,"cornerRadius"));
+            bool from=flag(a,"hasCurveFrom"),to=flag(b,"hasCurveTo");
+            if(from||to)d+="C"+xy(a,from?"curveFrom":"point")+xy(b,to?"curveTo":"point");
+            else d+="L";
+            d+=xy(b,"point");
+        }
+        if(closed)d+="Z";
+        return d;
+    }
+    std::string outline(const J& j,double width,double height){
+        auto& kind=json::member(j,"_class",K::string).text;
+        if(kind=="shapePath")return contour(j,0,0,width,height);
+        std::string d;
+        for(auto& v:json::member(j,"layers",K::array).array){
+            if(!flag(v,"isVisible",true))continue;
+            require(json::member(v,"_class",K::string).text=="shapePath"&&!scalar(v,"rotation")&&
+                    !flag(v,"isFlippedHorizontal")&&!flag(v,"isFlippedVertical")&&
+                    !flag(v,"hasClippingMask"));
+            auto op=scalar(v,"booleanOperation",-1);
+            require(d.empty()||op==-1||op==3); // compound contours or XOR
+            auto& f=json::member(v,"frame",K::object);
+            d+=contour(v,scalar(f,"x"),scalar(f,"y"),scalar(f,"width"),scalar(f,"height"));
+        }
+        require(!d.empty());
+        return d;
+    }
+    void mask(Mark& m,const std::string& d,bool evenOdd){
+        if(d.empty())return;
+        require(d.size()<=pathBudget);
+        pathBudget-=d.size();
+        m.glyphs="<path d='"+d+"'";
+        if(m.stroke){
+            require(m.outside*2==m.stroke);
+            m.glyphs+=" fill='none' stroke='white' stroke-width='"+std::to_string(m.stroke)+"'";
+        }else if(evenOdd)m.glyphs+=" fill-rule='evenodd'";
+        m.glyphs+="/>";
+    }
+    using Symbols=std::map<Str,const J*>;
     unsigned width{},height{};
     std::vector<Mark> marks;
-    void add(const J& j,double x,double y,unsigned depth){
+    void add(const J& j,double x,double y,unsigned depth,const Symbols& symbols){
+        require(visits--&&depth<=12);
         if(!flag(j,"isVisible",true))return;
         auto& type=json::member(j,"_class",K::string).text;
         if(type=="slice")return;
@@ -150,9 +207,26 @@ struct SketchBoard {
         const auto& borders=field(style,"borders").array;
         if(type=="bitmap"||type=="group")
             for(auto& border:borders)require(!flag(border,"isEnabled",true));
+        if(type=="symbolInstance"||type=="symbolMaster"){
+            require(opacity==1&&!scalar(context,"blendMode")&&field(j,"overrideValues").array.empty());
+            auto& id=json::member(j,"symbolID",K::string).text;
+            auto it=symbols.find(id);
+            require(it!=symbols.end());
+            auto& master=*it->second;
+            auto& original=json::member(master,"frame",K::object);
+            require(scalar(original,"width")==scalar(frame,"width")&&scalar(original,"height")==scalar(frame,"height"));
+            auto sw=scalar(frame,"width"),sh=scalar(frame,"height");
+            require(sw>0&&sw<=300000&&sh>0&&sh<=300000);
+            if(flag(master,"hasBackgroundColor")&&flag(master,"includeBackgroundColorInInstance",true)){
+                require(marks.size()<1024);
+                marks.push_back({x,y,sw,sh,color(field(master,"backgroundColor"))});
+            }
+            for(auto& child:json::member(master,"layers",K::array).array)add(child,x,y,depth+1,symbols);
+            return;
+        }
         if(type=="group"){
             require(opacity==1&&!scalar(context,"blendMode"));
-            for(auto& c:json::member(j,"layers",K::array).array)add(c,x,y,depth+1);
+            for(auto& c:json::member(j,"layers",K::array).array)add(c,x,y,depth+1,symbols);
             return;
         }
         Mark m{x,y,scalar(frame,"width"),scalar(frame,"height")};
@@ -187,8 +261,11 @@ struct SketchBoard {
             marks.push_back(std::move(m));
         }else{
             m.oval=type=="oval";
-            require(m.oval||type=="rectangle");
-            if(!m.oval){
+            const bool vector=type=="shapePath"||type=="shapeGroup";
+            require(vector||m.oval||type=="rectangle");
+            auto d=vector?outline(j,m.w,m.h):std::string{};
+            bool evenOdd=scalar(style,"windingRule",1)!=0;
+            if(!m.oval&&!vector){
                 m.corner=scalar(j,"fixedRadius");
                 auto& points=field(j,"points").array;
                 if(!points.empty()){
@@ -205,6 +282,7 @@ struct SketchBoard {
                 auto kind=scalar(fill,"fillType");
                 if(kind==1)m.ramp=gradient(field(fill,"gradient"),m.w,m.h);
                 else{require(kind==0);m.fill=color(field(fill,"color"));}
+                mask(m,d,evenOdd);
                 marks.push_back(m);
                 m.ramp.reset();
             }
@@ -218,13 +296,14 @@ struct SketchBoard {
                 require(m.stroke>0&&m.stroke<=4096);
                 m.outside=pos==1?0:pos==2?m.stroke:m.stroke*.5;
                 m.fill=color(field(v,"color"));
+                mask(m,d,evenOdd);
                 marks.push_back(m);
             }
         }
     }
-    explicit SketchBoard(const J& board,bool freePage=false){
+    explicit SketchBoard(const J& board,const Symbols& symbols,bool freePage=false){
         if(freePage){
-            for(auto& j:json::member(board,"layers",K::array).array)add(j,0,0,0);
+            for(auto& j:json::member(board,"layers",K::array).array)add(j,0,0,0,symbols);
             require(!marks.empty());
             double l=1e8,t=1e8,r=-1e8,b=-1e8;
             for(auto& m:marks){
@@ -242,7 +321,7 @@ struct SketchBoard {
         width=unsigned(w);height=unsigned(h);geometry(width,height);
         if(flag(board,"hasBackgroundColor"))
             marks.push_back({0,0,w,h,color(field(board,"backgroundColor"))});
-        for(auto& j:json::member(board,"layers",K::array).array)add(j,0,0,0);
+        for(auto& j:json::member(board,"layers",K::array).array)add(j,0,0,0,symbols);
         require(!marks.empty());
     }
     // Blur transparent pixels in premultiplied space. Keep the halo
@@ -308,6 +387,13 @@ struct SketchBoard {
             if(!m.glyphs.empty()){
                 unsigned w=unsigned(std::ceil(m.w)),h=unsigned(std::ceil(m.h));
                 cost.use(w,h);
+                if(m.stroke){
+                    m.glyphs="<g transform='translate("+std::to_string(m.outside)+" "+std::to_string(m.outside)+")'>"+m.glyphs+"</g>";
+                    m.x-=m.outside;m.y-=m.outside;m.w+=m.stroke;m.h+=m.stroke;
+                    m.stroke=m.outside=0;
+                    w=unsigned(std::ceil(m.w));h=unsigned(std::ceil(m.h));
+                    cost.use(w,h);
+                }
                 std::string svg="<svg width='"+std::to_string(w)+"' height='"+std::to_string(h)+"'>"+m.glyphs+"</svg>";
                 read_svg({reinterpret_cast<const Byte*>(svg.data()),svg.size()},&bitmap,edge);
                 require(bitmap.width&&bitmap.height);
@@ -381,14 +467,25 @@ Scene sketch_canvas(std::shared_ptr<Archive> a){
     doc={};
     auto page=parse(name.ends_with(".json")?name:name+".json");
     require(json::member(page,"_class",K::string).text=="page");
+    SketchBoard::Symbols symbols;
+    for(auto& j:json::member(page,"layers",K::array).array)
+        if(json::member(j,"_class",K::string).text=="symbolMaster")
+            require(symbols.emplace(json::member(j,"symbolID",K::string).text,&j).second);
     std::vector<SketchBoard> boards;
+    Size remaining=8u<<20;
+    unsigned visits=16384;
     for(auto& j:json::member(page,"layers",K::array).array){
         if(!SketchBoard::flag(j,"isVisible",true))continue;
         if(json::member(j,"_class",K::string).text!="artboard")continue;
         require(boards.size()<256);
-        boards.emplace_back(j);
+        boards.emplace_back(j,symbols);
+        auto& board=boards.back();
+        auto n=(4u<<20)-board.pathBudget;
+        require(n<=remaining&&8192-board.visits<=visits);
+        remaining-=n;
+        visits-=8192-board.visits;
     }
-    if(boards.empty())boards.emplace_back(page,true);
+    if(boards.empty())boards.emplace_back(page,symbols,true);
     Scene s{{"Sketch",boards.front().width,boards.front().height}};
     s.pages=unsigned(boards.size());
     s.draw=[a,boards=std::move(boards)](unsigned pageIndex,unsigned edge){

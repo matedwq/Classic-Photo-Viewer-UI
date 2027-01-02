@@ -46,9 +46,16 @@ Image vp8_to_bgra(const Vp8Yuv& p){
                 // All scaled terms are nonnegative and the largest biased
                 // sum fits 16 bits. Saturate only after the separate shifts.
                 if(!decode_policy.scalar)for(;i+8<=count;i+=8){
+                    // Every sample is <=255. A signed doubling high
+                    // multiply of x*128 by c gives floor(x*c/256).
+                    // Split the one coefficient above INT16_MAX at
+                    // 32768, an exact multiple of the denominator.
                     auto mul=[](uint16x8_t a,std::uint16_t c){
-                        return vcombine_u16(vshrn_n_u32(vmull_n_u16(vget_low_u16(a),c),8),
-                                            vshrn_n_u32(vmull_n_u16(vget_high_u16(a),c),8));
+                        auto shifted=vshlq_n_u16(a,7);
+                        auto scaled=vqdmulhq_s16(vreinterpretq_s16_u16(shifted),
+                                                vdupq_n_s16(static_cast<std::int16_t>(c&32767)));
+                        auto product=vreinterpretq_u16_s16(scaled);
+                        return c<32768?product:vaddq_u16(product,shifted);
                     };
                     const auto l=mul(vmovl_u8(vld1_u8(luma+x+i)),19077);
                     const auto u=vmovl_u8(vld1_u8(blue.data()+i));

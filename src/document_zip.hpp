@@ -109,10 +109,14 @@ struct Archive {
             if(entries.contains("previews/preview.png")||
                (p!=entries.end()&&p->first.starts_with("pages/")))return "Sketch";
         }
-        if(entries.contains("metadata.info")&&entries.at("metadata.info").size>=16)
+        if(entries.contains("metadata.info")&&entries.at("metadata.info").size>=16){
+            const auto& catalog=entries.at("metadata.info");
+            if(!catalog.method&&catalog.packed==catalog.size&&catalog.size>=512&&
+               match(read(payload("metadata.info",catalog),16),Str("SQLite format 3\0",16)))return "PXD";
             for(auto ext:{".heic",".webp",".tiff"})
                 if(entries.contains(std::string("QuickLook/Thumbnail")+ext)&&
                    entries.contains(std::string("QuickLook/Icon")+ext))return "PXD";
+        }
         if(entries.contains("document/info")&&match(read(0,8),"PXMDMETA"))return "PXM";
         if(entries.contains("Document.archive") &&
            (entries.contains("QuickLook/Thumbnail.png") ||

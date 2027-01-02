@@ -201,14 +201,28 @@ struct SaiPaint {
         require(!layers.empty());
         Canvas canvas(w,h,edge);
         Budget work;
+        bool painted=false;
         for(auto i=layers.rbegin();i!=layers.rend();++i){
-            require(match(i->subspan(16),"norm")&&(*i)[54]==1);
-            if(!le(*i,48)||(!le(*i,36)&&!le(*i,40)))continue;
+            require((*i)[54]==1);
+            if(!le(*i,48))continue;
+            if(!le(*i,36)&&!le(*i,40)){
+                // A newly inserted text layer may only have a display name.
+                // Skip it only when there is no text record or raster payload.
+                if(match(i->subspan(16),"text")){
+                    require(!streams.contains(le(*i,4))&&i->size()>=68&&
+                            match(i->subspan(56),"name")&&le(*i,60)==i->size()-68&&
+                            le(*i,i->size()-4)==0);
+                }else require(match(i->subspan(16),"norm"));
+                continue;
+            }
+            require(match(i->subspan(16),"norm"));
             auto stream=streams.find(le(*i,4));
             require(stream!=streams.end());
             paint(canvas,*i,stream->second,work);
             streams.erase(stream);
+            painted=true;
         }
+        require(painted);
         return std::move(canvas.image);
     }
 };

@@ -1,4 +1,6 @@
 #include "svg.hpp"
+#include "json_reader.hpp"
+#include "read_number.hpp"
 #include "deflate.hpp"
 #include "jpeg.hpp"
 #include "layers.hpp"
@@ -63,9 +65,10 @@ struct Catalog {
             n = 256 * n + v;
         return n;
     }
+    Size rowid{};
     Bytes payload(Reader cell) {
         Size n = var(cell);
-        var(cell);
+        rowid=var(cell);
         require(n && n <= allowance);
         allowance -= n;
         auto local = n;
@@ -475,6 +478,7 @@ Scene psp(B b) {
 }
 } // namespace
 #include "pixelmator.inc"
+#include "pixelmator_pro.inc"
 Scene clip_poster(B b){return clip(b,true);}
 Scene pdn(B);
 Scene paint(B b) {
