@@ -421,3 +421,18 @@ The [individual queue timings](stage88-queue.json) include all timed iterations.
 Both Windows kits were [built from the standalone source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/53257444909). The Apple jobs independently compiled the arm64 export on macOS 15 and 26 and verified the bundle contents. The shipped package comes from the macOS 15 build. Both Windows setups were checked for architecture, version and exact embedded viewer, thumbnail provider and uninstaller bytes.
 
 The [installation tests](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/53262161333) verified the published 1.8.2 installer, upgrade to the exact 1.8.3 candidate and removal on all four hosts. The Windows tests also covered a clean install and removal through setup. [Observed versions, package hashes and cases](stage88-lifecycle.json). Windows setups and the macOS installer are unsigned. The Mac binaries use ad hoc signatures. The package has no Apple notarization. OS security settings may prevent setup or Finder integration.
+
+## Published packages
+
+[Production tag](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/1.8.3) · [Publication checks](https://github.com/matedwq/Classic-Photo-Viewer-UI/actions/runs/53262986682)
+
+The release job compared the production tree with the tag, verified each source package and checked the downloaded installers against the digests from qualification. All six published files were downloaded again through their public URLs. Their SHA-256 and byte lengths matched. The three downloaded source kits also matched the verified export file by file. The Windows updater selected the corresponding setup file for each architecture from 1.8.2 and skipped the update from 1.8.3.
+
+| Package | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [ClassicPhotoViewer-1.8.3-Windows-ARM64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewer-1.8.3-Windows-ARM64-source.zip) | 2011885 | `162177323fdca59442dc7e6ba70720f54104f63c5b9985fd33f616bcb0981754` |
+| [ClassicPhotoViewer-1.8.3-Windows-x64-AMD64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewer-1.8.3-Windows-x64-AMD64-source.zip) | 2011686 | `895dd964e697a5b7bd31e36d04084ba665ae3e568a41ce467a02db139d84d79f` |
+| [ClassicPhotoViewer-1.8.3-macOS-Apple-silicon-arm64-source.zip](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewer-1.8.3-macOS-Apple-silicon-arm64-source.zip) | 1868354 | `576f0166d4095998b9084f4ee9b61ac05a73cb3b69e3747b2f6692be7b222899` |
+| [ClassicPhotoViewer-1.8.3-macOS-Apple-silicon-arm64.pkg](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewer-1.8.3-macOS-Apple-silicon-arm64.pkg) | 6416947 | `6e671c8be25fe18e5190de04f5e9db2689b67cafd7715b60f2a6aa20ed54453c` |
+| [ClassicPhotoViewerSetup-arm64.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewerSetup-arm64.exe) | 14018048 | `1007f21c06190e67e29d5a2532a686bd112d684eebf4636630b4e888d86f3928` |
+| [ClassicPhotoViewerSetup.exe](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.3/ClassicPhotoViewerSetup.exe) | 14752256 | `def641ee1ad8c7285e16308ca1ea63ca9d3d6918d5e75b720bfbc95dfc725073` |
