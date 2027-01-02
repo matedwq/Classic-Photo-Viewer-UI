@@ -14,7 +14,9 @@ enum Context : unsigned {
     significant=75,
     parity=138,
     greater=171,
-    saoMerge=235,saoType=236,
+    saoMerge=235,saoType=236,alfFlag=237,alfAps=246,alfAlt=247,
+    splitQt=249,skipI=255,copyI=256,bdY=257,bdC=258,matrix=259,refLine=263,ispFlag=264,
+    linearC=265,deltaQ=266,jointFlag=268,skipTx=271,lowFreq=273,orientation=276,binarySplit=281,refMore=285,
 };
 struct Model { unsigned init,rate; };
 constexpr Model models[]{
@@ -64,6 +66,15 @@ constexpr Model models[]{
     {20,9},{28,9},{22,10},{40,1},{9,5},{25,8},{18,8},{26,9},{35,6},{25,6},
     {26,9},{35,8},{28,8},{37,9},
     {60,0},{13,4}, // SAO merge and type (tables 57, 58)
+    {62,0},{39,0},{39,0},{54,4},{39,0},{39,0},{31,1},{39,0},{39,0},
+    {46,0},{11,0},{11,0}, // ALF (tables 52, 53 and 56)
+    {27,0},{6,8},{15,8},{25,12},{19,12},{37,8}, // 60
+    {0,5},{17,1},{19,1},{1,1}, // 64, 65, 69, 77
+    {33,9},{49,10},{50,9},{25,6},{25,5},{33,9},{59,4}, // 71-73, 79
+    {35,8},{35,8},{12,1},{21,1},{35,0},{25,1},{9,1}, // 115, 119, 118
+    {28,9},{52,9},{42,10}, // 97
+    {43,9},{42,8},{29,9},{27,8},{44,5},{36,12},{45,13},{36,12},{45,13}, // 61 and 62
+    {60,8}, // second bin of intra_luma_ref_idx
 };
 
 // Arithmetic decoder, H.266 §9.3.4. A context carries two independent
@@ -124,20 +135,58 @@ public:
 // Diagonal scan of the 4x4 groups and of coefficients inside each group.
 // A constant stride with two zero guard columns and rows lets all five
 // spatial neighbours use the same expression even at the picture edge.
+#include "vvc_transform.inc"
+#include "vvc_low_frequency.inc"
+static int wideMode(int mode,unsigned log,unsigned rows){
+    int ratio=std::abs(int(log)-int(rows));
+    int gap=ratio>1?8+2*ratio:8;
+    if(log>rows&&mode>=2&&mode<gap)return mode+65;
+    if(rows>log&&mode<=66&&mode>68-gap)return mode-67;
+    return mode;
+}
+static void lowTransform(int* input,unsigned w,unsigned h,int mode,unsigned index){
+    unsigned set=mode>=0&&mode<2?0:mode<13||mode>=56?1:mode<24||mode>=45?2:3;
+    unsigned n=std::min(w,h)>=8?8:4;
+    unsigned k=2*set+index-1;
+    unsigned start=n==4?k:8+3*k;
+    int values[16];unsigned count=0;
+    for(unsigned d=0;d<7;++d)for(unsigned x=d<4?0:d-3;x<=d&&x<4;++x)
+        values[count++]=input[(d-x)*w+x];
+    if(w==h&&w<=8)count=8;
+    for(unsigned i=0;i<(n==8?48u:16u);++i){
+        int v=64;
+        for(unsigned j=0;j<count;++j)v+=values[j]*lowMatrices[start+i/16][j][i%16];
+        unsigned x=i<32?i%n:i%4,y=i<32?i/n:4+(i-32)/4;
+        if(mode>34)std::swap(x,y);
+        input[y*w+x]=std::clamp(v>>7,-32768,32767);
+    }
+}
+struct Transform {
+    std::vector<int> levels;
+    bool ac{},outside{};
+    std::vector<int> inverse(unsigned log,unsigned rows,unsigned depth,bool sine,int mode,unsigned low){
+        if(levels.empty())return {};
+        unsigned w=1u<<log,h=1u<<rows;
+        if(low)lowTransform(levels.data(),w,h,mode,low);
+        if(log!=rows||(sine&&!low))return inverseBlock(levels.data(),w,h,depth,sine&&!low);
+        return hevc_inverse_transform(levels,log,depth,false);
+    }
+};
 struct Residual {
     static constexpr unsigned pitch=34;
     int levels[pitch*pitch]{};
     unsigned partial[pitch*pitch]{};
     bool active[9*9]{};
     Cabac& code;
-    unsigned log,channel;
+    unsigned log,logH,channel;
     bool dependent,hidden;
-    unsigned prefix(unsigned axis){
+    bool ac{},outside{};
+    unsigned prefix(unsigned axis,unsigned length){
         constexpr unsigned offsets[]={0,0,0,3,6,10};
-        const unsigned start=axis+(channel?20:offsets[log]);
-        const unsigned shift=channel?std::min(2u,(1u<<log)/8):((log+1)>>2);
+        const unsigned start=axis+(channel?20:offsets[length]);
+        const unsigned shift=channel?std::min(2u,(1u<<length)/8):((length+1)>>2);
         unsigned n=0;
-        while(n<2*log-1&&code.bin(start+(n>>shift)))++n;
+        while(n<2*length-1&&code.bin(start+(n>>shift)))++n;
         return n;
     }
     unsigned coordinate(unsigned n){
@@ -146,20 +195,20 @@ struct Residual {
         return ((2+(n&1))<<shift)+code.bypass(shift);
     }
     struct Position {unsigned x,y;};
-    static void scan(unsigned size,Position* out){
-        for(unsigned d=0;d<=2*(size-1);++d)
-            for(unsigned x=d<size?0:d-size+1;x<=d&&x<size;++x)*out++={x,d-x};
+    static void scan(unsigned w,unsigned h,Position* out){
+        for(unsigned d=0;d<w+h-1;++d)
+            for(unsigned x=d<h?0:d-h+1;x<=d&&x<w;++x)*out++={x,d-x};
     }
-    std::vector<int> decode(unsigned qp,unsigned depth){
-        const unsigned size=1u<<log;
-        unsigned a=prefix(lastX),b=prefix(lastY);
+    Transform decode(unsigned qp,unsigned depth){
+        const unsigned size=1u<<log,rows=1u<<logH;
+        unsigned a=prefix(lastX,log),b=prefix(lastY,logH);
         unsigned lx=coordinate(a),ly=coordinate(b);
-        check(lx<size&&ly<size);
+        check(lx<size&&ly<rows);
         Position groups[64],positions[16];
-        scan(size/4,groups);scan(4,positions);
-        unsigned state=0,bins=size*size*7/4;
+        scan(size/4,rows/4,groups);scan(4,4,positions);
+        unsigned state=0,bins=size*rows*7/4;
         bool started=false;
-        for(int g=int(size*size/16)-1;g>=0;--g){
+        for(int g=int(size*rows/16)-1;g>=0;--g){
             auto [gx,gy]=groups[g];
             bool last=!started;
             if(last&&(gx!=lx/4||gy!=ly/4))continue;
@@ -179,6 +228,10 @@ struct Residual {
             unsigned initial=state;
             int first=15;
             if(last)while(index(first)!=ly*pitch+lx)--first;
+            if(last){
+                ac=first>0||g>0;
+                outside=g>0||(first>7&&log==logH&&log<=3);
+            }
             int i=first;
             for(;i>=0&&bins>=4;--i){
                 unsigned p=index(i),d=4*(gx+gy)+positions[i].x+positions[i].y;
@@ -235,26 +288,41 @@ struct Residual {
                 next(unsigned(mag));
             }
         }
-        constexpr unsigned scale[]={40,45,51,57,64,72};
+        constexpr unsigned scale[][6]{{40,45,51,57,64,72},{57,64,72,80,90,102}};
+        unsigned odd=(log+logH)&1;
         qp+=dependent;
-        const auto multiplier=std::int64_t(16*scale[qp%6])<<(qp/6);
-        const unsigned shift=depth+log-5+dependent;
+        const auto multiplier=std::int64_t(16*scale[odd][qp%6])<<(qp/6);
+        const unsigned shift=depth+odd+(log+logH)/2-5+dependent;
         const std::int64_t rounding=std::int64_t(1)<<(shift-1);
-        for(unsigned i=0;i<size*size;++i)
+        for(unsigned i=0;i<size*rows;++i)
             coeff[i]=int(std::clamp<std::int64_t>((coeff[i]*multiplier+rounding)>>shift,-32768,32767));
-        return hevc_inverse_transform({coeff,size*size},log,depth,false);
+        return {{coeff,coeff+size*rows},ac,outside};
     }
     int coeff[1024]{};
 };
 
 // Single-layer IDR, one slice and tile. Do not infer defaults for tools
 // that change coding-tree syntax, prediction, quantization or in-loop output.
+#include "vvc_alf.inc"
 struct Intra {
+    Alf adaptive;
     unsigned width,height,depth,minQt{},ctu,chromaQt{};
     int qp{};
     unsigned chroma;
     bool dual{},dependent{},hidden{},saoY{},saoC{};
-    int q[3]{};
+    int q[3]{},beta[3]{},tc[3]{};
+    bool deblock=true,ibc{},bdpcm{},mip{},mrl{},isp{},cclm{},lfnst{},joint{},delta{},jointSign{};
+    unsigned ts{},subdiv{},minCb{};bool mts{};
+    struct Limits {
+        unsigned depth{},binary{},ternary{};
+        void read(Bits& bits,unsigned minimum,unsigned ctu){
+            depth=bits.ue();check(depth<=2*(ctu-2));
+            if(depth){
+                binary=minimum+bits.ue();ternary=minimum+bits.ue();
+                check(binary<=ctu&&ternary<=std::max(6u,minimum));
+            }
+        }
+    } limits[2];
     std::optional<HevcVui> vui;
     // H.274 video usability parameters share the colour signalling of
     // the HEIF renderer. Do not fall back to default SDR for tagged HDR.
@@ -310,12 +378,12 @@ struct Intra {
         }
     };
     explicit Intra(Parser& p,std::uint64_t limit):
-        width(p.maxWidth),height(p.maxHeight),depth(p.info.depth),ctu(p.ctu),chroma(p.info.chroma){
-        check(p.layers==1&&p.info.slices==1&&!p.inter&&
+        width(p.info.width+p.left+p.right),height(p.info.height+p.top+p.bottom),depth(p.info.depth),ctu(p.ctu),chroma(p.info.chroma){
+        check(p.info.slices==1&&!p.inter&&
               (depth==8||depth==10)&&
               (((p.info.profile==1||p.info.profile==65)&&chroma<=1)||
                ((p.info.profile==33||p.info.profile==97)&&chroma!=2)));
-        check(width==p.info.width+p.left+p.right&&height==p.info.height+p.top+p.bottom&&
+        check(width<=p.maxWidth&&height<=p.maxHeight&&
               width%8==0&&height%8==0&&
               std::uint64_t(width)*height<=std::min<std::uint64_t>(limit,64u<<20));
         auto s=p.seq;
@@ -324,36 +392,54 @@ struct Intra {
         unsigned poc=4+s.read(4);
         check(poc<=16&&!s.read(5)); // no MSB cycle, extra PH or SH bits
         if(p.ptl){
-            unsigned buffer=s.ue();
-            check(buffer<16&&s.ue()<=buffer);s.ue();
+            unsigned count=p.layers>1&&s.read()?p.layers:1;
+            while(count--){
+                unsigned buffer=s.ue();
+                check(buffer<16&&s.ue()<=buffer);s.ue();
+            }
         }
-        unsigned cbLog=2+s.ue();check(cbLog<=5&&!s.read());
+        unsigned cbLog=minCb=2+s.ue();check(cbLog<=5);
+        bool overrideTree=s.read()!=0;
         minQt=cbLog+s.ue();
-        check(minQt<=ctu&&!s.ue()); // quadtree only
+        check(minQt<=ctu);limits[0].read(s,minQt,ctu);
         dual=chroma&&s.read();
         if(dual){
             chromaQt=cbLog+s.ue();
-            check(ctu<=6&&chromaQt<=ctu&&!s.ue());
+            check(chromaQt<=ctu);limits[1].read(s,chromaQt,ctu);
         }
         check(cbLog+s.ue()<=ctu);
         if(s.ue()){s.ue();s.ue();} // inter partition constraints
         bool large=ctu>5&&s.read();
-        check(!s.read(3)); // transform skip, MTS, LFNST
+        if(s.read()){ts=2+s.ue();check(ts<=5);bdpcm=s.read()!=0;}
+        mts=s.read()!=0;
+        if(mts){check(!s.read());s.read();} // implicit intra MTS
+        lfnst=s.read()!=0;
         Mapping mapping[2];
         int offset=6*int(depth-8);
         if(chroma){
-            check(!s.read()); // no joint CbCr
+            joint=s.read()!=0;
             bool shared=s.read()!=0;
             mapping[0].init(s,offset);
             if(shared)mapping[1]=mapping[0];
-            else mapping[1].init(s,offset);
+            else{mapping[1].init(s,offset);if(joint){Mapping extra;extra.init(s,offset);}}
         }
         bool sao=s.read()!=0,alf=s.read()!=0;
-        if(alf&&chroma)s.read();
-        check(!s.read()); // LMCS
-        s.read(4); // weighted prediction, long-term references, IDR lists
-        bool same=s.read()!=0;
-        check(!s.ue()&&(same||!s.ue()));
+        bool cc=alf&&chroma&&s.read();
+        bool lmcs=s.read()!=0,weighted=s.read(2)!=0,longTerm=s.read()!=0;
+        check(!s.read()); // no IDR reference lists
+        unsigned lists=s.read()?1:2;
+        while(lists--){
+            auto n=s.ue();check(n<=64);
+            while(n--){
+                unsigned entries=s.ue();check(entries<=29);
+                bool later=longTerm&&entries&&s.read();
+                for(unsigned j=0;j<entries;++j){
+                    if(!longTerm||s.read()){
+                        if(s.ue()||!j||!weighted)s.read();
+                    }else if(!later)s.read(poc);
+                }
+            }
+        }
         s.read();
         if(s.read())s.read();
         bool amvr=s.read()!=0;
@@ -370,40 +456,73 @@ struct Intra {
         }
         s.read(2);
         if(fewer<=4&&s.read()&&fewer<=3)s.ue();
-        check(s.ue()<=ctu-2&&!s.read(3)); // ISP, MRL, MIP
-        if(chroma)check(!s.read()); // no cross-component prediction
+        check(s.ue()<=ctu-2);
+        isp=s.read()!=0;mrl=s.read()!=0;mip=s.read()!=0;
+        cclm=chroma&&s.read();
         if(chroma==1)s.read(2);
         check(!s.read()); // palette
         if(chroma==3&&!large)check(!s.read());
-        check(!s.read(3)); // IBC, LADF, explicit scaling lists
+        if(ts)check(s.ue()<=8);
+        ibc=s.read()!=0;
+        if(ibc)check(s.ue()<=5);
+        check(!s.read(2)); // LADF, explicit scaling lists
         bool dep=s.read()!=0,sign=s.read()!=0;
-        check(!s.read()&&(!p.ptl||!s.read())&&!s.read()); // boundaries, HRD, field
+        check(!s.read()); // virtual boundaries
+        if(p.ptl&&s.read()){
+            check(s.read(32)&&s.read(32)&&!s.read(2)); // timing without CPB models
+            unsigned count=p.layers>1&&s.read()?p.layers:1;
+            while(count--)if(s.read()||s.read())s.ue();
+        }
+        check(!s.read()); // field sequence
         if(s.read())readVui(s);
         check(!s.read()); // extension
-        s.stop();
+        s.stop(true);
         auto t=p.pic;
         check(!t.read(2)&&t.read()&&!t.read()); // default window, no partition
         t.read();check(t.ue()<=14&&t.ue()<=14);
         check(!t.read(4));
         qp=26+t.se();
-        check(!t.read()); // fixed QP
+        delta=t.read()!=0;
+        bool jointOffsets=false;int jointAdjust{};
         int adjust[2]{};
         bool sliceOffsets=false;
-        if(t.read()){
+        bool chromaOffsets=t.read()!=0;
+        if(chromaOffsets){
             check(chroma);
             for(int& v:adjust){v=t.se();check(v>=-12&&v<=12);}
-            check(!t.read());
+            jointOffsets=t.read()!=0;
+            if(jointOffsets)jointAdjust=t.se();
             sliceOffsets=t.read()!=0;
             check(!t.read());
         }
-        check(t.read()&&!t.read()&&t.read()); // deblocking explicitly disabled
-        check(!t.read(3));t.stop();
+        auto offsets=[&](Bits& bits){
+            for(unsigned c=0;c<3;++c){
+                if(!c||chromaOffsets){
+                    beta[c]=2*bits.se();tc[c]=2*bits.se();
+                    check(std::abs(beta[c])<=24&&std::abs(tc[c])<=24);
+                }else{beta[c]=beta[0];tc[c]=tc[0];}
+            }
+        };
+        bool filterOverride=false;
+        if(t.read()){
+            filterOverride=t.read()!=0;
+            deblock=!t.read();
+            if(deblock)offsets(t);
+        }
+        check(!t.read(3));t.stop(true);
         auto& b=p.slice;
         auto& ph=p.separate?p.ph:b;
         ph.read(poc);
+        if(lmcs)check(!ph.read());
+        if(overrideTree&&ph.read()){
+            minQt=cbLog+ph.ue();check(minQt<=ctu);limits[0].read(ph,minQt,ctu);
+            if(dual){chromaQt=cbLog+ph.ue();check(chromaQt<=ctu);limits[1].read(ph,chromaQt,ctu);}
+        }
+        if(delta){subdiv=ph.ue();check(subdiv<=2*(ctu-2));}
+        jointSign=joint&&ph.read();
         if(p.separate)ph.stop();
         b.read(); // no_output_of_prior_pics_flag
-        if(alf)check(!b.read());
+        if(alf&&b.read())adaptive.header(p,b,cc);
         qp+=b.se();
         check(qp>=-6*int(depth-8)&&qp<=63);
         q[0]=qp+offset;
@@ -412,18 +531,25 @@ struct Intra {
             check(adjust[i]>=-12&&adjust[i]<=12);
             q[i+1]=std::clamp(mapping[i].values[q[0]]+adjust[i],-offset,63)+offset;
         }
+        if(jointOffsets&&sliceOffsets)jointAdjust+=b.se();
+        check(std::abs(jointAdjust)<=12);
         if(sao){saoY=b.read()!=0;saoC=chroma&&b.read();}
+        if(filterOverride&&b.read()){
+            deblock=!deblock||!b.read();
+            if(deblock)offsets(b);
+        }
         dependent=dep&&b.read();
         hidden=!dependent&&sign&&b.read();
+        if(ts&&!dependent&&!hidden)b.read();
         check(b.read());b.align();
     }
 };
 
 // H.266 8.4.2. The two angular neighbours wrap through 64 directions.
 // The planar candidate is signalled separately from these five.
-unsigned lumaMode(Cabac& code,unsigned a,unsigned b){
-    const bool listed=code.bin(mpm)!=0;
-    if(listed&&!code.bin(nonPlanar+1))return 0;
+unsigned lumaMode(Cabac& code,unsigned a,unsigned b,bool distant){
+    const bool listed=distant||code.bin(mpm)!=0;
+    if(listed&&!distant&&!code.bin(nonPlanar+1))return 0;
     std::array<unsigned,5> m{1,50,18,46,54};
     unsigned lo=std::min(a,b),hi=std::max(a,b);
     auto step=[](unsigned x,int d){return 2u+unsigned((int(x)+62+d)%64);};
@@ -451,30 +577,33 @@ unsigned lumaMode(Cabac& code,unsigned a,unsigned b){
 // Square transform blocks, H.266 8.4.5.2.13. Horizontal modes exchange
 // axes. Keep the inverted edge in the same local array as the forward line.
 struct Angular {
-    int storage[100]{},side[65]{};
+    int storage[164]{},side[129]{};
     bool vertical,gaussian,colour;
-    int angle,inverse,scale,peak;
-    Angular(const int* ref,unsigned mode,unsigned log,bool chromatic,int maximum):
-        vertical(mode>=34),colour(chromatic),peak(maximum){
-        constexpr int slope[]{0,1,2,3,4,6,8,10,12,14,16,18,20,23,26,29,32};
+    int angle,inverse,scale,peak,ref;
+    Angular(const int* boundary,int mode,unsigned log,unsigned rows,bool chromatic,int maximum,unsigned offset):
+        vertical(mode>=34),colour(chromatic),peak(maximum),ref(int(offset)){
+        constexpr int slope[]{0,1,2,3,4,6,8,10,12,14,16,18,20,23,26,29,32,
+                              35,39,45,51,57,64,73,86,102,128,171,256,341,512};
         constexpr int threshold[]{0,0,24,14,2,0};
-        int d=vertical?int(mode)-50:18-int(mode);
-        gaussian=std::abs(d)!=16&&std::abs(d)>threshold[log];
+        int d=vertical?mode-50:18-mode;
+        check(std::abs(d)<=30);
         angle=d<0?-slope[-d]:slope[d];
+        gaussian=!ref&&angle%32&&std::abs(d)>threshold[(log+rows)/2];
         inverse=angle?(16384+std::abs(angle)/2)/std::abs(angle):0;
-        int n=1<<log;
+        int n=1<<(vertical?log:rows),other=1<<(vertical?rows:log);
         auto line=storage+32;
-        for(int k=0;k<=2*n;++k){
-            line[k]=ref[vertical?k:-k];side[k]=ref[vertical?-k:k];
-        }
-        line[2*n+1]=line[2*n+2]=line[2*n];
-        if(angle<0)for(int k=1;k<=n;++k)line[-k]=side[std::min(n,(k*inverse+256)>>9)];
-        scale=angle>0?std::min(2,int(log)+9-int(std::bit_width(unsigned(3*inverse-2)))):int((log-1)/2);
+        for(int k=0;k<=2*n+ref;++k)line[k]=boundary[vertical?k:-k];
+        for(int k=0;k<=2*other+ref;++k)side[k]=boundary[vertical?-k:k];
+        std::fill(line+2*n+ref+1,line+132,line[2*n+ref]);
+        std::fill(side+2*other+ref+1,side+129,side[2*other+ref]);
+        if(angle<0)for(int k=1;k<=other;++k)line[-k]=side[std::min(other,(k*inverse+256)>>9)];
+        scale=angle>0?std::min(2,int(vertical?rows:log)+9-int(std::bit_width(unsigned(3*inverse-2)))):int((log+rows-2)/4);
     }
     int predict(unsigned i,unsigned j)const{
         int x=int(vertical?i:j),y=int(vertical?j:i);
-        int pos=angle*(y+1),f=pos&31;
-        auto p=storage+32+x+(pos>>5);
+        int pos=angle*(y+1+ref),f=pos&31;
+        int z=32+ref+x+(pos>>5);check(z>=0&&z<=160);
+        auto p=storage+z;
         int v=p[1];
         if(f||(!colour&&gaussian)){
             if(colour)v=((32-f)*p[1]+f*p[2]+16)>>5;
@@ -493,9 +622,11 @@ struct Angular {
                 v=std::clamp(sum>>6,0,peak);
             }
         }
-        if(angle>=0&&scale>=0&&x<(3<<scale)){
+        if(!ref&&angle>=0&&scale>=0&&x<(3<<scale)){
             int w=32>>((2*x)>>scale);
-            int delta=angle?side[y+1+(((x+1)*inverse+256)>>9)]-v:side[y+1]-side[0];
+            int at=y+1+(((x+1)*inverse+256)>>9);
+            check(at<=128);
+            int delta=angle?side[at]-v:side[y+1]-side[0];
             v=std::clamp(v+((delta*w+32)>>6),0,peak);
         }
         return v;
@@ -543,17 +674,22 @@ struct Offset {
     }
 };
 
+#include "vvc_matrix.inc"
+#include "vvc_edges.inc"
 struct Picture {
     const Intra& cfg;
     Cabac code;
     HevcVisiblePicture out{};
-    struct Block {std::uint8_t log{},mode{};};
+    bool deltaRead{};
+    struct Block {std::uint8_t log{},rows{},qt{},mode{};bool mip{};};
     std::vector<Block> blocks,colour;
+    std::vector<Alf::Unit> filters;
     std::vector<std::array<Offset,3>> offsets;
     unsigned sub,cols;
     Picture(const Intra& s,Bits b):cfg(s),code(b,s.qp),blocks((s.width/4)*(s.height/4)),
         colour(s.dual?blocks.size():0),sub(s.chroma==1),cols(((s.width-1)>>s.ctu)+1){
         out.bit_depth=s.depth;out.chroma=s.chroma;out.vui=s.vui;
+        if(s.adaptive.enabled[0])filters.resize(cols*(((s.height-1)>>s.ctu)+1));
         if(s.saoY||s.saoC)offsets.resize(cols*(((s.height-1)>>s.ctu)+1));
         for(unsigned c=0;c<(s.chroma?3u:1u);++c){
             auto& p=out.planes[c];
@@ -565,24 +701,22 @@ struct Picture {
         if(x>=cfg.width||y>=cfg.height)return {};
         return (uv?colour:blocks)[(y/4)*(cfg.width/4)+x/4];
     }
-    void reconstructBlock(unsigned x,unsigned y,unsigned log,unsigned c,unsigned mode,bool coded){
+    void reconstructBlock(unsigned x,unsigned y,unsigned log,unsigned rows,unsigned c,unsigned mode,Transform& tx,unsigned low,unsigned matrixId=0,unsigned ref=0){
         unsigned shift=c?sub:0;
-        x>>=shift;y>>=shift;log-=shift;
-        const unsigned n=1u<<log;
+        x>>=shift;y>>=shift;log-=shift;rows-=shift;
+        const unsigned n=1u<<log,h=1u<<rows;
         auto& p=out.planes[c];
-        std::vector<int> residual;
-        if(coded){
-            Residual r{.code=code,.log=log,.channel=c,.dependent=cfg.dependent,.hidden=cfg.hidden};
-            residual=r.decode(unsigned(cfg.q[c]),cfg.depth);
-        }
+        int angle=wideMode(int(mode),log,rows);
+        auto residual=tx.inverse(log,rows,cfg.depth,cfg.mts&&!c&&!matrixId,angle,low);
+        bool coded=!residual.empty();
         auto pixel=[&](unsigned a,unsigned b)->std::uint16_t&{return p.samples[b*p.width+a];};
-        int refs[129];
-        auto* corner=refs+64;
+        int refs[135];
+        auto* corner=refs+67;
         bool have=false;
         int last=1<<(cfg.depth-1);
-        const int length=2*int(n);
-        for(int i=-length;i<=length;++i){
-            unsigned a=x-1+std::max(0,i),b=y-1+std::max(0,-i);
+        const int length=matrixId?int(h)+1:2*int(h)+int(ref),width=matrixId?int(n)+1:2*int(n)+int(ref);
+        for(int i=-length;i<=width;++i){
+            unsigned a=x-1-ref+std::max(0,i),b=y-1-ref+std::max(0,-i);
             if(prior(a<<shift,b<<shift,c&&cfg.dual).log){
                 last=pixel(a,b);
                 if(!have)std::fill(corner-length,corner+i,last);
@@ -590,9 +724,17 @@ struct Picture {
             }
             corner[i]=last;
         }
-        if(!c&&n>=8&&(mode==0||mode==2||mode==34||mode==66)){
+        // All directional interpolation kernels preserve a constant field.
+        // Keep matrix prediction separate because it applies learned offsets.
+        if(!coded&&!matrixId&&std::all_of(corner-length,corner+width,[last](int v){return v==last;})){
+            for(unsigned j=0;j<h;++j)std::fill_n(&pixel(x,y+j),n,std::uint16_t(last));
+            return;
+        }
+        bool smooth=angle==0||angle==2||angle==34||angle==66||angle==-12||angle==-10||
+                    angle==-6||angle==72||angle==76||angle==78||angle==80||angle==-14;
+        if(!ref&&!matrixId&&!c&&n*h>32&&smooth){
             int previous=corner[-length];
-            for(int i=1-length;i<length;++i){
+            for(int i=1-length;i<width;++i){
                 int sample=corner[i];
                 corner[i]=(previous+2*sample+corner[i+1]+2)>>2;
                 previous=sample;
@@ -603,47 +745,108 @@ struct Picture {
             if(coded)base+=residual[j*n+i];
             pixel(x+i,y+j)=std::uint16_t(std::clamp(base,0,peak));
         };
+        if(matrixId){
+            matrixPredict((matrixId-1)/2,(matrixId-1)%2,n,h,corner,peak,store);
+            return;
+        }
         if(mode>1){
-            Angular predictor(corner,mode,log,c!=0,peak);
-            for(unsigned j=0;j<n;++j)for(unsigned i=0;i<n;++i)store(i,j,predictor.predict(i,j));
+            Angular predictor(corner,angle,log,rows,c!=0,peak,ref);
+            for(unsigned j=0;j<h;++j)for(unsigned i=0;i<n;++i)store(i,j,predictor.predict(i,j));
             return;
         }
         int sum=0;
-        for(int i=1;i<=int(n);++i)sum+=corner[-i]+corner[i];
-        int average=(sum+int(n))>>(log+1);
-        unsigned scale=(log-1)/2;
-        auto weight=[&](unsigned pos){return 32>>std::min(6u,(pos*2)>>scale);};
-        for(unsigned j=0;j<n;++j)for(unsigned i=0;i<n;++i){
+        if(n>=h)for(int i=1;i<=int(n);++i)sum+=corner[i+int(ref)];
+        if(h>=n)for(int i=1;i<=int(h);++i)sum+=corner[-i-int(ref)];
+        unsigned dcShift=std::max(log,rows)+unsigned(n==h);
+        int average=(sum+(1<<(dcShift-1)))>>dcShift;
+        unsigned scale=(log+rows-2)/4;
+        auto weight=[&](unsigned pos){return ref?0:32>>std::min(6u,(pos*2)>>scale);};
+        for(unsigned j=0;j<h;++j)for(unsigned i=0;i<n;++i){
             int base=average,left=corner[-1-int(j)],top=corner[1+i];
             if(!mode){
-                int h=int(n-1-i)*left+int(i+1)*corner[1+n];
-                int v=int(n-1-j)*top+int(j+1)*corner[-1-int(n)];
-                base=(h+v+int(n))>>(log+1);
+                int hor=int(n-1-i)*left+int(i+1)*corner[1+n];
+                int ver=int(h-1-j)*top+int(j+1)*corner[-1-int(h)];
+                base=((hor<<rows)+(ver<<log)+int(n*h))>>(log+rows+1);
             }
             store(i,j,base+(((left-base)*weight(i)+(top-base)*weight(j)+32)>>6));
         }
     }
-    void tree(unsigned x,unsigned y,unsigned log,bool uv){
+    void tree(unsigned x,unsigned y,unsigned log,unsigned rows,bool uv,
+              unsigned qtDepth,unsigned depth=0,unsigned forbidden=0){
         if(x>=cfg.width||y>=cfg.height)return;
-        unsigned n=1u<<log,minLog=uv?cfg.chromaQt:cfg.minQt;
-        bool divide=x+n>cfg.width||y+n>cfg.height;
-        if(!divide&&log>minLog){
-            auto smaller=[&](Block b){return b.log&&b.log<log;};
-            auto ctx=unsigned(smaller(prior(x-1,y,uv)))+smaller(prior(x,y-1,uv));
-            divide=code.bin(split+ctx)!=0;
+        const unsigned n=1u<<log,h=1u<<rows,minLog=uv?cfg.chromaQt:cfg.minQt;
+        const auto& bounds=cfg.limits[uv];
+        bool divide=x+n>cfg.width||y+h>cfg.height;
+        bool qt=!depth&&log>minLog;
+        bool binary=depth<bounds.depth&&std::max(log,rows)<=bounds.binary;
+        bool ternary=depth<bounds.depth&&std::max(log,rows)<=std::min(6u,bounds.ternary);
+        if(uv&&n*h<=(16u<<(2*sub)))binary=false;
+        if(uv&&n*h<=(32u<<(2*sub)))ternary=false;
+        bool bv=binary&&log>cfg.minCb&&forbidden!=1&&(!uv||log>2+sub);
+        bool bh=binary&&rows>cfg.minCb&&forbidden!=2;
+        bool tv=ternary&&log>cfg.minCb+1&&(!uv||log>3+sub);
+        bool th=ternary&&rows>cfg.minCb+1;
+        unsigned options=bv+bh+tv+th+2*qt;
+        auto left=prior(x-1,y,uv),top=prior(x,y-1,uv);
+        bool quad=qt;
+        if(divide)check(qt&&(!(bv||bh)||(x+n>cfg.width&&y+h>cfg.height)));
+        else if(options){
+            auto ctx=unsigned(left.rows&&left.rows<rows)+(top.log&&top.log<log);
+            divide=code.bin(split+ctx+3*((options-1)/2))!=0;
+            if(divide&&qt&&(bv||bh||tv||th)){
+                unsigned neighbours=(left.qt>qtDepth)+(top.qt>qtDepth);
+                quad=code.bin(splitQt+neighbours+3*(qtDepth>=2))!=0;
+            }
+        }
+        if(cfg.delta&&!uv&&2*cfg.ctu-log-rows<=cfg.subdiv)deltaRead=false;
+        if(divide&&quad){
+            check(log>2&&rows==log);
+            for(unsigned i=0;i<4;++i)
+                tree(x+(i%2)*(n/2),y+(i/2)*(h/2),log-1,rows-1,uv,qtDepth+1);
+            return;
         }
         if(divide){
-            check(log>minLog&&log>2);
-            for(unsigned i=0;i<4;++i)tree(x+(i%2)*(n/2),y+(i/2)*(n/2),log-1,uv);
+            unsigned hor=bh+th,ver=bv+tv;
+            bool vertical=ver!=0;
+            if(ver&&hor){
+                unsigned a=n>>top.log,l=h>>left.rows;
+                unsigned ctx=ver>hor?4:ver<hor?3:!left.rows||!top.log||a==l?0:a<l?1:2;
+                vertical=code.bin(orientation+ctx)!=0;
+            }
+            bool half=vertical?bv:bh;
+            if(half&&(vertical?tv:th))half=code.bin(binarySplit+2*vertical+(depth<=1))!=0;
+            for(unsigned i=0;i<(half?2u:3u);++i){
+                unsigned part=half||i==1?1:2;
+                unsigned offset=(vertical?n:h)*(half?i*2:i==2?3:i)/4;
+                tree(x+(vertical?offset:0),y+(vertical?0:offset),log-(vertical?part:0),
+                     rows-(vertical?0:part),uv,qtDepth,depth+1,!half&&i==1?(vertical?1:2):0);
+            }
             return;
         }
         bool hasColour=cfg.chroma&&(!cfg.dual||uv);
-        check(log>=2+(hasColour?sub:0)&&log<=5);
-        unsigned mode=uv?prior(x+n/2,y+n/2).mode:
-            lumaMode(code,prior(x-1,y+n-1).mode,(y&((1u<<cfg.ctu)-1))?prior(x+n-1,y-1).mode:0);
+        check(std::min(log,rows)>=2+(hasColour?sub:0)&&std::max(log,rows)<=5);
+        unsigned matrixId=0,ref=0;
+        if(!uv){
+            if(cfg.ibc)check(!code.bin(skipI)&&!code.bin(copyI));
+            if(cfg.bdpcm&&std::max(log,rows)<=cfg.ts)check(!code.bin(bdY));
+            if(cfg.mip&&code.bin(matrix+(std::abs(int(log)-int(rows))>1?3:prior(x-1,y).mip+prior(x,y-1).mip))){
+                unsigned flip=code.bypass();
+                unsigned bits=n*h==16?4:(n==4||h==4||n*h==64)?3:2;
+                unsigned id=code.bypass(bits);
+                if(bits==2&&id>=2)id=2*id-2+code.bypass();
+                matrixId=2*id+flip+1;
+            }else{
+                if(cfg.mrl&&(y% (1u<<cfg.ctu))&&code.bin(refLine))ref=1+code.bin(refMore);
+                if(!ref&&cfg.isp&&n*h>16)check(!code.bin(ispFlag));
+            }
+        }
+        unsigned mode=matrixId?0:uv?prior(x+n/2,y+h/2).mode:
+            lumaMode(code,prior(x-1,y+h-1).mode,(y&((1u<<cfg.ctu)-1))?prior(x+n-1,y-1).mode:0,ref!=0);
         unsigned cm=mode;
         bool u=false,v=false;
         if(hasColour){
+            if(cfg.bdpcm&&std::max(log,rows)-sub<=cfg.ts)check(!code.bin(bdC));
+            if(cfg.cclm)check(!code.bin(linearC));
             if(code.bin(chromaMode)){
                 constexpr unsigned choices[]{0,50,18,1};
                 cm=choices[code.bypass(2)];
@@ -651,14 +854,32 @@ struct Picture {
             }
             u=code.bin(cb)!=0;v=code.bin(cr+u)!=0;
         }
-        if(!uv)reconstructBlock(x,y,log,0,mode,code.bin(luma)!=0);
-        if(hasColour){
-            reconstructBlock(x,y,log,1,cm,u);
-            reconstructBlock(x,y,log,2,cm,v);
+        bool coded=!uv&&code.bin(luma);
+        if(cfg.delta&&!deltaRead&&(coded||u||v)){
+            check(!code.bin(deltaQ));deltaRead=true;
         }
-        for(unsigned j=y;j<y+n;j+=4)
+        if(cfg.joint&&(u||v))check(!code.bin(jointFlag+2*unsigned(u)+v-1));
+        Transform blocksTx[3];
+        bool hasAc=false,lowOnly=true;
+        for(unsigned c=0;c<3;++c){
+            if(!(c==0?coded:c==1?u:v))continue;
+            unsigned w=log-(c?sub:0),height=rows-(c?sub:0);
+            if(std::max(w,height)<=cfg.ts)check(!code.bin(skipTx+unsigned(c!=0)));
+            Residual r{.code=code,.log=w,.logH=height,.channel=c,.dependent=cfg.dependent,.hidden=cfg.hidden};
+            blocksTx[c]=r.decode(unsigned(cfg.q[c]),cfg.depth);
+            hasAc|=r.ac;lowOnly&=!r.outside;
+        }
+        unsigned low=0;
+        if(cfg.lfnst&&hasAc&&lowOnly&&(!matrixId||std::min(log,rows)>=4)&&code.bin(lowFreq+cfg.dual))
+            low=1+code.bin(lowFreq+2);
+        if(!uv)reconstructBlock(x,y,log,rows,0,mode,blocksTx[0],low,matrixId,ref);
+        if(hasColour){
+            reconstructBlock(x,y,log,rows,1,cm,blocksTx[1],uv?low:0);
+            reconstructBlock(x,y,log,rows,2,cm,blocksTx[2],uv?low:0);
+        }
+        for(unsigned j=y;j<y+h;j+=4)
             std::fill_n((uv?colour:blocks).data()+(j/4)*(cfg.width/4)+x/4,n/4,
-                        Block{std::uint8_t(log),std::uint8_t(mode)});
+                        Block{std::uint8_t(log),std::uint8_t(rows),std::uint8_t(qtDepth),std::uint8_t(mode),matrixId!=0});
     }
     void unit(unsigned x,unsigned y){
         if(!offsets.empty()){
@@ -673,20 +894,55 @@ struct Picture {
                 }
             }
         }
-        tree(x,y,cfg.ctu,false);
-        if(cfg.dual)tree(x,y,cfg.ctu,true);
+        if(!filters.empty())cfg.adaptive.read(code,filters,(y>>cfg.ctu)*cols+(x>>cfg.ctu),cols);
+        if(cfg.dual&&cfg.ctu==7){
+            for(unsigned i=0;i<4;++i){
+                unsigned a=x+64*(i%2),b=y+64*(i/2);
+                tree(a,b,6,6,false,1);tree(a,b,6,6,true,1);
+            }
+        }else{
+            tree(x,y,cfg.ctu,cfg.ctu,false,0);
+            if(cfg.dual)tree(x,y,cfg.ctu,cfg.ctu,true,0);
+        }
+    }
+    void edges(unsigned c){
+        auto& plane=out.planes[c];
+        unsigned s=c?sub:0;
+        bool uv=c&&cfg.dual;
+        EdgeFilter filter(cfg,c);
+        if(!filter.tc)return;
+        for(bool horizontal:{false,true}){
+            unsigned limit=horizontal?plane.height:plane.width;
+            unsigned extent=horizontal?plane.width:plane.height;
+            for(unsigned pos=c?8:4;pos<limit;pos+=c?8:4){
+                bool top=horizontal&&!((pos<<s)% (1u<<cfg.ctu));
+                for(unsigned i=0;i<extent;i+=4>>s){
+                    unsigned x=horizontal?i:pos,y=horizontal?pos:i;
+                    auto size=[&](Block v){return horizontal?v.rows:v.log;};
+                    unsigned right=size(prior(x<<s,y<<s,uv));
+                    check(right>=2+s);
+                    if(pos% (1u<<(right-s)))continue;
+                    unsigned left=size(prior((x<<s)-!horizontal,(y<<s)-horizontal,uv));
+                    check(left>=2+s);
+                    filter.apply(plane.samples.data()+y*plane.width+x,horizontal?int(plane.width):1,
+                                 horizontal?1:int(plane.width),4>>s,1<<(left-s),1<<(right-s),top);
+                }
+            }
+        }
     }
     void finish(const Parser& p){
         code.end();
         for(unsigned c=0;c<(cfg.chroma?3u:1u);++c){
             auto& plane=out.planes[c];
             unsigned shift=c?sub:0;
+            if(cfg.deblock)edges(c);
             if(c?cfg.saoC:cfg.saoY){
                 auto source=plane.samples;
                 unsigned size=1u<<(cfg.ctu-shift);
                 for(unsigned i=0;i<offsets.size();++i)
                     offsets[i][c].apply(plane,source,(i%cols)*size,(i/cols)*size,size,cfg.depth);
             }
+            cfg.adaptive.apply(plane,filters,cols,c,shift,cfg.depth,cfg.ctu);
             if(p.left||p.right||p.top||p.bottom){
                 unsigned w=p.info.width>>shift,h=p.info.height>>shift;
                 for(unsigned j=0;j<h;++j){

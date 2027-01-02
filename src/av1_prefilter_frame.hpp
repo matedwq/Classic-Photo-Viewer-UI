@@ -23,11 +23,16 @@ class Av1PrefilterAssembler {
     Av1TileLayout layout_;
     unsigned next_{},count_{};
     bool finished_{};
+    void validate(const Av1TileExtent&,const Av1TileReconstruction&,unsigned index) const;
+    void commit(const Av1TileExtent&,const Av1TileReconstruction&);
 public:
     Av1PrefilterAssembler(const Av1Sequence&,const Av1FramePrefix&,const Av1TileLayout&);
     Av1PrefilterAssembler(const Av1PrefilterAssembler&)=delete;
     Av1PrefilterAssembler& operator=(const Av1PrefilterAssembler&)=delete;
     void add(const Av1TileExtent&,const Av1TileReconstruction&);
+    // Consume one or two complete, ordered tiles. The last reconstruction
+    // already owns a full-sized backing store, including earlier tile rows.
+    void consume(std::span<const Av1TileExtent>,std::span<Av1TileReconstruction*>);
     Av1PrefilterFrame finish();
 };
 // Native coded keyframe item decode. Every tile must complete entropy

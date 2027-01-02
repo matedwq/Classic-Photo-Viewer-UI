@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <utility>
 #include <memory>
+#include <cstring>
 #include <tuple>
 namespace cpv {
 namespace {
@@ -41,18 +42,14 @@ Av1PrefilterAssembler::Av1PrefilterAssembler(const Av1Sequence& s,const Av1Frame
         total+=std::uint64_t(a.stride)*a.padded_height;
     }
     if(total>128ull*1024*1024)throw std::runtime_error("AV1 prefilter frame budget");
-    for(unsigned p=0;p<result_.plane_count;++p){
-        auto& a=result_.planes[p];a.pixels.resize(std::size_t(a.stride)*a.padded_height,65535);
-    }
 }
-void Av1PrefilterAssembler::add(const Av1TileExtent& t,const Av1TileReconstruction& tile){
+void Av1PrefilterAssembler::validate(const Av1TileExtent& t,const Av1TileReconstruction& tile,unsigned index)const{
     const unsigned cols=static_cast<unsigned>(layout_.col_starts.size()-1);
-    if(finished_||!tile.finished()||next_>=count_||t.id!=next_||t.row!=next_/cols||t.col!=next_%cols||
+    if(finished_||!tile.finished()||index>=count_||t.id!=index||t.row!=index/cols||t.col!=index%cols||
        t.mi_x0!=layout_.col_starts[t.col]||t.mi_x1!=layout_.col_starts[t.col+1]||
        t.mi_y0!=layout_.row_starts[t.row]||t.mi_y1!=layout_.row_starts[t.row+1])
         throw std::runtime_error("AV1 prefilter tile sequence");
     // Preflight all planes before committing any tile pixels.
-    std::array<Av1PredictionPlane,3> views{};
     for(unsigned p=0;p<result_.plane_count;++p){
         const unsigned sx=p?result_.sequence.sx:0,sy=p?result_.sequence.sy:0;
         const auto v=tile.plane(p);const auto& dst=result_.planes[p];
@@ -62,10 +59,43 @@ void Av1PrefilterAssembler::add(const Av1TileExtent& t,const Av1TileReconstructi
            v.tile_x1>v.width||v.tile_y1>v.height||v.stride<v.width||
            v.height>v.pixels.size()/v.stride)
             throw std::runtime_error("AV1 prefilter tile plane geometry");
-        views[p]=v;
     }
+}
+void Av1PrefilterAssembler::add(const Av1TileExtent& t,const Av1TileReconstruction& tile){
+    validate(t,tile,next_);
+    commit(t,tile);
+}
+void Av1PrefilterAssembler::consume(std::span<const Av1TileExtent> positions,
+                                    std::span<Av1TileReconstruction*> tiles){
+    if(next_||positions.size()!=count_||tiles.size()!=count_||count_>2)
+        throw std::runtime_error("AV1 tile handoff");
+    for(unsigned i=0;i<count_;++i){
+        if(!tiles[i])throw std::runtime_error("AV1 missing reconstruction");
+        validate(positions[i],*tiles[i],i);
+    }
+    auto& last=*tiles.back();
     for(unsigned p=0;p<result_.plane_count;++p){
-        const auto& v=views[p];auto& dst=result_.planes[p];
+        auto& dst=result_.planes[p];auto& plane=last.planes_[p];
+        if(plane.x1!=dst.stride||plane.y1!=dst.padded_height)
+            throw std::runtime_error("AV1 incomplete tile coverage");
+        if(plane.w!=dst.stride){
+            for(unsigned y=plane.y0;y<plane.y1;++y){
+                auto row=plane.pixels.data()+plane.x0;
+                std::memmove(row+std::size_t(y)*dst.stride,row+std::size_t(y)*plane.w,
+                             sizeof(*row)*(plane.x1-plane.x0));
+            }
+        }
+        plane.pixels.resize(std::size_t(dst.stride)*dst.padded_height);
+        dst.pixels=std::move(plane.pixels);
+    }
+    last.finished_=false;last.failed_=true;
+    if(count_==2)commit(positions[0],*tiles[0]);
+    ++next_;
+}
+void Av1PrefilterAssembler::commit(const Av1TileExtent&,const Av1TileReconstruction& tile){
+    for(unsigned p=0;p<result_.plane_count;++p){
+        const auto v=tile.plane(p);auto& dst=result_.planes[p];
+        if(dst.pixels.empty())dst.pixels.resize(std::size_t(dst.stride)*dst.padded_height,65535);
         for(unsigned y=v.tile_y0;y<v.tile_y1;++y)
             std::copy_n(v.pixels.begin()+std::size_t(y)*v.stride+v.tile_x0,v.tile_x1-v.tile_x0,
                         dst.pixels.begin()+std::size_t(y)*dst.stride+v.tile_x0);
@@ -219,10 +249,18 @@ Av1PrefilterFrame decode_frame(std::span<const std::uint8_t> data,bool deblock,s
             if(pairs&&i+1<group.tiles.size()){
                 std::array<std::unique_ptr<Av1TileReconstruction>,2> tiles;
                 heif_parallel_for(0,2,2,[&](size_t k){tiles[k]=decodeTile(group.tiles[i+k]);});
-                for(auto& tile:tiles)result.add(group.tiles[i++],*tile);
+                if(!decode_policy.scalar&&groups.size()==1&&group.tiles.size()==2){
+                    Av1TileReconstruction* pair[]{tiles[0].get(),tiles[1].get()};
+                    result.consume(group.tiles,pair);
+                    i+=2;
+                }else for(auto& tile:tiles)result.add(group.tiles[i++],*tile);
             }else{
                 const auto& v=group.tiles[i++];
-                result.add(v,*decodeTile(v));
+                auto tile=decodeTile(v);
+                if(!decode_policy.scalar&&groups.size()==1&&group.tiles.size()==1){
+                    Av1TileReconstruction* single[]{tile.get()};
+                    result.consume(group.tiles,single);
+                }else result.add(v,*tile);
             }
         }
     }

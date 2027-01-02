@@ -31,7 +31,7 @@ def check(row, path, old, new):
     b, _ = probe(new, path, '--view')
     for pair in (a, b):
         assert pair[0].startswith('thumb ') and pair[1].startswith('viewer ')
-    from stage89_colour import compare
+    from stage90_colour import compare
     assert a[0].split()[-1] == b[0].split()[-1]
     before_hash, after_hash = a[1].split()[-1], b[1].split()[-1]
     assert compare(item['sha'], before_hash, after_hash), (item['id'], before_hash, after_hash)

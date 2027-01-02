@@ -1,0 +1,371 @@
+// RIVE 7 vector subset. Only typed numbers are passed to the native SVG
+// rasterizer. Asset contents and names never become markup or file paths.
+namespace cpv::scene::rive {
+struct Object {
+    unsigned kind{};
+    std::map<unsigned,double> fields;
+    std::vector<unsigned> children;
+    double get(unsigned key,double fallback=0) const {
+        auto it=fields.find(key);
+        return it==fields.end()?fallback:it->second;
+    }
+    unsigned id(unsigned key,unsigned fallback=0)const{
+        double v=get(key,fallback);
+        require(v>=0&&v<=4294967295.&&v==std::floor(v));
+        return unsigned(v);
+    }
+};
+struct Reader {
+    B bytes;
+    size_t pos=4,properties{};
+    std::map<unsigned,unsigned> toc;
+    unsigned var(){
+        unsigned v=0;
+        for(unsigned shift=0;shift<=28;shift+=7){
+            require(pos<bytes.size());
+            unsigned byte=bytes[pos++];
+            require(shift<28||byte<16);
+            v|=(byte&127)<<shift;
+            if(byte<128)return v;
+        }
+        throw std::runtime_error("Invalid Rive integer");
+    }
+    unsigned word(){auto v=le(bytes,pos,4);pos+=4;return v;}
+    void header(){
+        require(bytes.size()<=64u<<20&&var()==7);
+        var();var();
+        std::vector<unsigned> ids;
+        for(unsigned k;(k=var());){
+            require(ids.size()<8192);
+            ids.push_back(k);
+        }
+        unsigned bits{};
+        for(unsigned i=0;i<ids.size();++i){
+            if(i%4==0)bits=word();
+            require(toc.emplace(ids[i],bits&3).second);
+            bits>>=2;
+        }
+    }
+    unsigned wire(unsigned k)const{
+        if(auto it=toc.find(k);it!=toc.end())return it->second;
+        switch(k){
+        case 4:case 55:case 138:case 203:case 212:case 246:case 268:case 280:
+        case 359:case 362:case 582:case 588:case 911:case 920:case 1126:case 1128:return 1;
+        case 37:case 38:case 88:return 3;
+        case 20:case 21:case 24:case 25:case 26:case 31:case 33:case 34:case 35:
+        case 39:case 42:case 46:case 47:case 58:case 70:case 114:case 115:case 116:
+        case 123:case 124:case 126:case 127:case 140:case 161:case 162:case 163:
+        case 172:case 177:case 182:case 183:case 184:case 199:case 200:case 243:
+        case 274:case 285:case 286:case 363:case 366:case 367:case 370:case 371:
+        case 380:case 381:case 390:case 498:case 499:case 523:case 524:case 592:
+        case 690:case 692:case 706:case 707:case 864:case 865:case 907:case 908:
+        case 975:case 976:case 1040:case 1041:return 2;
+        default:
+            if((k>=7&&k<=18)||(k>=63&&k<=66)||(k>=79&&k<=87)||(k>=89&&k<=91)||
+               (k>=104&&k<=109)||(k>=337&&k<=340)||(k>=504&&k<=519)||(k>=640&&k<=645)||
+               (k>=806&&k<=811)||(k>=1103&&k<=1107))return 2;
+            return 0;
+        }
+    }
+    Object read(unsigned type){
+        Object obj{type};
+        for(unsigned k;(k=var());){
+            require(++properties<=500000&&obj.fields.size()<512);
+            double v{};
+            switch(wire(k)){
+            case 0:v=var();break;
+            case 1:{
+                auto n=var();require(n<=bytes.size()-pos);pos+=n;continue;
+            }
+            case 2:v=std::bit_cast<float>(word());require(std::isfinite(v));break;
+            default:v=word();break;
+            }
+            obj.fields[k]=v;
+        }
+        return obj;
+    }
+};
+struct Key {unsigned frame,interp,curve;double value;};
+struct Track {
+    unsigned target,property;
+    std::vector<Key> keys;
+    bool color{};
+    double value(const std::vector<Object>& objects,unsigned frame)const{
+        auto it=std::upper_bound(keys.begin(),keys.end(),frame,
+                                 [](unsigned t,const Key& k){return t<k.frame;});
+        if(it==keys.begin())return it->value;
+        const auto& a=it[-1];
+        if(it==keys.end()||!a.interp||frame==a.frame)return a.value;
+        double u=double(frame-a.frame)/(it->frame-a.frame);
+        if(a.interp==2&&a.curve<objects.size()){
+            auto& c=objects[a.curve];
+            unsigned k=c.kind==163?337:63;
+            auto cubic=[](double t,double x,double y){
+                double r=1-t;
+                return t*(3*r*(r*x+t*y)+t*t);
+            };
+            double lo=0,hi=1;
+            for(unsigned j=0;j<20;++j){
+                double m=(lo+hi)*.5;
+                if(cubic(m,c.get(k),c.get(k+2,1))<u)lo=m;else hi=m;
+            }
+            u=cubic((lo+hi)*.5,c.get(k+1),c.get(k+3,1));
+        }
+        if(!color)return a.value+(it->value-a.value)*u;
+        unsigned v=0;
+        for(unsigned shift=0;shift<32;shift+=8){
+            double x=(unsigned(a.value)>>shift)&255,y=(unsigned(it->value)>>shift)&255;
+            v|=unsigned(std::clamp(x+(y-x)*u+.5,0.,255.))<<shift;
+        }
+        return v;
+    }
+};
+using String=std::string;
+static String num(double x){
+    require(std::isfinite(x)&&std::abs(x)<=1e7);
+    char buf[40];
+    auto r=std::to_chars(buf,buf+sizeof(buf),x,std::chars_format::general,10);
+    require(r.ec==std::errc{});
+    return String(buf,r.ptr);
+}
+static String xy(double x,double y){return num(x)+" "+num(y);}
+static String group(const Object& n){
+    return "<g transform=\"translate("+xy(n.get(13),n.get(14))+") rotate("+num(n.get(15)*57.29577951308232)+
+        ") scale("+xy(n.get(16,1),n.get(17,1))+")\" opacity=\""+num(std::clamp(n.get(18,1),0.,1.))+"\">";
+}
+static String paint(unsigned rgba,String name){
+    String s(6, '0');
+    for(unsigned i=0;i<6;++i)s[5-i]="0123456789abcdef"[(rgba>>(4*i))&15];
+    return " "+name+"=\"#"+s+"\" "+name+"-opacity=\""+num((rgba>>24)/255.)+"\"";
+}
+struct Canvas {
+    const std::vector<Object>& objects;
+    String xml;
+    unsigned shapes{},gradients{};
+    String path(const Object& p)const{
+        struct Point {double x,y,ix,iy,ox,oy;};
+        std::vector<Point> pts;
+        for(unsigned i:p.children){
+            const auto& v=objects[i];
+            if(v.kind!=5&&v.kind!=6&&v.kind!=34&&v.kind!=35)continue;
+            double x=v.get(24),y=v.get(25),a=0,b=0,l=0,r=0;
+            if(v.kind==6){a=v.get(84);l=v.get(85);b=v.get(86);r=v.get(87);}
+            if(v.kind==34||v.kind==35){
+                b=v.get(v.kind==34?79:82);a=b+3.141592653589793;
+                l=v.get(v.kind==34?80:83);r=v.get(v.kind==34?81:83);
+            }
+            pts.push_back({x,y,x+l*std::cos(a),y+l*std::sin(a),x+r*std::cos(b),y+r*std::sin(b)});
+        }
+        if(pts.size()<2)return {};
+        String d="M"+xy(pts[0].x,pts[0].y);
+        bool closed=p.get(32)!=0;
+        for(size_t i=1;i<pts.size()+closed;++i){
+            auto& a=pts[i-1];auto& b=pts[i%pts.size()];
+            if(a.ox==a.x&&a.oy==a.y&&b.ix==b.x&&b.iy==b.y)d+="L";
+            else d+="C"+xy(a.ox,a.oy)+" "+xy(b.ix,b.iy)+" ";
+            d+=xy(b.x,b.y);
+        }
+        if(closed)d+="Z";
+        return "<path d=\""+d+"\"/>";
+    }
+    String style(const Object& n){
+        String fill=" fill=\"none\"",stroke;
+        for(unsigned i:n.children){
+            const auto& p=objects[i];bool line=p.kind==24;
+            if((p.kind!=20&&!line)||!p.get(41,1))continue;
+            for(unsigned j:p.children){
+                auto& color=objects[j];
+                String name=line?"stroke":"fill",attr;
+                if(color.kind==18)attr=paint(color.id(37,0xff666666u),name);
+                else if(color.kind==22||color.kind==17){
+                    bool radial=color.kind==17;
+                    String tag=radial?"radialGradient":"linearGradient",id="r"+std::to_string(++gradients);
+                    double x=color.get(42),y=color.get(33),u=color.get(34),v=color.get(35);
+                    xml+="<defs><"+tag+" id=\""+id+"\" gradientUnits=\"userSpaceOnUse\" ";
+                    if(radial)xml+="cx=\""+num(x)+"\" cy=\""+num(y)+"\" r=\""+num(std::hypot(u-x,v-y))+"\">";
+                    else xml+="x1=\""+num(x)+"\" y1=\""+num(y)+"\" x2=\""+num(u)+"\" y2=\""+num(v)+"\">";
+                    for(unsigned s:color.children)if(auto& stop=objects[s];stop.kind==19){
+                        auto attrs=paint(stop.id(38,0xff000000),"stop");
+                        attrs.replace(1,4,"stop-color");
+                        xml+="<stop offset=\""+num(stop.get(39))+"\""+attrs+"/>";
+                    }
+                    xml+="</"+tag+"></defs>";
+                    attr=" "+name+"=\"url(#"+id+")\" "+name+"-opacity=\""+num(color.get(46,1))+"\"";
+                }else continue;
+                if(line)stroke=attr+" stroke-width=\""+num(p.get(47,1))+"\"";
+                else fill=attr+(p.get(40)?" fill-rule=\"evenodd\"":"");
+            }
+        }
+        return fill+stroke;
+    }
+    void draw(unsigned index,unsigned depth){
+        require(depth<64&&xml.size()<8u<<20);
+        const auto& n=objects[index];
+        if(index)xml+=group(n);
+        if(n.kind==1||n.kind==3){
+            String attrs=style(n);
+            if(n.kind==1){
+                if(attrs!=" fill=\"none\"")xml+="<rect width=\""+num(n.get(7))+"\" height=\""+num(n.get(8))+"\""+attrs+"/>";
+                xml+="<g transform=\"translate("+xy(n.get(11)*n.get(7),n.get(12)*n.get(8))+")\">";
+            }else{
+                xml+="<g"+attrs+">";
+                for(unsigned i:n.children){
+                    auto& p=objects[i];
+                    String geom;
+                    if(p.kind==16)geom=path(p);
+                    else if(p.kind==4||p.kind==7||p.kind==8||p.kind==51||p.kind==52){
+                        double w=p.get(20),h=p.get(21);
+                        if(w<=0||h<=0)continue;
+                        double x=-w*p.get(123,.5),y=-h*p.get(124,.5);
+                        if(p.kind==7)geom="<rect x=\""+num(x)+"\" y=\""+num(y)+"\" width=\""+num(w)+
+                            "\" height=\""+num(h)+"\" rx=\""+num(p.get(31))+"\"/>";
+                        else if(p.kind==4)geom="<ellipse cx=\""+num(x+w*.5)+"\" cy=\""+num(y+h*.5)+
+                            "\" rx=\""+num(w*.5)+"\" ry=\""+num(h*.5)+"\"/>";
+                        else{
+                            unsigned count=p.kind==8?3:p.id(125,5);require(count>=3&&count<=256);
+                            if(p.kind==52)count*=2;
+                            geom="<polygon points=\"";
+                            for(unsigned j=0;j<count;++j){
+                                double t=6.283185307179586*j/count,r=(p.kind==52&&j%2)?p.get(127,.5):1;
+                                geom+=xy(x+w*.5*(1+r*std::sin(t)),y+h*.5*(1-r*std::cos(t)))+" ";
+                            }
+                            geom+="\"/>";
+                        }
+                    }
+                    if(!geom.empty()&&attrs!=" fill=\"none\""){
+                        xml+=group(p)+geom+"</g>";++shapes;
+                        require(xml.size()<=8u<<20);
+                    }
+                }
+                xml+="</g>";
+            }
+        }
+        for(unsigned i:n.children){
+            auto kind=objects[i].kind;
+            if(kind==2||kind==3||kind==409||kind==147)draw(i,depth+1);
+        }
+        xml+="</g>";
+    }
+};
+struct Movie {
+    std::vector<Object> objects;
+    std::vector<Track> tracks;
+    unsigned width{},height{},start{},end{},loop{};
+    double rate{};
+    bool reverse{};
+    void load(Reader& r){
+        Object timeline;
+        unsigned target=0,property=0;
+        for(unsigned count=0;r.pos<r.bytes.size();++count){
+            require(count<100000);
+            unsigned type=r.var();
+            if(!objects.empty()&&(type==1||type==53||(type==31&&timeline.kind)))break;
+            auto o=r.read(type);
+            if(objects.empty()&&type!=1)continue;
+            if(type==447||type==446||type==643)continue; // attached bindings have no component ID
+            if(type==31){timeline=std::move(o);continue;}
+            if(!timeline.kind){
+                require(objects.size()<50000);
+                objects.push_back(std::move(o));continue;
+            }
+            if(type==25){target=o.id(51);property=0;}
+            if(type==26){
+                property=o.id(53);
+                if(target<objects.size()&&property)tracks.push_back({target,property});
+            }
+            if((type==30||type==37||type==84||type==450)&&target<objects.size()&&property){
+                auto& track=tracks.back();
+                auto t=o.id(67);
+                require(track.keys.empty()||(track.keys.back().frame<=t&&track.color==(type==37)));
+                track.color=type==37;
+                double v=track.color?o.id(88):o.get(type==84?181:type==450?631:70);
+                track.keys.push_back({t,o.id(68,1),o.id(69,~0u),v});
+            }
+        }
+        require(!objects.empty());
+        double w=objects[0].get(7),h=objects[0].get(8);
+        require(w>0&&h>0&&w<=65536&&h<=65536);
+        width=unsigned(std::ceil(w));height=unsigned(std::ceil(h));
+        dimensions(width,height);
+        for(unsigned i=1;i<objects.size();++i){
+            auto parent=objects[i].id(5);
+            if(parent<objects.size())objects[parent].children.push_back(i);
+        }
+        std::erase_if(tracks,[](auto& a){return a.keys.empty();});
+        unsigned fps=timeline.id(56,60),length=timeline.id(57,60);
+        double speed=timeline.get(58,1);
+        reverse=speed<0;
+        rate=fps*std::abs(speed);loop=timeline.id(59);
+        start=timeline.get(62)?timeline.id(60):0;
+        end=timeline.get(62)?timeline.id(61,length):length;
+        require(start<=end&&end<=length&&length<=200000&&loop<=2);
+        if(tracks.empty()||!speed||start==end){end=start;loop=0;rate=0;}
+        else require(rate>=.1&&rate<=1000);
+    }
+    unsigned time(unsigned frame)const{
+        auto offset=frame>end-start?2*(end-start)-frame:frame;
+        return reverse?end-offset:start+offset;
+    }
+    std::vector<double> evaluate(unsigned frame)const{
+        std::vector<double> values;
+        values.reserve(tracks.size());
+        unsigned t=time(frame);
+        for(const auto& a:tracks)values.push_back(a.value(objects,t));
+        return values;
+    }
+    Image render(const std::vector<double>& values,unsigned edge)const{
+        std::vector<Object> sample;
+        if(!tracks.empty()){
+            sample=objects;
+            for(size_t i=0;i<tracks.size();++i){
+                const auto& a=tracks[i];
+                sample[a.target].fields[a.property]=values[i];
+            }
+        }
+        const auto& board=sample.empty()?objects:sample;
+        Canvas c{board,"<svg width=\""+num(width)+"\" height=\""+num(height)+"\" viewBox=\"0 0 "+
+            xy(objects[0].get(7),objects[0].get(8))+"\">"};
+        c.draw(0,0);require(c.shapes>0);
+        c.xml+="</svg>";
+        Image im;
+        read_svg({reinterpret_cast<const std::uint8_t*>(c.xml.data()),c.xml.size()},&im,edge);
+        return im;
+    }
+};
+Scene parse(B b){
+    auto movie=std::make_shared<Movie>();
+    Reader reader{b};
+    reader.header();movie->load(reader);
+    unsigned length=movie->end-movie->start;
+    unsigned frames=length?length*(movie->loop==2?2:1)+unsigned(movie->loop==0):1;
+    Scene scene{{"Rive",movie->width,movie->height},frames,unsigned(!movie->loop)};
+    scene.draw=[movie,frames](unsigned i,unsigned edge){
+        require(i<frames);return movie->render(movie->evaluate(i),edge);
+    };
+    scene.preview=true; // first artboard and timeline, no application logic
+    if(frames>1){
+        if(!decode_policy.scalar){
+            // Compare every sampled property before reusing a held frame.
+            // ScenePlayback can also retain a whole short loop within its budget.
+            scene.present=[movie,frames,previous=std::vector<double>{}](unsigned i,Image& out)mutable{
+                require(i<frames);
+                auto sample=movie->evaluate(i);
+                if(!out.pixels.empty()&&previous==sample)return false;
+                out=movie->render(sample,0);
+                previous=std::move(sample);
+                return true;
+            };
+        }
+        double rate=scene.framesPerSecond=movie->rate;
+        scene.delay=[rate](unsigned){return unsigned(1000/rate+.5);};
+        scene.durationNS.reserve(frames);
+        std::uint64_t previous=0;
+        for(unsigned i=1;i<=frames;++i){
+            auto ns=std::uint64_t(1e9*i/rate+.5);
+            scene.durationNS.push_back(ns-previous);
+            previous=ns;
+        }
+    }
+    return scene;
+}
+} // namespace cpv::scene::rive

@@ -3,6 +3,7 @@
 #include "decode_policy.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include "plane_range.hpp"
 #include "heif_parallel.hpp"
 #include <stdexcept>
@@ -185,6 +186,34 @@ Image av1_to_bgra(const Av1NativeRaster& r,bool display,unsigned edge,unsigned w
         }
     };
     if(std::uint64_t(w)*h<524288)workers=1;
+    if(w==ow&&h==oh&&!decode_policy.scalar){
+        // Consecutive equal rows can share the converted values if all
+        // contributing vertical chroma samples also coincide. A strip
+        // never depends on a previous worker or on unfinished pixels.
+        auto same=[](const auto& plane,unsigned a,unsigned b){
+            auto first=plane.samples.data()+std::size_t(a)*plane.width;
+            return a==b||!std::memcmp(first,first+plane.width,
+                                      std::size_t(b-a)*plane.width*sizeof(*first));
+        };
+        heif_parallel_for(0,(h+15)/16,workers,[&](std::size_t strip){
+            unsigned first=unsigned(strip)*16;
+            for(unsigned y=first;y<std::min(first+16,h);++y){
+                auto line=im.pixels.data()+std::size_t(y)*w*4;
+                if(y>first&&same(r.planes[0],y-1,y)){
+                    unsigned a=y-1,b=y;
+                    if(!s.mono&&s.sy){
+                        a=locate(y-1,s.sy,oy,r.planes[1].height).a;
+                        b=locate(y,s.sy,oy,r.planes[1].height).b;
+                    }
+                    if(s.mono||(same(r.planes[1],a,b)&&same(r.planes[2],a,b))){
+                        std::memcpy(line,line-4*w,4*w);continue;
+                    }
+                }
+                convert(y,line);
+            }
+        });
+        return im;
+    }
     // Opaque display grids only. Integrate the same quantized samples as
     // the full raster path, including chroma across tile boundaries, using
     // one temporary scanline and one row of accumulators per worker.

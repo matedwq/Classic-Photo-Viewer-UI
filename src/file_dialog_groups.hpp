@@ -33,7 +33,7 @@ inline constexpr wchar_t file_dialog_groups[] =
     L"JPEG XR\0*.jxr;*.wdp;*.hdp\0"
     L"X bitmap and pixmap\0*.xbm;*.xpm\0"
     L"Scalable Vector Graphics\0*.svg;*.svgz;*.wmf;*.wmz;*.emz;*.cgm;*.emf;*.tvg;*.hpgl;*.plt;*.dxf\0"
-    L"Animation and stickers\0*.ani;*.fli;*.flc;*.anim;*.mng;*.jng;*.json;*.lottie;*.svga;*.tgs\0"
+    L"Animation and stickers\0*.ani;*.fli;*.flc;*.anim;*.mng;*.jng;*.json;*.lottie;*.svga;*.riv;*.tgs\0"
     L"AV1 key frames\0*.av1;*.obu;*.ivf\0"
     L"Brushes, legacy images and bilevel scans\0*.wpg;*.cut;*.viff;*.xv;*.fax;*.g3;*.gbr;*.gih;*.pat;*.abr;*.jbg;*.jbig;*.jb2;*.jbig2\0"
     L"All files\0*.*\0";

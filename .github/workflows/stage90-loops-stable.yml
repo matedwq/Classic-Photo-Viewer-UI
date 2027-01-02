@@ -1,0 +1,36 @@
+name: Stable Stage 90 complete GIF, animated WebP and APNG loops · motion, RAW and VVC
+on:
+  push:
+    branches: ['stage90-1.8.5']
+    paths: ['.github/workflows/stage90-loops-stable.yml']
+permissions:
+  contents: read
+jobs:
+  loops:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - name: Build the native probes
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target cpv_thumbnail_core
+          for task in stage48_playback:play stage42_replay:replay; do
+            c++ -std=c++23 -O3 -Isrc -Ibuild/generated "tools/${task%:*}.cpp" build/libcpv_{thumbnail_core,codec}.a -pthread -o "build/${task#*:}"
+          done
+      - name: Check every frame against serial decoding and retained fingerprints
+        run: |
+          python3 tools/stage68_loops.py ${{ matrix.part }} 4 > loops.txt
+          test "$(wc -l < loops.txt)" -eq 466
+          ! grep -q ' ERR ' loops.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loops-${{ matrix.part }}
+          path: loops.txt
