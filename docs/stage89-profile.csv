@@ -1,0 +1,7 @@
+format,case,pixels,unit,largest_error,total_absolute_error
+ICC,0,35937,code,1,259
+ICC,1,35937,code,1,382
+ICC,2,35937,code,1,158
+ICC,3,35937,code,1,172
+JPEG XT,1,16384,linear,2.968545054e-08,0.0004920662031
+JPEG XT,2,16384,linear,1.49359499e-07,0.003461562417
