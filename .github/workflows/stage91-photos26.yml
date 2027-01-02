@@ -1,0 +1,48 @@
+name: Stage 91 macOS 26 large JPEG and PNG measurements on the default Apple image
+on:
+  push:
+    branches: ['stage91-1.8.6']
+    paths: ['.github/workflows/stage91-photos26.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  photos:
+    runs-on: macos-latest
+    timeout-minutes: 80
+    steps:
+      - name: Confirm Apple silicon and macOS 26
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers -productVersion | tee system.txt
+          grep -q '^26[.]' system.txt
+      - name: Build the same photo probe for both releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 60185b0b5dc43718699db1a0f4367f7a8aa2e56826cbe5439f45717d28b692dd
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 5b90f0e449f7e1aa28f8d9c9d559579d32d81a8be667eb35be294bdd71fe2b27
+          git -C old checkout --detach FETCH_HEAD
+          cp tools/stage84_photos.cpp old/tools/
+          for tree in old .; do
+            printf '\nadd_executable(stage84_photos tools/stage84_photos.cpp)\ntarget_link_libraries(stage84_photos PRIVATE cpv_thumbnail_core)\n' >> "$tree/CMakeLists.txt"
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --target stage84_photos --config Release --parallel 4
+          done
+      - name: Alternate native decoders and verify full pixels and 256 px thumbnails
+        run: |
+          set -euo pipefail
+          python3 tools/stage84_photos.py --large old/out/stage84_photos out/stage84_photos > photos.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photos-macos-26
+          path: |
+            photos.jsonl
+            system.txt
+          if-no-files-found: error
