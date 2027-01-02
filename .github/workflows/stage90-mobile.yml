@@ -1,0 +1,52 @@
+name: Stage 90 Apple silicon repeatability for RAW thumbnails and full views
+on:
+  push:
+    branches: ['stage90-1.8.5']
+    paths: ['.github/workflows/stage90-mobile.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  cameras:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - name: Build the same camera probe for both releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" f87b93bb0d597a3f28a3c27b56f968cbb4c52307d498622230c0af50e371b7d7
+          git -C old checkout --detach FETCH_HEAD
+          for tree in old .; do
+            cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            cmake --build "$tree/out" --target stage49_camera --config Release --parallel 4
+          done
+      - name: Check identical data, route, dimensions and fingerprints in 12 pairs per file
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > revision.txt
+          sw_vers -productVersion > system.txt
+          python3 tools/stage90_mobile.py old/out/stage49_camera out/stage49_camera > mobile.csv
+          test "$(wc -l < mobile.csv)" -eq 589
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-${{ matrix.os }}
+          path: |
+            mobile.csv
+            revision.txt
+            system.txt
+          if-no-files-found: error
