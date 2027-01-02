@@ -5,7 +5,7 @@
 
 namespace cpv {
 static std::vector<std::uint8_t> expand_lzw(std::span<const std::uint8_t> input,std::size_t expected,
-                                             bool allowCompleteStrip,bool pdf,bool early){
+                                             bool allowCompleteStrip,bool pdf,bool early,bool prefix=false){
     constexpr std::size_t limit=256u*1024u*1024u;
     auto bad=[](){throw std::runtime_error("invalid or unsupported TIFF");};
     if(!expected||expected>limit||input.size()<2||input.size()>limit)bad();
@@ -46,6 +46,10 @@ static std::vector<std::uint8_t> expand_lzw(std::span<const std::uint8_t> input,
         // Some strips end immediately after the last phrase with no
         // explicit EOI. Never invent bytes for an incomplete raster.
         if(allowCompleteStrip&&used==expected&&input.size()-pos<=1&&bits+8*(input.size()-pos)<width)return out;
+        // A physical EOF may split a code. Never interpret its padding bits.
+        if(prefix&&input.size()-pos<=1&&bits+8*(input.size()-pos)<width){
+            out.resize(used);return out;
+        }
         unsigned code=read();
         if(code==clear){width=9;next=firstFree;prev={};continue;}
         if(code==eoi){
@@ -73,6 +77,9 @@ static std::vector<std::uint8_t> expand_lzw(std::span<const std::uint8_t> input,
         }
         prev={begin,used-begin};
     }
+}
+std::vector<std::uint8_t> recover_tiff_lzw(std::span<const std::uint8_t> input,std::size_t expected){
+    return expand_lzw(input,expected,false,false,true,true);
 }
 std::vector<std::uint8_t> decode_tiff_lzw(std::span<const std::uint8_t> input,std::size_t expected,bool allowCompleteStrip){
     return expand_lzw(input,expected,allowCompleteStrip,false,true);

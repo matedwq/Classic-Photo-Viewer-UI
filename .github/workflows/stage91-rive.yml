@@ -1,0 +1,73 @@
+name: Stage 91 Rive corpus, SVGZ and Lottie playback
+on:
+  push:
+    branches: ['stage91-1.8.6']
+    paths: ['.github/workflows/stage91-rive.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  playback:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    steps:
+      - name: Build the motion probes on the same machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 5b90f0e449f7e1aa28f8d9c9d559579d32d81a8be667eb35be294bdd71fe2b27
+          git -C old checkout --detach FETCH_HEAD
+          cp tools/stage90_motion_controls.cpp old/tools/
+          printf '\nadd_executable(rive_probe tools/stage90_rive_replay.cpp)\ntarget_link_libraries(rive_probe PRIVATE cpv_thumbnail_core)\n' >> CMakeLists.txt
+          for tree in old .; do
+            printf '\nadd_executable(motion_probe tools/stage90_motion_controls.cpp)\ntarget_link_libraries(motion_probe PRIVATE cpv_thumbnail_core)\n' >> "$tree/CMakeLists.txt"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$tree" -B "$tree/out" -A ${{ matrix.arch }} -T v143
+            else
+              cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            fi
+            cmake --build "$tree/out" --target motion_probe --config Release --parallel 4
+          done
+          cmake --build out --target rive_probe --config Release --parallel 4
+      - name: Compare reference frames and replay all 57 Rive inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            old/out/Release/motion_probe.exe > before.csv
+            out/Release/motion_probe.exe > after.csv
+            python tools/stage91_rive_inputs.py out/Release/rive_probe.exe
+          else
+            old/out/motion_probe > before.csv
+            out/motion_probe > after.csv
+            python3 tools/stage91_rive_inputs.py out/rive_probe
+          fi
+          diff before.csv after.csv
+          git rev-parse HEAD > revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artboards-${{ matrix.os }}
+          path: |
+            before.csv
+            after.csv
+            rive.csv
+            revision.txt
+          if-no-files-found: error

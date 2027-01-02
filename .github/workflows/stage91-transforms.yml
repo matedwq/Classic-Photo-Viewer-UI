@@ -1,0 +1,70 @@
+name: Stage 91 paired WebP and JPEG XL transforms · raster images, VVC and Rive
+on:
+  push:
+    branches: ['stage91-1.8.6']
+    paths: ['.github/workflows/stage91-transforms.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the two pinned versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 baseline
+          git -C baseline fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 5b90f0e449f7e1aa28f8d9c9d559579d32d81a8be667eb35be294bdd71fe2b27
+          git -C baseline checkout --detach FETCH_HEAD
+          cp tools/stage83_transforms.cpp tools/stage87_area.cpp baseline/tools/
+          for src in baseline .; do
+            printf '\nadd_executable(interleave tools/stage83_transforms.cpp)\ntarget_link_libraries(interleave PRIVATE cpv_benchmark_inputs cpv_codec)\nadd_executable(area tools/stage87_area.cpp)\ntarget_link_libraries(area PRIVATE cpv_thumbnail_core)\n' >> "$src/CMakeLists.txt"
+          done
+      - name: Build both workers and alternate each decode
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            options=(-A "$RUNNER_ARCH" -T v143)
+            export CL=-MP3
+            bin=Release/interleave.exe
+            py=python
+          else
+            options=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+            bin=interleave
+            py=python3
+          fi
+          cmake -S baseline -B base "${options[@]}"
+          cmake -S . -B build "${options[@]}"
+          for dir in base build; do
+            cmake --build "$dir" --target interleave area --config Release --parallel 3
+          done
+          "$py" - <<'PY83'
+          from pathlib import Path
+          driver=Path('tools/stage70_interleave.py').read_text()
+          driver=driver[:driver.index('cases=[')]+'cases=[(83,0),(83,1),(83,2)]\n'+driver[driver.index('records=[]'):]
+          Path('pairs.py').write_text(driver)
+          Path('area.py').write_text(driver.replace('cases=[(83,0),(83,1),(83,2)]','cases=[(87,i) for i in range(4)]').replace('interleave.json','area.json'))
+          PY83
+          resize=${bin/interleave/area}
+          "$py" area.py "base/$resize" "build/$resize"
+          "$py" pairs.py "base/$bin" "build/$bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transforms-${{ matrix.os }}
+          path: |
+            interleave.json
+            area.json
+          if-no-files-found: error

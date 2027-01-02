@@ -55,14 +55,14 @@ struct Reader {
         case 20:case 21:case 24:case 25:case 26:case 31:case 33:case 34:case 35:
         case 39:case 42:case 46:case 47:case 58:case 70:case 114:case 115:case 116:
         case 123:case 124:case 126:case 127:case 140:case 161:case 162:case 163:
-        case 172:case 177:case 182:case 183:case 184:case 199:case 200:case 243:
+        case 202:case 663:case 664:case 172:case 177:case 182:case 183:case 184:case 199:case 200:case 243:
         case 274:case 285:case 286:case 363:case 366:case 367:case 370:case 371:
         case 380:case 381:case 390:case 498:case 499:case 523:case 524:case 592:
         case 690:case 692:case 706:case 707:case 864:case 865:case 907:case 908:
         case 975:case 976:case 1040:case 1041:return 2;
         default:
             if((k>=7&&k<=18)||(k>=63&&k<=66)||(k>=79&&k<=87)||(k>=89&&k<=91)||
-               (k>=104&&k<=109)||(k>=337&&k<=340)||(k>=504&&k<=519)||(k>=640&&k<=645)||
+               (k>=104&&k<=109)||(k>=337&&k<=340)||(k>=498&&k<=519)||(k>=1057&&k<=1058)||k==1066||k==1067||(k>=640&&k<=645)||
                (k>=806&&k<=811)||(k>=1103&&k<=1107))return 2;
             return 0;
         }
@@ -192,7 +192,13 @@ struct Canvas {
                     xml+="</"+tag+"></defs>";
                     attr=" "+name+"=\"url(#"+id+")\" "+name+"-opacity=\""+num(color.get(46,1))+"\"";
                 }else continue;
-                if(line)stroke=attr+" stroke-width=\""+num(p.get(47,1))+"\"";
+                if(line){
+                stroke=attr+" stroke-width=\""+num(p.get(47,1))+"\"";
+                if(p.get(48)==1)stroke+=" stroke-linecap=\"round\"";
+                else if(p.get(48)==2)stroke+=" stroke-linecap=\"square\"";
+                if(p.get(49)==1)stroke+=" stroke-linejoin=\"round\"";
+                else if(p.get(49)==2)stroke+=" stroke-linejoin=\"bevel\"";
+            }
                 else fill=attr+(p.get(40)?" fill-rule=\"evenodd\"":"");
             }
         }
@@ -201,12 +207,16 @@ struct Canvas {
     void draw(unsigned index,unsigned depth){
         require(depth<64&&xml.size()<8u<<20);
         const auto& n=objects[index];
-        if(index)xml+=group(n);
-        if(n.kind==1||n.kind==3){
+        if(index&&n.kind!=1)xml+=group(n);
+        if(n.kind==1||n.kind==3||n.kind==409){
             String attrs=style(n);
-            if(n.kind==1){
-                if(attrs!=" fill=\"none\"")xml+="<rect width=\""+num(n.get(7))+"\" height=\""+num(n.get(8))+"\""+attrs+"/>";
-                xml+="<g transform=\"translate("+xy(n.get(11)*n.get(7),n.get(12)*n.get(8))+")\">";
+            if(n.kind!=3){
+                double w=n.get(7),h=n.get(8);
+                if(attrs!=" fill=\"none\""&&w>0&&h>0){
+                    xml+="<rect width=\""+num(w)+"\" height=\""+num(h)+"\""+attrs+"/>";
+                    if(index)++shapes; // a root background alone is not a poster
+                }
+                if(n.kind==1)xml+="<g transform=\"translate("+xy(n.get(11)*w,n.get(12)*h)+")\">";
             }else{
                 xml+="<g"+attrs+">";
                 for(unsigned i:n.children){
@@ -242,12 +252,19 @@ struct Canvas {
         }
         for(unsigned i:n.children){
             auto kind=objects[i].kind;
-            if(kind==2||kind==3||kind==409||kind==147)draw(i,depth+1);
+            if(n.kind==147&&n.id(296,~0u)!=i)continue;
+            if(kind==1&&n.kind==452){
+                double w=objects[i].get(7),h=objects[i].get(8);
+                double sx=n.get(663,w)/w,sy=n.get(664,h)/h;
+                xml+="<g transform=\"scale("+xy(sx,sy)+")\">";
+                draw(i,depth+1);xml+="</g>";
+            }else if(kind==1||kind==2||kind==3||kind==409||kind==147||kind==92||kind==451||kind==452)
+                draw(i,depth+1);
         }
         xml+="</g>";
     }
 };
-struct Movie {
+struct Board {
     std::vector<Object> objects;
     std::vector<Track> tracks;
     unsigned width{},height{},start{},end{},loop{};
@@ -256,11 +273,15 @@ struct Movie {
     void load(Reader& r){
         Object timeline;
         unsigned target=0,property=0;
+        bool tail=false;
         for(unsigned count=0;r.pos<r.bytes.size();++count){
             require(count<100000);
+            auto boundary=r.pos;
             unsigned type=r.var();
-            if(!objects.empty()&&(type==1||type==53||(type==31&&timeline.kind)))break;
+            if(!objects.empty()&&type==1){r.pos=boundary;break;}
             auto o=r.read(type);
+            if(!objects.empty()&&(type==53||(type==31&&timeline.kind)))tail=true;
+            if(tail)continue;
             if(objects.empty()&&type!=1)continue;
             if(type==447||type==446||type==643)continue; // attached bindings have no component ID
             if(type==31){timeline=std::move(o);continue;}
@@ -273,13 +294,14 @@ struct Movie {
                 property=o.id(53);
                 if(target<objects.size()&&property)tracks.push_back({target,property});
             }
-            if((type==30||type==37||type==84||type==450)&&target<objects.size()&&property){
+            if((type==30||type==37||type==84||type==450||type==50)&&target<objects.size()&&property){
                 auto& track=tracks.back();
                 auto t=o.id(67);
                 require(track.keys.empty()||(track.keys.back().frame<=t&&track.color==(type==37)));
                 track.color=type==37;
-                double v=track.color?o.id(88):o.get(type==84?181:type==450?631:70);
-                track.keys.push_back({t,o.id(68,1),o.id(69,~0u),v});
+                double v=track.color?o.id(88):o.get(type==84?181:type==450?631:type==50?122:70);
+                const bool discrete=type==50||type==84;
+                track.keys.push_back({t,discrete?0u:o.id(68,1),o.id(69,~0u),v});
             }
         }
         require(!objects.empty());
@@ -302,15 +324,107 @@ struct Movie {
         if(tracks.empty()||!speed||start==end){end=start;loop=0;rate=0;}
         else require(rate>=.1&&rate<=1000);
     }
-    unsigned time(unsigned frame)const{
-        auto offset=frame>end-start?2*(end-start)-frame:frame;
-        return reverse?end-offset:start+offset;
+};
+// Expand only referenced artboards. Each instance owns a distinct set of
+// component IDs and samples its own clock, even for a repeated source.
+struct Movie:Board {
+    struct Clock {
+        unsigned first,last,from,to,loop;
+        bool reverse;
+        double rate,position;
+        unsigned remap;
+    };
+    std::vector<Clock> clocks;
+    size_t allocated{};
+    void attach(const std::vector<Board>& boards,std::vector<bool>& active,unsigned which,
+                unsigned parent,unsigned depth,double speed,unsigned remap,double position){
+        require(which<boards.size()&&!active[which]&&depth<24);
+        const Board& source=boards[which];
+        unsigned base=unsigned(objects.size()),first=unsigned(tracks.size());
+        require(base+source.objects.size()<=50000&&first+source.tracks.size()<=50000);
+        active[which]=true;
+        if(depth)objects[parent].children.push_back(base);
+        for(auto& o:source.objects){
+            allocated+=1+o.fields.size()+o.children.size();
+            require(allocated<=1000000);
+            auto& copy=objects.emplace_back(o);
+            for(auto& i:copy.children)i+=base;
+            if(o.kind==147&&o.fields.contains(296))copy.fields[296]+=base;
+        }
+        for(auto& a:source.tracks){
+            allocated+=a.keys.size();
+            require(allocated<=1000000);
+            auto& copy=tracks.emplace_back(a);
+            copy.target+=base;
+            for(auto& k:copy.keys){
+                if(k.curve<source.objects.size())k.curve+=base;
+                else k.curve=~0u;
+                if(a.property==296)k.value+=base;
+            }
+        }
+        const auto last=unsigned(tracks.size());
+        require(std::isfinite(speed)&&std::abs(speed)<=1000);
+        clocks.push_back({first,last,source.start,source.end,source.loop,source.reverse!=(speed<0),
+                          source.rate*std::abs(speed),position,remap});
+        if(!rate&&source.rate&&speed){
+            start=source.start;end=source.end;loop=source.loop;reverse=false;
+            rate=std::clamp(source.rate*std::abs(speed),.1,1000.);
+        }
+        for(unsigned i=1;i<source.objects.size();++i){
+            const auto& child=source.objects[i];
+            if(child.kind!=92&&child.kind!=451&&child.kind!=452)continue;
+            unsigned board=child.id(197,~0u);
+            if(board==~0u)continue;
+            unsigned control=~0u;
+            double value=-1,scale=child.get(895)?0:child.get(907,1);
+            for(auto j:child.children){
+                const auto& driver=source.objects[j];
+                if(driver.kind==96)scale*=driver.get(201,1)?driver.get(199,1):0;
+                if(driver.kind==98){
+                    value=std::clamp(driver.get(202),0.,1.);
+                    for(unsigned a=first;a<last;++a){
+                        require(++allocated<=1000000);
+                        if(tracks[a].target==base+j&&tracks[a].property==202)control=a;
+                    }
+                }
+            }
+            attach(boards,active,board,base+i,depth+1,scale*speed,control,value);
+        }
+        active[which]=false;
+    }
+    void load(Reader& r){
+        std::vector<Board> boards;
+        while(r.pos<r.bytes.size()){
+            require(boards.size()<256);
+            boards.emplace_back().load(r);
+            if(boards.size()==1&&std::none_of(boards[0].objects.begin(),boards[0].objects.end(),
+                [](const Object& o){return o.kind==92||o.kind==451||o.kind==452;}))break;
+        }
+        require(!boards.empty());
+        width=boards[0].width;height=boards[0].height;
+        std::vector<bool> active(boards.size());
+        attach(boards,active,0,0,0,1,~0u,-1);
     }
     std::vector<double> evaluate(unsigned frame)const{
         std::vector<double> values;
         values.reserve(tracks.size());
-        unsigned t=time(frame);
-        for(const auto& a:tracks)values.push_back(a.value(objects,t));
+        for(auto& clock:clocks){
+            auto span=clock.to-clock.from;
+            unsigned cursor=0;
+            if(span){
+                if(clock.position>=0){
+                    auto pos=clock.remap==~0u?clock.position:values[clock.remap];
+                    cursor=unsigned(std::clamp(pos,0.,1.)*span+.5);
+                }else if(rate>0){
+                    const double tick=std::floor(frame*(clock.rate/rate)+1e-8);
+                    if(clock.loop)cursor=unsigned(std::fmod(tick,span*(clock.loop==2?2.:1.)));
+                    else cursor=unsigned(std::min(tick,double(span)));
+                    if(cursor>span)cursor=2*span-cursor;
+                }
+            }
+            unsigned t=clock.reverse?clock.to-cursor:clock.from+cursor;
+            for(unsigned i=clock.first;i<clock.last;++i)values.push_back(tracks[i].value(objects,t));
+        }
         return values;
     }
     Image render(const std::vector<double>& values,unsigned edge)const{
@@ -342,7 +456,7 @@ Scene parse(B b){
     scene.draw=[movie,frames](unsigned i,unsigned edge){
         require(i<frames);return movie->render(movie->evaluate(i),edge);
     };
-    scene.preview=true; // first artboard and timeline, no application logic
+    scene.preview=true; // first linear timeline per artboard, no application logic
     if(frames>1){
         if(!decode_policy.scalar){
             // Compare every sampled property before reusing a held frame.

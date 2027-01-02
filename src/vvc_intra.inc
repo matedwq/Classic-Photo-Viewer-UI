@@ -16,7 +16,7 @@ enum Context : unsigned {
     greater=171,
     saoMerge=235,saoType=236,alfFlag=237,alfAps=246,alfAlt=247,
     splitQt=249,skipI=255,copyI=256,bdY=257,bdC=258,matrix=259,refLine=263,ispFlag=264,
-    linearC=265,deltaQ=266,jointFlag=268,skipTx=271,lowFreq=273,orientation=276,binarySplit=281,refMore=285,
+    linearC=265,deltaQ=266,jointFlag=268,skipTx=271,lowFreq=273,orientation=276,binarySplit=281,refMore=285,linearMode=286,
 };
 struct Model { unsigned init,rate; };
 constexpr Model models[]{
@@ -75,6 +75,7 @@ constexpr Model models[]{
     {28,9},{52,9},{42,10}, // 97
     {43,9},{42,8},{29,9},{27,8},{44,5},{36,12},{45,13},{36,12},{45,13}, // 61 and 62
     {60,8}, // second bin of intra_luma_ref_idx
+    {27,9}, // cclm_mode_idx, table 80
 };
 
 // Arithmetic decoder, H.266 §9.3.4. A context carries two independent
@@ -310,8 +311,8 @@ struct Intra {
     int qp{};
     unsigned chroma;
     bool dual{},dependent{},hidden{},saoY{},saoC{};
-    int q[3]{},beta[3]{},tc[3]{};
-    bool deblock=true,ibc{},bdpcm{},mip{},mrl{},isp{},cclm{},lfnst{},joint{},delta{},jointSign{};
+    int q[4]{},beta[3]{},tc[3]{};
+    bool deblock=true,ibc{},bdpcm{},mip{},mrl{},isp{},cclm{},verticalChroma{},lfnst{},joint{},delta{},jointSign{};
     unsigned ts{},subdiv{},minCb{};bool mts{};
     struct Limits {
         unsigned depth{},binary{},ternary{};
@@ -414,14 +415,14 @@ struct Intra {
         mts=s.read()!=0;
         if(mts){check(!s.read());s.read();} // implicit intra MTS
         lfnst=s.read()!=0;
-        Mapping mapping[2];
+        Mapping mapping[3];
         int offset=6*int(depth-8);
         if(chroma){
             joint=s.read()!=0;
             bool shared=s.read()!=0;
             mapping[0].init(s,offset);
-            if(shared)mapping[1]=mapping[0];
-            else{mapping[1].init(s,offset);if(joint){Mapping extra;extra.init(s,offset);}}
+            if(shared)mapping[2]=mapping[1]=mapping[0];
+            else{mapping[1].init(s,offset);if(joint)mapping[2].init(s,offset);}
         }
         bool sao=s.read()!=0,alf=s.read()!=0;
         bool cc=alf&&chroma&&s.read();
@@ -459,7 +460,7 @@ struct Intra {
         check(s.ue()<=ctu-2);
         isp=s.read()!=0;mrl=s.read()!=0;mip=s.read()!=0;
         cclm=chroma&&s.read();
-        if(chroma==1)s.read(2);
+        if(chroma==1){s.read();verticalChroma=s.read()!=0;}
         check(!s.read()); // palette
         if(chroma==3&&!large)check(!s.read());
         if(ts)check(s.ue()<=8);
@@ -491,7 +492,7 @@ struct Intra {
             check(chroma);
             for(int& v:adjust){v=t.se();check(v>=-12&&v<=12);}
             jointOffsets=t.read()!=0;
-            if(jointOffsets)jointAdjust=t.se();
+            if(jointOffsets){jointAdjust=t.se();check(jointAdjust>=-12&&jointAdjust<=12);}
             sliceOffsets=t.read()!=0;
             check(!t.read());
         }
@@ -532,7 +533,8 @@ struct Intra {
             q[i+1]=std::clamp(mapping[i].values[q[0]]+adjust[i],-offset,63)+offset;
         }
         if(jointOffsets&&sliceOffsets)jointAdjust+=b.se();
-        check(std::abs(jointAdjust)<=12);
+        check(jointAdjust>=-12&&jointAdjust<=12);
+        if(joint)q[3]=std::clamp(mapping[2].values[q[0]]+jointAdjust,-offset,63)+offset;
         if(sao){saoY=b.read()!=0;saoC=chroma&&b.read();}
         if(filterOverride&&b.read()){
             deblock=!deblock||!b.read();
@@ -681,7 +683,7 @@ struct Picture {
     Cabac code;
     HevcVisiblePicture out{};
     bool deltaRead{};
-    struct Block {std::uint8_t log{},rows{},qt{},mode{};bool mip{};};
+    struct Block {std::uint8_t log{},rows{},qt{},mode{};bool mip{},jointPair{};};
     std::vector<Block> blocks,colour;
     std::vector<Alf::Unit> filters;
     std::vector<std::array<Offset,3>> offsets;
@@ -701,15 +703,87 @@ struct Picture {
         if(x>=cfg.width||y>=cfg.height)return {};
         return (uv?colour:blocks)[(y/4)*(cfg.width/4)+x/4];
     }
-    void reconstructBlock(unsigned x,unsigned y,unsigned log,unsigned rows,unsigned c,unsigned mode,Transform& tx,unsigned low,unsigned matrixId=0,unsigned ref=0){
+    // H.266 8.4.5.2, equations 359-404. Reference availability follows
+    // reconstruction order, including separate trees and CTU boundaries.
+    template<class Put>
+    void linearPredict(unsigned x,unsigned y,unsigned n,unsigned h,unsigned c,unsigned mode,Put put)const{
+        const auto& lumaPlane=out.planes[0];
+        const auto& sample=out.planes[c];
+        const int peak=(1<<cfg.depth)-1;
+        auto present=[&](unsigned i,unsigned j){return prior(i<<sub,j<<sub,cfg.dual).log!=0;};
+        bool left=present(x-1,y),top=present(x,y-1);
+        unsigned up=top&&mode!=82?n:0,side=left&&mode!=83?h:0;
+        if(up&&mode==83)while(up<n+h&&present(x+up,y-1))++up;
+        if(side&&mode==82)while(side<h+n&&present(x-1,y+side))++side;
+        if(!up&&!side){
+            for(unsigned j=0;j<h;++j)for(unsigned i=0;i<n;++i)put(i,j,1<<(cfg.depth-1));
+            return;
+        }
+        auto l=[&](int a,int b)->int{
+            if(!left&&a<0)a=0;
+            if(!top&&b<0)b=0;
+            return lumaPlane.samples[std::size_t(int(y<<sub)+b)*lumaPlane.width+(int(x<<sub)+a)];
+        };
+        auto down=[&](int i,int j){
+            if(!sub)return l(i,j);
+            int a=2*i,b=2*j;
+            auto horizontal=[&](int v){return l(a-1,v)+2*l(a,v)+l(a+1,v);};
+            if(j<0&&!((y<<sub)% (1u<<cfg.ctu)))return (horizontal(-1)+2)>>2;
+            if(cfg.verticalChroma)
+                return (l(a,b-1)+l(a-1,b)+4*l(a,b)+l(a+1,b)+l(a,b+1)+4)>>3;
+            return (horizontal(b)+horizontal(b+1)+4)>>3;
+        };
+        struct Pair {int y,c;};
+        Pair v[4]{};
+        unsigned count=0;
+        auto select=[&](bool above,unsigned size){
+            unsigned extra=!(side&&up),first=size>>(2+extra),step=std::max(1u,size>>(1+extra));
+            for(unsigned i=0;i<std::min(size,2u<<extra);++i){
+                int pos=int(first+i*step);
+                int a=above?pos:-1,b=above?-1:pos;
+                v[count++]={down(a,b),sample.samples[std::size_t(int(y)+b)*sample.width+(int(x)+a)]};
+            }
+        };
+        select(true,up);select(false,side);
+        check(count==4);
+        // Preserve tie order for equal luma with unequal chroma.
+        if(v[0].y>v[2].y)std::swap(v[0],v[2]);
+        if(v[1].y>v[3].y)std::swap(v[1],v[3]);
+        if(v[0].y>v[3].y){std::swap(v[0],v[1]);std::swap(v[2],v[3]);}
+        if(v[2].y>v[1].y)std::swap(v[2],v[1]);
+        auto mean=[&](int i){return Pair{(v[i].y+v[i+2].y+1)>>1,(v[i].c+v[i+2].c+1)>>1};};
+        auto lo=mean(0),hi=mean(1);
+        int slope=0,base=lo.c,k=0;
+        if(int dy=hi.y-lo.y;dy>0){
+            constexpr int reciprocal[]{8,15,14,13,13,12,12,11,11,10,10,9,9,9,9,8};
+            int dc=hi.c-lo.c,bits=int(std::bit_width(unsigned(std::abs(dc))));
+            int scale=int(std::bit_width(unsigned(dy)))-1;
+            int norm=((dy<<4)>>scale)&15;
+            slope=(dc*reciprocal[norm]+((1<<bits)>>1))>>bits;
+            k=3+scale+int(norm!=0)-bits;
+            if(k<1){k=1;slope=slope<0?-15:15;}
+            base-=(lo.y*slope)>>k;
+        }
+        for(unsigned j=0;j<h;++j)for(unsigned i=0;i<n;++i)
+            put(i,j,std::clamp(base+((slope*down(int(i),int(j)))>>k),0,peak));
+    }
+    void reconstructBlock(unsigned x,unsigned y,unsigned log,unsigned rows,unsigned c,unsigned mode,Transform& tx,unsigned low,unsigned matrixId=0,unsigned ref=0,const std::vector<int>* jointData=nullptr){
         unsigned shift=c?sub:0;
         x>>=shift;y>>=shift;log-=shift;rows-=shift;
         const unsigned n=1u<<log,h=1u<<rows;
         auto& p=out.planes[c];
-        int angle=wideMode(int(mode),log,rows);
-        auto residual=tx.inverse(log,rows,cfg.depth,cfg.mts&&!c&&!matrixId,angle,low);
+        int angle=mode>=81?0:wideMode(int(mode),log,rows);
+        auto ordinary=jointData?std::vector<int>{}:tx.inverse(log,rows,cfg.depth,cfg.mts&&!c&&!matrixId,angle,low);
+        const auto& residual=jointData?*jointData:ordinary;
         bool coded=!residual.empty();
         auto pixel=[&](unsigned a,unsigned b)->std::uint16_t&{return p.samples[b*p.width+a];};
+        if(mode>=81){
+            linearPredict(x,y,n,h,c,mode,[&](unsigned i,unsigned j,int prediction){
+                if(coded)prediction+=residual[j*n+i];
+                pixel(x+i,y+j)=std::uint16_t(std::clamp(prediction,0,(1<<cfg.depth)-1));
+            });
+            return;
+        }
         int refs[135];
         auto* corner=refs+67;
         bool have=false;
@@ -865,8 +939,8 @@ struct Picture {
         bool u=false,v=false;
         if(hasColour){
             if(cfg.bdpcm&&std::max(log,rows)-sub<=cfg.ts)check(!code.bin(bdC));
-            if(cfg.cclm)check(!code.bin(linearC));
-            if(code.bin(chromaMode)){
+            if(cfg.cclm&&code.bin(linearC))cm=81+(code.bin(linearMode)?1+code.bypass(1):0);
+            else if(code.bin(chromaMode)){
                 constexpr unsigned choices[]{0,50,18,1};
                 cm=choices[code.bypass(2)];
                 if(cm==mode)cm=66;
@@ -877,28 +951,38 @@ struct Picture {
         if(cfg.delta&&!deltaRead&&(coded||u||v)){
             check(!code.bin(deltaQ));deltaRead=true;
         }
-        if(cfg.joint&&(u||v))check(!code.bin(jointFlag+2*unsigned(u)+v-1));
+        const bool joint=cfg.joint&&(u||v)&&code.bin(jointFlag+2*unsigned(u)+v-1);
+        const bool pair=joint&&u&&v;
         Transform blocksTx[3];
         bool hasAc=false,lowOnly=true;
         for(unsigned c=0;c<3;++c){
-            if(!(c==0?coded:c==1?u:v))continue;
+            if(!(c==0?coded:c==1?u:v&&!pair))continue;
             unsigned w=log-(c?sub:0),height=rows-(c?sub:0);
             if(std::max(w,height)<=cfg.ts)check(!code.bin(skipTx+unsigned(c!=0)));
             Residual r{.code=code,.log=w,.logH=height,.channel=c,.dependent=cfg.dependent,.hidden=cfg.hidden};
-            blocksTx[c]=r.decode(unsigned(cfg.q[c]),cfg.depth);
+            blocksTx[c]=r.decode(unsigned(cfg.q[c&&pair?3:c]),cfg.depth);
             hasAc|=r.ac;lowOnly&=!r.outside;
         }
         unsigned low=0;
         if(cfg.lfnst&&hasAc&&lowOnly&&(!matrixId||std::min(log,rows)>=4)&&code.bin(lowFreq+cfg.dual))
             low=1+code.bin(lowFreq+2);
         if(!uv)reconstructBlock(x,y,log,rows,0,mode,blocksTx[0],low,matrixId,ref);
-        if(hasColour){
+        if(joint){
+            // Only one transform is coded. Derive the other residual before
+            // prediction and clipping, preserving signed half-step rounding.
+            const unsigned src=u?1:2;
+            const int angle=cm>=81?0:wideMode(int(cm),log-sub,rows-sub);
+            auto common=blocksTx[src].inverse(log-sub,rows-sub,cfg.depth,false,angle,uv?low:0);
+            reconstructBlock(x,y,log,rows,src,cm,blocksTx[src],0,0,0,&common);
+            for(int& v0:common)v0=((cfg.jointSign?-v0:v0)>>unsigned(!pair));
+            reconstructBlock(x,y,log,rows,3-src,cm,blocksTx[3-src],0,0,0,&common);
+        }else if(hasColour){
             reconstructBlock(x,y,log,rows,1,cm,blocksTx[1],uv?low:0);
             reconstructBlock(x,y,log,rows,2,cm,blocksTx[2],uv?low:0);
         }
         for(unsigned j=y;j<y+h;j+=4)
             std::fill_n((uv?colour:blocks).data()+(j/4)*(cfg.width/4)+x/4,n/4,
-                        Block{std::uint8_t(log),std::uint8_t(rows),std::uint8_t(qtDepth),std::uint8_t(mode),matrixId!=0});
+                        Block{std::uint8_t(log),std::uint8_t(rows),std::uint8_t(qtDepth),std::uint8_t(mode),matrixId!=0,pair});
     }
     void unit(unsigned x,unsigned y){
         if(!offsets.empty()){
@@ -929,7 +1013,8 @@ struct Picture {
         unsigned s=c?sub:0;
         bool uv=c&&cfg.dual;
         EdgeFilter filter(cfg,c);
-        if(!filter.tc)return;
+        const bool adjust=c&&cfg.joint&&cfg.q[3]!=cfg.q[c];
+        if(!filter.tc&&!adjust)return;
         for(bool horizontal:{false,true}){
             unsigned limit=horizontal?plane.height:plane.width;
             unsigned extent=horizontal?plane.width:plane.height;
@@ -938,11 +1023,15 @@ struct Picture {
                 for(unsigned i=0;i<extent;i+=4>>s){
                     unsigned x=horizontal?i:pos,y=horizontal?pos:i;
                     auto size=[&](Block v){return horizontal?v.rows:v.log;};
-                    unsigned right=size(prior(x<<s,y<<s,uv));
+                    const auto after=prior(x<<s,y<<s,uv);
+                    unsigned right=size(after);
                     check(right>=2+s);
                     if(pos% (1u<<(right-s)))continue;
-                    unsigned left=size(prior((x<<s)-!horizontal,(y<<s)-horizontal,uv));
+                    const auto before=prior((x<<s)-!horizontal,(y<<s)-horizontal,uv);
+                    unsigned left=size(before);
                     check(left>=2+s);
+                    if(adjust)filter=EdgeFilter(cfg,c,(cfg.q[before.jointPair?3:c]+cfg.q[after.jointPair?3:c]+1)>>1);
+                    if(!filter.tc)continue;
                     filter.apply(plane.samples.data()+y*plane.width+x,horizontal?int(plane.width):1,
                                  horizontal?1:int(plane.width),4>>s,1<<(left-s),1<<(right-s),top);
                 }

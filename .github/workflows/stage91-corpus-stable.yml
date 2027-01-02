@@ -1,0 +1,54 @@
+name: Stable Stage 91 public file replay with separate offline retries · raster images, VVC and Rive
+on:
+  push:
+    branches: ['stage91-1.8.6']
+    paths: ['.github/workflows/stage91-corpus-stable.yml']
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - name: Build the native probes
+        run: |
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target compatibility_probe animated_corpus
+      - name: Compare verified public inputs against recorded outcomes
+        run: |
+          set -eo pipefail
+          # Keep verification intact. Queue files from an unreachable
+          # origin for replay from length- and digest-verified local copies.
+          if ! curl -fsSL --proto '=https' --connect-timeout 10 --max-time 25 --max-filesize 40000000 https://raw.pixls.us/json/getrepository.php -o /dev/null; then
+            echo "RAW mirror unavailable. Preserve every index for offline testing."
+            export CPV_RAW_OFFLINE=1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/compatibility_replay.py')
+          text = p.read_text()
+          anchor = '        subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "2",'
+          assert text.count(anchor) == 1
+          guard = '        if row["url"].startswith("https://raw.pixls.us/") and __import__("os").getenv("CPV_RAW_OFFLINE"):\n            raise ConnectionError("RAW source unavailable")\n'
+          p.write_text(text.replace(anchor, guard + anchor + ' "--connect-timeout", "12",'))
+          PY
+          python3 tests/stage57_corpus.py build ${{ matrix.part }} --fetch | tee results.txt
+          test "$(wc -l <results.txt)" -eq 684
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-${{ matrix.part }}
+          path: results.txt
+          if-no-files-found: error
+      - name: Flag all missing files for offline verification and fail on decoder regressions
+        run: |
+          grep ' ERR ' results.txt | cut -d ' ' -f1,2 > retry.txt || true
+          wc -l retry.txt
+          ! grep -E ' ERR (.*outcome changed|.*probe failed)' results.txt

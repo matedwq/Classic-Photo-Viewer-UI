@@ -51,6 +51,14 @@ std::size_t findMarker(const Bytes& b,unsigned m){
 int main(){
     try{
         unsigned valid=0,invalid=0;
+        {
+            auto b=fixture(8,32,0x11,false,false,1);
+            auto image=cpv::decode_jpeg(b);
+            b[findMarker(b,0xd1)+1]=0xd4;
+            reject(b);
+            auto view=cpv::decode_jpeg_for_display(b);
+            check(view.partial&&view.image.pixels==image.pixels,"numbered restart display");
+        }
         for(unsigned bits:{8u,12u,16u}){
             // One RGB predictor row. R rises by one quarter of the range,
             // B falls by the same amount. G and the second pixel use zero.

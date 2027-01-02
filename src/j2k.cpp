@@ -27,11 +27,15 @@ struct Cursor{
     unsigned byte(){return take(1)[0];}
     unsigned word(){auto a=byte();return a*256+byte();}
     unsigned big(){auto a=word();return a*65536+word();}
-    Cursor box(unsigned& tag){
+    Cursor box(unsigned& tag,bool display=false){
         auto n=big();tag=big();
-        if(n==1){if(big()!=0)bad();n=big();if(n<16)bad();return {take(n-16)};}
-        if(n&&n<8)bad();
-        return {take(n?n-8:data.size())};
+        unsigned header=8;
+        if(n==1){if(big()!=0)bad();n=big();if(n<16)bad();header=16;}
+        if(n&&n<header)bad();
+        // Only the final codestream may run into physical EOF. Metadata
+        // boxes and embedded readers must always have their declared size.
+        if(display&&tag==0x6a703263&&n&&n-header>data.size())return {take(data.size())};
+        return {take(n?n-header:data.size())};
     }
 };
 struct Header{
@@ -632,6 +636,7 @@ struct Decoder{
     unsigned width=0,height=0,tw=0,th=0,components=0,levels=0,bw=0,bh=0,order=0,layers=0;
     unsigned reduce=0;
     unsigned subX[4]{},subY[4]{},precision=0,opacity=0;
+    unsigned channel[4]{0,1,2,3};
     View profile;
     bool sycc=false,separated=false;
     CmykIcc ink;
@@ -780,6 +785,11 @@ struct Decoder{
                 for(unsigned j=0;j<a;++j)lift(base+j,b,pitch,temp.data(),reversible,ht);
             }
         });
+        // JP2 CDEF describes displayed channels, never coefficient order.
+        if(channel[0]!=0||channel[1]!=1||channel[2]!=2||channel[3]!=3){
+            auto planes=std::move(p);
+            for(unsigned c=0;c<components;++c)p[c]=std::move(planes[channel[c]]);
+        }
         const auto mid=1u<<(precision-1),maximum=2*mid-1;
         auto sample=[&](float a){
             const auto code=unsigned(int(std::nearbyint(std::clamp(a,-float(mid),float(mid-1))))+int(mid));
@@ -829,6 +839,8 @@ struct Decoder{
     void parse(Cursor src,unsigned edge,bool sizeOnly=false,bool* partial=nullptr){
         if(partial)*partial=false;
         unsigned alphaIndex=0;
+        unsigned associations[4]{},mapped=0;
+        bool defined[4]{};
         if(src.data[0]!=255){
             bool map=false;
             auto readMap=[&](Cursor box){
@@ -839,7 +851,7 @@ struct Decoder{
             unsigned tag=0,count=0;
             while(!src.data.empty()){
                 if(++count>1024)bad();
-                auto body=src.box(tag);
+                auto body=src.box(tag,partial!=nullptr);
                 if(tag==0x6a703263){src=body;break;}
                 // Some JPX writers place the component map directly after
                 // jp2h. Accept only the unambiguous three-column RGB map.
@@ -868,12 +880,17 @@ struct Decoder{
                     }else if(tag==0x636d6170){
                         readMap(box);
                     }else if(tag==0x63646566){
-                        // Standard channel order, with optional trailing straight
-                        // or premultiplied opacity for the entire image.
+                        // Unique component and colour associations, including alpha first.
                         unsigned n=box.word();
                         if(n>4)bad();
                         while(n--){
                             auto index=box.word(),kind=box.word(),association=box.word();
+                            if(index>3||defined[index])bad();
+                            defined[index]=true;
+                            if(!kind&&association&&association<=4){
+                                if(associations[association-1])bad();
+                                associations[association-1]=index+1;++mapped;
+                            }
                             if((kind==1||kind==2)&&!association){
                                 if(opacity||index>3)bad();
                                 opacity=kind;
@@ -921,7 +938,7 @@ struct Decoder{
                 if(s.big()||s.big())bad();
                 components=s.word();
                 if(!components||components>4||(!palette.empty()&&components!=1)||
-                   (opacity&&(components%2||alphaIndex+1!=components)))bad();
+                   (opacity&&(components%2||alphaIndex>=components)))bad();
                 for(unsigned j=0;j<components;++j){
                     // The inverse wavelet already delivers centred values.
                     // Level-shift both signed and unsigned components into
@@ -982,6 +999,24 @@ struct Decoder{
             else bad();
             if(!s.data.empty())bad();
         }
+        if(palette.empty()&&(mapped||(opacity&&alphaIndex!=components-1))){
+            const unsigned colours=components-unsigned(opacity!=0);
+            // Reorder only complete maps or an unambiguous alpha plane.
+            if(mapped==colours||(!mapped&&opacity)){
+                unsigned next=0;
+                for(unsigned i=0;i<colours;++i){
+                    if(opacity&&next==alphaIndex)++next;
+                    if(mapped&&(!associations[i]||associations[i]>components))bad();
+                    channel[i]=mapped?associations[i]-1:next++;
+                }
+                if(opacity)channel[colours]=alphaIndex;
+                for(unsigned i=0;i<components;++i)
+                    if(channel[i]!=i&&(mct||subX[1]||subY[1]))bad();
+            }else{
+                if(opacity&&alphaIndex+1!=components)bad();
+                for(unsigned i=0;i<4;++i)if(associations[i]&&associations[i]!=i+1)bad();
+            }
+        }
         if(separated){
             if(components!=4||opacity||!palette.empty()||mct||subX[1]||subY[1])bad();
             if(!sizeOnly&&!profile.empty())ink=read_cmyk_icc(profile);
@@ -1025,7 +1060,20 @@ struct Decoder{
         std::vector<View> payload(nx*ny);
         std::vector<Bytes> joined(nx*ny);
         std::vector<unsigned> parts(nx*ny);
+        // A physically short suffix cannot invalidate complete independent
+        // tile rows. Publish a rectangle only, never a zero-filled hole.
+        bool sequential=true;
+        auto topRows=[&](unsigned received){
+            if(!partial||!sequential||!received||received>payload.size())bad();
+            const auto count=received/nx*nx;
+            if(!count)bad();
+            out.height=down(std::min(height,count/nx*th),reduce);
+            out.pixels.resize(std::size_t(out.width)*out.height*4);
+            for(unsigned i=0;i<count;++i)tile({payload[i]},i%nx*tw,i/nx*th);
+            *partial=true;
+        };
         for(unsigned count=0;marker==0xff90;marker=src.word()){
+            if(src.data.size()<10){topRows(count);return;}
             if(++count>65536||src.word()!=10)bad();
             auto index=src.word(),size=src.big(),part=src.byte(),total=src.byte();
             // A zero Psot ends at the final EOC, excluding the marker.
@@ -1037,6 +1085,8 @@ struct Decoder{
             // Some encoders write the final zero-based part number in TNsot.
             // Require contiguous parts, the complete packet count and EOC.
             if(index>=payload.size()||size<14||parts[index]++!=part||(total&&part>total))bad();
+            sequential&=index==count-1&&!part&&total<=1;
+            if(size-12>src.data.size()&&ny>1){topRows(count-1);return;}
             // Only a known-short sole tile can be reduced to its last
             // complete resolution. Embedded and strict readers reject it.
             const bool prefix=partial&&size-12>src.data.size()&&nx==1&&ny==1&&
@@ -1071,6 +1121,9 @@ struct Decoder{
                 if(part==1)bytes.assign(payload[index].begin(),payload[index].end());
                 bytes.insert(bytes.end(),data.begin(),data.end());
                 payload[index]=bytes;
+            }
+            if(src.data.empty()||(src.data.size()==1&&src.data[0]==255)){
+                topRows(count);return;
             }
         }
         if(marker!=0xffd9)bad();
