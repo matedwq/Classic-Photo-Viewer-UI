@@ -1,0 +1,52 @@
+{
+  "windows-11-arm": {
+    "host": "Windows",
+    "arch": "ARM64",
+    "cases": [
+      "install 1.8.4",
+      "upgrade 1.8.5",
+      "native removal",
+      "clean installation with thumbnails disabled",
+      "setup removal"
+    ],
+    "previous": "9f69b74abccdc13142d0a32392c92fd3352adde9fa0d999b6f1e5718d2f63698",
+    "candidate": "10b4840ecf051b63e382bddfe82d09c08fe1178b9388549bd931f3773ac581b0"
+  },
+  "windows-latest": {
+    "host": "Windows",
+    "arch": "X64",
+    "cases": [
+      "install 1.8.4",
+      "upgrade 1.8.5",
+      "native removal",
+      "clean installation with thumbnails disabled",
+      "setup removal"
+    ],
+    "previous": "47d66dd64e430aa23cad9123b08647f54564183d416411e9b000693991c843dc",
+    "candidate": "1391f62b110a23a05fb54c12f7641a8b139dcb225583f95d2e6332b235a333f5"
+  },
+  "macos-26": {
+    "host": "macOS",
+    "arch": "ARM64",
+    "cases": [
+      "install 1.8.4",
+      "upgrade 1.8.5",
+      "bundle and receipt removal"
+    ],
+    "os": "26.7.3",
+    "previous": "962f3033e3d762bc0e0db6595592dabe1cb006286d632c5f4be64a5004ce854c",
+    "candidate": "db8dc27050c5ee4b00afcc823a1047339a52f2e9cad939211314d54d87cf97b5"
+  },
+  "macos-15": {
+    "host": "macOS",
+    "arch": "ARM64",
+    "cases": [
+      "install 1.8.4",
+      "upgrade 1.8.5",
+      "bundle and receipt removal"
+    ],
+    "os": "15.8.3",
+    "previous": "962f3033e3d762bc0e0db6595592dabe1cb006286d632c5f4be64a5004ce854c",
+    "candidate": "db8dc27050c5ee4b00afcc823a1047339a52f2e9cad939211314d54d87cf97b5"
+  }
+}
