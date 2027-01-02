@@ -8,6 +8,7 @@
 #include "extra_formats.hpp"
 #include <cstring>
 #include "j2k.hpp"
+#include "jxr.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
 #include "raw.hpp"
@@ -1238,6 +1239,13 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
         work(info.admitted_work_pixels,geometry(info.source_width,info.source_height,
             (page||info.format=="MDP"||info.format=="XCF"||info.format=="KRA"||info.format=="ORA"||info.format=="DjVu"||info.format=="JBIG2"||science::signature(bytes))?limits.jpeg_coded_pixels:limits.source_pixels,limits),limits);
         cancellation.check();image=scene.poster(edge);
+    }else if(jxr_signature(bytes)){
+        bool damaged=false;
+        auto d=read_jxr(bytes,nullptr,&damaged);
+        info.format=d.format;info.path=damaged?"jxr-partial":"native-raster";
+        info.source_width=d.width;info.source_height=d.height;
+        work(info.admitted_work_pixels,geometry(d.width,d.height,limits.source_pixels,limits),limits);
+        cancellation.check();read_jxr(bytes,&image,&damaged,edge);
     }else if(auto d=extra_info(bytes);!d.format.empty()){
         info.format=d.format;info.path="native-raster";
         info.source_width=d.width;info.source_height=d.height;

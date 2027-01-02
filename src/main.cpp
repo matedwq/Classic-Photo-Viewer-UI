@@ -969,7 +969,7 @@ bool load(HWND hwnd, const std::wstring &path, bool quiet = false, bool manualNa
             }
         }
         auto title=std::filesystem::path(absolutePath).filename().wstring()+nextDocument.label()+
-            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR DC preview] - ":heifBase?L" [HEIF base layer / preview] - ":partialAvif?L" [Partial AVIF] - ":basePreview?L" [AVIF base layer / overview] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
+            (apngPoster?L" [APNG poster] - ":jxrPreview?L" [JPEG XR partial preview] - ":heifBase?L" [HEIF base layer / preview] - ":partialAvif?L" [Partial AVIF] - ":basePreview?L" [AVIF base layer / overview] - ":heifPoster?L" [HEIF poster] - ":poster?L" [AVIF poster] - ":detailsOnly?L" [Damaged GIF] - ":partialGif?L" [Partial GIF] - ":partialWebp?L" [Partial WebP] - ":
              partialJp2?L" [Partial JPEG 2000] - ":partialTiff?L" [Partial TIFF] - ":partialBmp?L" [Partial BMP] - ":documentPreview?L" [Document preview] - ":savedComposite?L" [Saved composite] - ":partialJpeg?L" [Partial JPEG] - ":reducedJpeg?L" [JPEG overview] - ":embeddedPng?L" [Embedded PNG - original damaged] - ":partialPng?L" [Partial PNG] - ":cameraPreview?L" [Camera JPEG preview] - ":L" - ")+app;
         const bool transparent=hasTransparency(pending?pending->image():next);
         const auto timer=pending?newViewerTimer(hwnd,pending->delay_ms()):0;

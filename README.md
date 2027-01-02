@@ -6,9 +6,9 @@ A native C++23 photo viewer for Windows and Apple silicon Macs. Browse a folder 
 
 | System | Installer | Thumbnails |
 | --- | --- | --- |
-| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.5/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
-| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.5/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
-| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.5/ClassicPhotoViewer-1.8.5-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
+| Windows 10 or 11 · x64 (AMD64, Intel or AMD) | [Windows x64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.6/ClassicPhotoViewerSetup.exe) | Optional File Explorer component |
+| Windows 11 · ARM64 | [Windows ARM64 setup](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.6/ClassicPhotoViewerSetup-arm64.exe) | Optional File Explorer component |
+| macOS 15 or later · Apple silicon (arm64) | [macOS installer](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/download/1.8.6/ClassicPhotoViewer-1.8.6-macOS-Apple-silicon-arm64.pkg) | Bundled Quick Look extension |
 
 [Latest stable release and source packages](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/latest)
 
@@ -72,9 +72,11 @@ TIFF support includes strips and tiles, legacy ZIP, planar YCbCr, selected SGILo
 
 AVCI still images and AVCS sequences support progressive 8-bit 4:2:0 pictures with square pixels, default scaling matrices and one or more ordered slices. The decoder reads CAVLC and CABAC, applies the display crop and honours supported colour information. AVCS can reconstruct preceding frames before a presentation edit. It supports subpixel motion and explicit luma and chroma weights with one active reference. High Profile CAVLC also supports 8×8 prediction and transforms. CABAC with 8×8 transforms, interlacing, B pictures, custom scaling lists and multiple active references remain unsupported.
 
-HEIF can resolve a chain of compatible single-reference HEVC pictures. Timed AVIF can retain the last displayed colour or opacity while processing hidden AV1 references. VVC in HEIF supports single-layer IDR stills with one tile and one slice. The viewer and thumbnail decoder handle selected 8-bit and 10-bit monochrome, 4:2:0 and 4:4:4 pictures. Supported tools include rectangular splits, separate chroma trees, directional and matrix prediction, multiple reference lines, selected secondary transforms, deblocking, sample adaptive offsets and adaptive loop filtering. Inter pictures, multiple tiles and slices, alternate chroma prediction, non-default quantization and several transform modes have limits.
+HEIF can resolve a chain of compatible single-reference HEVC pictures. Timed AVIF can retain the last displayed colour or opacity while processing hidden AV1 references. VVC in HEIF supports single-layer IDR stills with one tile and one slice. The viewer and thumbnail decoder handle selected 8-bit and 10-bit monochrome, 4:2:0 and 4:4:4 pictures. Supported tools include rectangular splits, separate chroma trees, directional and matrix prediction, multiple reference lines, joint CbCr residuals, cross-component linear prediction, selected secondary transforms, deblocking, sample adaptive offsets and adaptive loop filtering. Inter pictures, multiple tiles and slices, non-default quantization and several transform modes have limits.
 
-**Rive previews.** The viewer can draw the first artboard of selected RIVE 7 files and play the first linear animation. Supported elements include paths, rectangles, ellipses, polygons, fills, gradients, strokes and animated transforms. Interactive state machines, nested artboards, runtime bindings, fonts, external assets and audio are outside this preview. Files that require those features can appear incomplete or fail to open.
+**Large and interrupted images.** TIFF and BigTIFF support NeXT two-bit grayscale and separate YCbCr strips and tiles. The viewer can read a narrow region of an uncompressed strip without buffering its full width. If the end of a file is missing, it can show complete rows shared by the required TIFF planes, whole tile rows in JPEG 2000, complete scanlines in Apple CgBI PNG and a lower-resolution preview from indexed JPEG XR frequency bands. Recovery depends on the intact headers and available pixels. It never changes the original file.
+
+**Rive previews.** The viewer can draw the first artboard of selected RIVE 7 files and play the first linear animation, including selected nested artboards, time remapping and solo layers. Supported elements include paths, rectangles, ellipses, polygons, fills, gradients, strokes and animated transforms. Interactive state machines, full layout, runtime bindings, fonts, external assets and audio are outside this preview. Files that require those features can appear incomplete or fail to open.
 
 HEIC and AVIF grids can reuse a tile in several positions. Supported HEIC images with associated alpha are converted to straight colour. Layered AVIF with a crop or mismatched colour and alpha previews requires both channels at the final resolution. Eligible progressive JPEG XL images can show an early pass while the viewer renders the full-quality result.
 
@@ -225,4 +227,4 @@ Some incomplete JPEG, JPEG 2000, WebP, PNG, BMP and AVIF files can display the s
 
 ## Resources
 
-[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.5_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage90-1.8.5/docs/STAGE_90.md) · [License](LICENSE)
+[Build instructions](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/RELEASE_1.8.6_README.md#build-the-self-contained-source) · [Test results and format limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage91-1.8.6/docs/STAGE_91.md) · [License](LICENSE)

@@ -8,8 +8,18 @@ std::vector<std::uint8_t> decode_tiff_packbits(std::span<const std::uint8_t> inp
     decode_packbits_into(input,row_bytes,rows,result);
     return result;
 }
+static void unpack(std::span<const std::uint8_t>,std::size_t,std::size_t,std::vector<std::uint8_t>&,bool);
 void decode_packbits_into(std::span<const std::uint8_t> input,std::size_t row_bytes,
                           std::size_t rows,std::vector<std::uint8_t>& out){
+    unpack(input,row_bytes,rows,out,false);
+}
+std::vector<std::uint8_t> recover_tiff_packbits(std::span<const std::uint8_t> input,std::size_t row_bytes,std::size_t rows){
+    std::vector<std::uint8_t> out;
+    unpack(input,row_bytes,rows,out,true);
+    return out;
+}
+static void unpack(std::span<const std::uint8_t> input,std::size_t row_bytes,std::size_t rows,
+                   std::vector<std::uint8_t>& out,bool prefix){
     constexpr std::size_t limit=256u*1024u*1024u;
     auto bad=[](){throw std::runtime_error("invalid or unsupported TIFF");};
     if(!row_bytes||!rows||row_bytes>limit/rows||input.empty()||input.size()>limit)bad();
@@ -19,16 +29,16 @@ void decode_packbits_into(std::span<const std::uint8_t> input,std::size_t row_by
     for(std::size_t y=0;y<rows;++y){
         std::size_t remaining=row_bytes;
         while(remaining){
-            if(p==input.size())bad();
+            if(p==input.size()){if(prefix)return;bad();}
             const unsigned code=input[p++];
             if(code==128)continue;
             const std::size_t n=code<128?code+1:257-code;
             if(n>remaining)bad();
             if(code<128){
-                if(n>input.size()-p)bad();
+                if(n>input.size()-p){if(prefix)return;bad();}
                 out.insert(out.end(),input.begin()+p,input.begin()+p+n);p+=n;
             }else{
-                if(p==input.size())bad();
+                if(p==input.size()){if(prefix)return;bad();}
                 out.insert(out.end(),n,input[p++]);
             }
             remaining-=n;

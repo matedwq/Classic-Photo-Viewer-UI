@@ -488,6 +488,40 @@ std::vector<std::uint8_t> Directory::jpegScan(View scan,unsigned w,unsigned h,un
 // SGILog luminance uses two independently run-coded byte planes per row.
 // ThunderScan packs absolute nibbles, repeats and signed two- or
 // three-bit deltas. Each row starts a new predictor at black.
+// NeXT 2-bit grayscale. A line can be verbatim, a byte span on
+// white, or runs whose high two bits hold the sample.
+std::vector<std::uint8_t> nextGray(View src,unsigned w,unsigned h){
+    const auto stride=(std::size_t(w)+3)/4;
+    std::vector<std::uint8_t> out(stride*h,255);
+    std::size_t pos=0;
+    auto read=[&](){if(pos==src.size())bad();return unsigned(src[pos++]);};
+    auto word=[&](){auto hi=read();return hi*256+read();};
+    for(unsigned y=0;y<h;++y){
+        auto* row=out.data()+y*stride;
+        auto code=read();
+        if(code==0||code==64){
+            const auto start=code?word():0;
+            const auto size=code?word():stride;
+            if(start>stride||size>stride-start||size>src.size()-pos)bad();
+            if(size)std::memcpy(row+start,src.data()+pos,size);
+            pos+=size;
+            continue;
+        }
+        unsigned x=0;
+        for(;;){
+            const auto count=code&63;
+            if(!count||count>w-x)bad();
+            for(unsigned i=0;i<count;++i,++x){
+                const auto shift=6-2*(x%4);
+                row[x/4]=std::uint8_t((row[x/4]&~(3u<<shift))|((code>>6)<<shift));
+            }
+            if(x==w)break;
+            code=read();
+        }
+    }
+    if(pos!=src.size())bad();
+    return out;
+}
 std::vector<std::uint8_t> thunder(View src,unsigned w,unsigned h,unsigned* complete=nullptr){
     const auto stride=(w+1ull)/2;
     std::vector<std::uint8_t> out(stride*h);
@@ -585,7 +619,9 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     const bool webp=compression==50001;
     if(webp&&(photo!=2||depth!=8||format!=1||planar!=1||predictor!=1||
              (spp!=3&&!(spp==4&&alpha==2))))bad();
-    if((!webp&&compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg&&!fax&&!logL&&!luv&&!scan4)||
+    const bool nextCodec=compression==32766;
+    if(nextCodec&&(depth!=2||photo>1||spp!=1||format!=1||predictor!=1||scalar(266,1)!=1))bad();
+    if((!nextCodec&&!webp&&compression!=1&&compression!=32773&&compression!=5&&!zlibCompression&&!jpeg&&!fax&&!logL&&!luv&&!scan4)||
        !predictor||predictor>3||(predictor==3&&format!=3))bad();
     const bool tiled=entries.contains(322)||entries.contains(323)||entries.contains(324)||entries.contains(325);
     const bool oldTiles=tiled&&!entries.contains(324)&&!entries.contains(325)&&
@@ -661,7 +697,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     }
     const bool ycc=!jpeg&&photo==6;
     const bool separateYcc=ycc&&planar==2;
-    if(ycc&&(separateYcc?((compression!=1&&compression!=5)||fill!=1||predictor>2):predictor!=1))bad();
+    if(ycc&&(separateYcc?((compression!=1&&compression!=5&&!zlibCompression&&compression!=32773)||fill!=1||predictor>2):predictor!=1))bad();
     const unsigned maxSample=depth>=32?0xffffffffu:(1u<<depth)-1;
     bool noData=false;
     double missing=0;
@@ -714,7 +750,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     const std::uint64_t across=(std::uint64_t(w)+blockWidth-1)/blockWidth;
     const std::uint64_t down=(std::uint64_t(h)+blockHeight-1)/blockHeight;
     const unsigned planes=planar==2?spp:1;
-    if(separateYcc&&(tiled||down!=1))bad();
+    if(separateYcc&&down>1&&blockHeight%vsub)bad();
     if(across*down>1048576/planes)bad();
     const std::size_t blocks=static_cast<std::size_t>(across*down);
     const auto totalBlocks=blocks*planes;
@@ -777,7 +813,56 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
         counts[0]=r.src.length-offsets[0];
     std::vector<unsigned> missingLines;
     std::vector<std::uint8_t> recovered;
-    if(prefix&&compression==8){
+    // A complete directory can outlive the tail of its image data. Only
+    // recover a contiguous, physically truncated strip run. All colour
+    // planes must cover the same output rows. Earlier strips remain strict.
+    std::size_t recoveredIndex=blocks-1;
+    if(prefix&&!tiled&&!next&&!r.src.contiguousOnly&&!survey&&!range&&!noData&&
+       (compression==1||compression==5||compression==32773||zlibCompression)&&
+       (orientation==1||orientation==2)&&format==1&&photo<=3&&fill==1&&
+       offsets.front()>=directoryEnd&&offsets.front()<r.src.length&&
+       (offsets.back()>=r.src.length||counts.back()>r.src.length-offsets.back())){
+        if(std::uint64_t(w)*h>limit/4||rowBytes>limit/h||rowBytes*h>limit/planes)bad();
+        for(const auto& [tag,e]:entries){
+            if(tag!=273&&tag!=279&&tag!=258&&tag!=320&&tag!=338&&tag!=339)continue;
+            const auto bytes=e.count*(e.type==3?2:e.type==4?4:8);
+            if(bytes>fieldBytes){
+                auto start=data(e,bytes);
+                if(start>offsets.front()||bytes>offsets.front()-start)bad();
+            }
+        }
+        auto end=offsets.front();
+        for(std::size_t i=0;i<totalBlocks;++i){
+            auto n=std::min<std::uint64_t>(blockHeight,h-std::uint64_t(i%blocks)*blockHeight);
+            if(offsets[i]!=end||!counts[i]||counts[i]>limit||end>UINT64_MAX-counts[i]||
+               (compression==1&&counts[i]!=n*rowBytes))bad();
+            end+=counts[i];
+        }
+        recoveredIndex=(planes-1)*blocks;
+        while(recoveredIndex<totalBlocks&&offsets[recoveredIndex]<=r.src.length&&
+              counts[recoveredIndex]<=r.src.length-offsets[recoveredIndex])++recoveredIndex;
+        if(recoveredIndex==totalBlocks||offsets[recoveredIndex]>r.src.length)bad();
+        const auto y=unsigned((recoveredIndex%blocks)*blockHeight);
+        const auto n=std::min(h-y,blockHeight);
+        auto& count=counts[recoveredIndex];
+        count=r.src.length-offsets[recoveredIndex];
+        unsigned rows=0;
+        if(compression==1){
+            rows=unsigned(count/rowBytes);
+            count=rows*rowBytes;
+        }else if(count>=(compression==32773?1u:compression==5?2u:6u)){
+            std::vector<std::uint8_t> buffer;
+            auto part=r.block(offsets[recoveredIndex],count,buffer);
+            if(compression==32773)recovered=recover_tiff_packbits(part,rowBytes,n);
+            else if(compression==5)recovered=recover_tiff_lzw(part,rowBytes*n);
+            else recovered=deflate::inflate_zlib_prefix(part,rowBytes*n);
+            rows=unsigned(recovered.size()/rowBytes);
+            recovered.resize(rows*rowBytes);
+            if(predictor!=1&&rows)restore(recovered,rowBytes,depth,planes==1?spp:1,little,predictor);
+        }
+        if(rows>n||(!y&&!rows))bad();
+        h=y+rows;
+    }else if(prefix&&compression==8){
         // A scanner may write an extra pad row into a fixed-size buffer
         // with a broken Adler trailer. Accept only a complete raw member
         // and the known flush/zero-fill envelope, for partial display.
@@ -809,32 +894,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
         if(!lines||lines>h-first)bad();
         h=first+lines;
     }else if(prefix){
-        // Recovery is display-only. Require an intact single-page header,
-        // a complete strip table and one contiguous, physically cut raster.
-        // No inference across gaps, compressed streams or detached planes.
-        if(next||tiled||compression!=1||planar!=1||orientation!=1||format!=1||
-           predictor!=1||fill!=1||noData||photo>2||(depth!=8&&depth!=16)||
-           offsets.front()<directoryEnd||offsets.front()>=r.src.length||
-           std::uint64_t(w)*h>limit/4||r.src.contiguousOnly)bad();
-        for(unsigned tag:{273u,279u,258u}){
-            if(!entries.contains(tag))continue;
-            const auto& e=entries.at(tag);
-            const auto bytes=e.count*(e.type==3?2:e.type==4?4:8);
-            if(bytes>fieldBytes){
-                const auto location=data(e,bytes);
-                if(location>offsets.front()||bytes>offsets.front()-location)bad();
-            }
-        }
-        const auto available=r.src.length-offsets.front();
-        if(available<rowBytes||available/rowBytes>=h)bad();
-        const auto complete=unsigned(available/rowBytes);
-        for(std::size_t i=0;i<blocks;++i){
-            const auto y=i*blockHeight;
-            if(offsets[i]<offsets.front()||offsets[i]-offsets.front()!=y*rowBytes||
-               counts[i]!=std::min<std::size_t>(h-y,blockHeight)*rowBytes)bad();
-            if(y<complete)counts[i]=std::min<std::size_t>(complete-y,blockHeight)*rowBytes;
-        }
-        h=complete;
+        bad();
     }
     // A few planar writers record a scanline size instead of a plane
     // size. Infer only when *every* boundary, including the IFD, agrees.
@@ -879,6 +939,12 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     const unsigned sw=transpose?rh:rw,sh=transpose?rw:rh;
     const unsigned sx=flipX?w-sw-(transpose?top:left):(transpose?top:left);
     const unsigned sy=flipY?h-sh-(transpose?left:top):(transpose?left:top);
+    // A narrow file-backed region does not require reading whole
+    // uncompressed strips. Retain full-strip offset and length checks.
+    const bool window=r.src.read&&!tiled&&!prefix&&compression==1&&!ycc&&
+        predictor==1&&fill==1&&(depth==8||depth==16)&&rowBytes>=16384&&sw<=w/4;
+    const auto pixelStride=(depth/8u)*(planar==2?1:spp);
+    const auto readPitch=window?std::uint64_t(sw)*pixelStride:rowBytes;
     // Only visit intersecting block groups. Include all sample planes, and
     // charge the padded and compressed sizes before touching the payload.
     constexpr std::uint64_t workLimit=512ull*1024*1024;
@@ -888,8 +954,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     for(unsigned by=sy/blockHeight;by<=(sy+sh-1)/blockHeight;++by)
         for(unsigned bx=sx/blockWidth;bx<=(sx+sw-1)/blockWidth;++bx)
             selected.push_back(by*across+bx);
-    const auto chromaWidth=(w+hsub-1)/hsub;
-    const auto chromaBytes=std::uint64_t(chromaWidth)*((h+vsub-1)/vsub);
+    const auto chromaWidth=(std::uint64_t(blockWidth)+hsub-1)/hsub;
     const auto lines=[&](std::size_t i){return ycc&&!separateYcc?(blockRows(i)+vsub-1)/vsub:blockRows(i);};
     const unsigned displayPlanes=planar==2&&photo==1&&!alpha?1:planes;
     std::vector<TiffLzwByte> nonzero;
@@ -901,12 +966,13 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     for(auto s:selected)for(unsigned p=0;p<displayPlanes;++p){
         const auto i=p*blocks+s;
         auto nr=lines(s);
+        if(prefix&&p+1<planes)nr=std::min<std::uint64_t>(blockHeight,declaredHeight-s*blockHeight);
         if(compression==1){
-            if(!contiguousPlanes&&counts[i]!=(separateYcc&&p?chromaBytes:nr*rowBytes))bad();
+            if(!contiguousPlanes&&counts[i]!=(separateYcc&&p?chromaWidth*((nr+vsub-1)/vsub):nr*rowBytes))bad();
             if(!ycc)nr=std::min<std::uint64_t>(nr,sh);
         }
-        if(nr>limit/rowBytes||(jpeg&&nr>65535))bad();
-        const auto size=rowBytes*nr;
+        if(nr>limit/readPitch||(jpeg&&nr>65535))bad();
+        const auto size=readPitch*nr;
         if(fax){
             constexpr std::uint64_t faxLimit=128ull*1024*1024;
             if(nr>(faxLimit-faxWork)/blockWidth)bad();
@@ -1016,7 +1082,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
     heif_parallel_for(0,selected.size(),parallel?4u:1u,[&](std::size_t index){
         const auto s=selected[index];
         std::vector<std::uint8_t> compressed;
-        const auto x0=static_cast<unsigned>((s%across)*blockWidth);
+        const auto x0=window?sx:static_cast<unsigned>((s%across)*blockWidth);
         const auto y0=static_cast<unsigned>((s/across)*blockHeight);
         const auto nr=lines(s);
         const unsigned firstY=std::max(y0,sy)-y0,firstX=std::max(x0,sx)-x0;
@@ -1132,8 +1198,19 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
         const unsigned skip=compression==1&&!ycc?firstY:0;
         for(unsigned p=0;p<displayPlanes;++p){
             const auto i=std::size_t(p)*blocks+s;
-            if(!recovered.empty()&&i==blocks-1){raw[p]=recovered;continue;}
-            if(compression==1&&!ycc){
+            if(!recovered.empty()&&i==recoveredIndex){raw[p]=recovered;continue;}
+            const auto pitch=separateYcc&&p?chromaWidth:rowBytes;
+            const auto planeRows=prefix&&p+1<planes?std::min<std::uint64_t>(blockHeight,declaredHeight-y0):
+                                 separateYcc&&p?(nr+vsub-1)/vsub:nr;
+            if(window){
+                decoded[p].resize((visibleRows-skip)*readPitch);
+                for(auto y=skip;y<visibleRows;++y){
+                    auto pos=offsets[i]+y*rowBytes+std::uint64_t(sx)*pixelStride;
+                    auto dst=std::span(decoded[p]).subspan((y-skip)*readPitch,readPitch);
+                    r.src.read(r.src.context,pos,dst);
+                }
+                raw[p]=decoded[p];
+            }else if(compression==1&&!ycc){
                 raw[p]=r.block(offsets[i]+skip*rowBytes,(visibleRows-skip)*rowBytes,decoded[p]);
             }else raw[p]=r.block(offsets[i],counts[i],compression==1?decoded[p]:compressed);
             std::vector<std::uint8_t> normalized;
@@ -1145,6 +1222,9 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
             if(fax){
                 decoded[p]=decode_tiff_fax(raw[p],blockWidth,static_cast<unsigned>(nr),compression,faxOptions,fill);
                 raw[p]=decoded[p];
+            }else if(nextCodec){
+                decoded[p]=nextGray(raw[p],blockWidth,static_cast<unsigned>(nr));
+                raw[p]=decoded[p];
             }else if(scan4){
                 decoded[p]=thunder(raw[p],blockWidth,static_cast<unsigned>(nr));
                 raw[p]=decoded[p];
@@ -1152,10 +1232,10 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
                 decoded[p]=logLuminance(raw[p],blockWidth,static_cast<unsigned>(nr),luv?4:2);
                 raw[p]=decoded[p];
             }else if(compression==32773){
-                decoded[p]=decode_tiff_packbits(raw[p],rowBytes,nr);
+                decoded[p]=decode_tiff_packbits(raw[p],pitch,planeRows);
                 raw[p]=decoded[p];
             }else if(compression==5){
-                const auto expected=separateYcc&&p?chromaBytes:rowBytes*nr;
+                const auto expected=pitch*planeRows;
                 try{decoded[p]=decode_tiff_lzw(raw[p],expected,true);}
                 catch(const std::runtime_error&){
                     // Some YCbCr writers pad the final strip to RowsPerStrip.
@@ -1171,16 +1251,16 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
                 }
                 raw[p]=decoded[p];
             }else if(zlibCompression){
-                try{decoded[p]=deflate::inflate_zlib(raw[p],rowBytes*nr);}
+                try{decoded[p]=deflate::inflate_zlib(raw[p],pitch*planeRows);}
                 catch(const std::runtime_error&){
                     // Complete padded last strip, or a legacy encoder that
                     // ended at Z_SYNC_FLUSH after writing the entire raster.
                     const auto z=raw[p];
-                    if(!tiled&&!ycc&&blockHeight<=h&&nr<blockHeight&&
+                    if(!prefix&&!tiled&&!ycc&&blockHeight<=h&&nr<blockHeight&&
                        blockHeight<=pack::limit/rowBytes&&rowBytes*blockHeight<=workLimit-work){
                         try{decoded[p]=deflate::inflate_zlib(z,rowBytes*blockHeight);}
                         catch(const std::runtime_error&){bad();}
-                    }else if(compression==32946&&z.size()>6&&z[z.size()-4]==0&&z[z.size()-3]==0&&
+                    }else if(!prefix&&!separateYcc&&compression==32946&&z.size()>6&&z[z.size()-4]==0&&z[z.size()-3]==0&&
                              z[z.size()-2]==255&&z.back()==255&&rowBytes*nr<pack::limit){
                         decoded[p]=deflate::inflate_zlib_prefix(z,rowBytes*nr+1);
                         if(decoded[p].size()!=rowBytes*nr)bad();
@@ -1228,7 +1308,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
             if(separateYcc){
                 for(unsigned x=firstX;x<visibleWidth;++x){
                     auto i=std::size_t(yy/vsub)*chromaWidth+x/hsub;
-                    double y=raw[0][std::size_t(yy)*w+x],cb=raw[1][i]-128,cr=raw[2][i]-128;
+                    double y=raw[0][std::size_t(yy)*blockWidth+x],cb=raw[1][i]-128,cr=raw[2][i]-128;
                     if(studio){y=(y-16)*255/219;cb*=127.0/112;cr*=127.0/112;}
                     std::uint8_t d[]{unit((y+1.772*cb)/255),unit((y-.344136*cb-.714136*cr)/255),unit((y+1.402*cr)/255),255};
                     if(rec709){
@@ -1242,7 +1322,7 @@ Image Directory::render(TiffRegion region,double* range,bool survey,bool prefix)
             }
             std::array<View,16> line;
             for(unsigned p=0;p<displayPlanes;++p)
-                line[p]=raw[p].subspan(std::size_t(ycc?yy/vsub:yy-skip)*rowBytes,rowBytes);
+                line[p]=raw[p].subspan(std::size_t(ycc?yy/vsub:yy-skip)*readPitch,readPitch);
             if(ycc){
                 for(unsigned x=firstX;x<visibleWidth;++x){
                     auto b=line[0].data()+(x/hsub)*(hsub*vsub+2);

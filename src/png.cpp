@@ -253,7 +253,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     bool large=false;
     if(b.size()>pack::limit||!has_png_signature(b))bad();
     const auto apple=png_header_shift(b);
-    if(apple&&(recover||defaultOnly||!frame.empty()))bad();
+    if(apple&&(defaultOnly||!frame.empty()))bad();
     std::size_t p=8+apple,w=0,h=0,channels=0,filterBpp=0;
     unsigned depth=0,color=0,maximum=0,interlace=0;
     bool header=false,idat=false,closed=false,end=false,palette=false,transparent=false;
@@ -276,7 +276,7 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
         if(damaged){
             if(!recover)bad();
             if(t==0x49444154u)n=std::min(n,b.size()-p-8);
-            else if(!header&&t==0x49484452u&&n==13&&!shortChunk&&png_display_height(b)!=be32(b,20)){
+            else if(!header&&t==0x49484452u&&n==13&&!shortChunk&&!apple&&png_display_height(b)!=be32(b,20)){
                 // The corrected height is used below, without modifying the source.
             }else{
                 if(idat)break;
@@ -414,11 +414,15 @@ static Image parse_png(View b,bool recover,bool display=false,unsigned edge=0,bo
     pipeline=!apple&&!sink&&!edge&&!interlace&&!recover&&depth==8&&
         (color==2||color==6)&&expected>=(8u<<20)&&passes[0].row<65536;
 #endif
-    const bool streaming=apple||sink||large||expected>pack::limit||pipeline||
+    const bool streaming=(apple&&!recover)||sink||large||expected>pack::limit||pipeline||
         ((display||!frame.empty())&&!recover&&!interlace&&expected>=256*1024&&passes[0].row<1024*1024);
     Bytes filtered;
     if(!streaming){
-        filtered=recover?deflate::inflate_zlib_prefix(stream,expected):deflate::inflate_zlib(stream,expected);
+        // CgBI has raw DEFLATE and premultiplied BGR(A). Keep its original
+        // filter history and discard any unfinished scanline before conversion.
+        if(recover)filtered=apple?deflate::inflate_raw_prefix(stream,expected):
+                                  deflate::inflate_zlib_prefix(stream,expected);
+        else filtered=deflate::inflate_zlib(stream,expected);
         if(recover){
             std::size_t valid=0;
             bool stopped=false;

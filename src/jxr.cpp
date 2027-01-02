@@ -1036,6 +1036,14 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
         width=dimensions.get(n)+1;
         height=dimensions.get(n)+1;
     }
+    // A short, frequency-ordered XR file can still contain complete
+    // coarse bands. Require an explicit directory extent and packet index.
+    const bool clipped=offset<=file.size()&&size>file.size()-offset;
+    const unsigned declared=size;
+    if(clipped){
+        expect(preview&&!alphaOffset&&!alphaSize&&!view&&!probe&&!bare);
+        size=unsigned(file.size()-offset);
+    }
     expect(offset <= file.size() && size <= file.size() - offset && size >= 20 && width && height && width <= 65536 &&
            height <= 65536 && std::uint64_t(width) * height <= 64 * 1024 * 1024);
     expect(bool(alphaOffset) == bool(alphaSize));
@@ -1202,7 +1210,7 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
             expect(bits.get(16) == 1);
             for (auto &pos : index) {
                 pos = bits.offset();
-                expect(pos <= size);
+                expect(pos <= (clipped?declared:size));
             }
             expect(!index.front());
         }
@@ -1211,6 +1219,15 @@ static ExtraImageInfo read_xr(Bytes file, Image *image, bool *preview, unsigned 
         bits.pos += 8 * size_t(profile);
         bool frequency = options & 64;
         const auto packets = stream.subspan(bits.pos / 8);
+        if(clipped){
+            expect(nx==1&&ny==1&&frequency&&(options&4)&&packetCount>=2&&
+                   index[1]>=4&&index[1]<=packets.size()&&!leftMargin&&!topMargin);
+            // Use only packets delimited on both sides. The incomplete
+            // high-frequency packet is never handed to the bit reader.
+            step=packetCount>=3&&index[2]>=index[1]+4&&index[2]<=packets.size()?4:16;
+            reduced=step==16;
+            *preview=true;
+        }
         unsigned w = (width + step - 1) / step, h = (height + step - 1) / step;
         if (image && !alpha)
             *image = {w, h, std::vector<std::uint8_t>(std::size_t(w) * h * 4)};

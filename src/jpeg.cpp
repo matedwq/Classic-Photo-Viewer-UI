@@ -1472,7 +1472,8 @@ struct Decoder {
         // memory bandwidth. Keep those scans on the caller.
         const auto pixels=std::size_t(width)*height;
         const bool overlap=!engine&&!extended&&precision==8&&denominator==1&&ns==ncomp&&
-            !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&pixels>=(2u<<20)&&pixels<=(16u<<20);
+            !crop&&!residual&&sensor.empty()&&!decode_policy.scalar&&pixels>=(2u<<20)&&
+            (pixels<=(16u<<20)||c.data.size()>pixels/4);
         DecodeLanes lane(overlap?(pixels>=6u*1024*1024?3:2):1);
         std::unique_ptr<ScanPipeline> pipeline;
         if(lane.count()>1){
@@ -1497,7 +1498,9 @@ struct Decoder {
             if(restart&&mcu&&mcu%restart==0){
                 // A few encoders pad with zeroes before RSTn. Only allow
                 // this for display at a complete restart interval, and
-                // still require the exact next marker and reset predictors.
+                // still require a restart marker and reset predictors.
+                const auto pad=(1u<<bits.left)-1;
+                const bool aligned=(bits.value&pad)==pad;
                 if(avi1||c.done()||c.data[c.p]==255||!recoverRestart(false))
                     bits.align(display||mode==TiffJpegMode::interchange);
                 // AVI1 and some phone encoders append a stuffed fill byte at an
@@ -1507,7 +1510,16 @@ struct Decoder {
                     c.p+=2;
                 if(c.missingMarker()||(display&&c.data[c.p]!=255))
                     throw ScanDamage("JPEG truncated restart marker");
-                if(c.marker()!=0xd0+rst)fail("JPEG restart sequence");
+                const auto marker=c.marker();
+                if(marker!=0xd0+rst){
+                    // A misnumbered but present RST at a decoded MCU boundary
+                    // still resets every predictor. Never search for it or
+                    // infer how many intervals a damaged stream has lost.
+                    if(!aligned||!display||tiff||extended||engine||ns!=ncomp||marker<0xd0||marker>0xd7)
+                        fail("JPEG restart sequence");
+                    partial=true;
+                    rst=marker-0xd0;
+                }
                 if(engine)engine->restart();
                 rst=(rst+1)&7;
                 for(unsigned i=0;i<ns;++i)comp[order[i]].predictor=0;
@@ -1571,9 +1583,19 @@ struct Decoder {
                                     Byte((std::clamp(values[0],-1024,1016)+1028)>>3);
                             continue;
                         }
-                        if(dcOnly&&direct)
-                            block.fill(Byte((std::clamp(values[0],-1024,1016)+1028)>>3));
-                        else
+                        if(dcOnly&&direct){
+                            auto value=Byte((std::clamp(values[0],-1024,1016)+1028)>>3);
+                            const auto col=(mx-x0)*h+bx,row=(my-y0)*v+by;
+                            if((col+1)*8<=p.sw&&(row+1)*8<=p.sh){
+                                // Complete constant blocks need neither an IDCT nor a
+                                // temporary raster. Preserve the shared BGRA pitch.
+                                const auto pitch=std::size_t(p.sw)*(p.sharedRow?4:1);
+                                auto* start=p.plane.data()+row*8*pitch+col*8;
+                                for(unsigned j=0;j<8;++j)std::memset(start+j*pitch,value,8);
+                                continue;
+                            }
+                            block.fill(value);
+                        }else
 #endif
                             block=idct(values);
                     }
@@ -1653,7 +1675,30 @@ struct Decoder {
             constexpr unsigned chunk=256;
             raw::rows(outh,outw,[&](unsigned first,unsigned last){
             std::array<std::array<Byte,chunk>,3> scratch{};
-            for(unsigned y=first;y<last;++y)for(unsigned end=outw;end;){
+            for(unsigned y=first;y<last;++y){
+              // Test before converting the first plane in place. Every tap
+              // in both vertical interpolation phases must agree. Never
+              // cross the boundary between independent row workers.
+              unsigned stop=y+1;
+              if(shared&&outw>=512&&!decode_policy.scalar){
+                auto equal=[&](unsigned next){
+                    auto* l=out.pixels.data()+std::size_t(next-1)*outw*4;
+                    if(std::memcmp(l,l+4*outw,outw))return false;
+                    for(unsigned i=1;i<3;++i){
+                        const auto& p=comp[i];
+                        const auto a=axis(next-1,p.v,maxv,p.sh);
+                        const auto b=axis(next,p.v,maxv,p.sh);
+                        const auto end=b.weight?b.b:b.a;
+                        if(end!=a.a){
+                            auto* t=p.plane.data()+std::size_t(a.a)*p.sw;
+                            if(std::memcmp(t,t+p.sw,std::size_t(end-a.a)*p.sw))return false;
+                        }
+                    }
+                    return true;
+                };
+                while(stop<last&&equal(stop))++stop;
+              }
+              for(unsigned end=outw;end;){
                 const unsigned x=(end-1)/chunk*chunk;
                 const unsigned count=end-x;
                 std::array<const Byte*,3> input{};
@@ -1705,6 +1750,12 @@ struct Decoder {
                 }
                 jpeg_color::convert(input[0],input[1],input[2],out.pixels.data()+(std::size_t(y)*outw+x)*4,count);
                 end=x;
+              }
+              auto* row=out.pixels.data()+std::size_t(y)*outw*4;
+              while(y+1<stop){
+                  ++y;
+                  std::memcpy(out.pixels.data()+std::size_t(y)*outw*4,row,std::size_t(outw)*4);
+              }
             }
             });
             return out;

@@ -3,6 +3,7 @@
 #include "scene.hpp"
 #include "extra_formats.hpp"
 #include "j2k.hpp"
+#include "jxr.hpp"
 #include "professional.hpp"
 #include "dng.hpp"
 #include "cr2.hpp"
@@ -35,6 +36,13 @@ Image decode_for_viewer(std::span<const std::uint8_t> b,bool& camera_preview,boo
     if(heif_base)*heif_base=false;
     camera_preview=false;
     if(incomplete)*incomplete=false;
+    if(jxr_signature(b)){
+        bool partial=false;
+        Image image;
+        read_jxr(b,&image,&partial);
+        if(incomplete)*incomplete=partial;
+        return image;
+    }
     if(has_j2k_signature(b)&&!alternative_raster(b)){
         bool partial=false;
         auto image=decode_j2k(b,0,&partial);

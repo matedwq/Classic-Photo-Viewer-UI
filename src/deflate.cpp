@@ -931,6 +931,11 @@ Bytes inflate_pdf_stream(View input,std::size_t limit,bool ascii85){
                  pack::limit+pack::limit/4+65536,nullptr,ascii85);
     return out;
 }
+Bytes inflate_raw_prefix(View input,std::size_t limit){
+    if(!limit||limit>pack::limit)bad();
+    Bytes out;inflate_into(input,limit,true,out,true);
+    return out;
+}
 Bytes inflate_zlib_prefix(View input,std::size_t limit){return inflate(input,limit,true);}
 Bytes encode_zlib(View input,unsigned depth,BlockMode mode){
     if(input.size()>pack::limit||!depth||depth>4096)bad();

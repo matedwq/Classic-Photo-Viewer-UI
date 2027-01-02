@@ -123,13 +123,24 @@ HevcReconstruction reconstruct_hevc_picture(const HevcPicture& p,const HevcRecon
                         auto clip=[&](int v){
                             return static_cast<std::uint16_t>(std::clamp(v+offset,0,(1<<x.luma_depth)-1));
                         };
-                        for(unsigned j=0;j<n;++j){
-                            auto* line=start+j*stride;
-                            std::uint16_t mask=unavailable;
-                            for(unsigned i=0;i<n;++i)mask&=line[i];
-                            if(mask!=unavailable)
-                                throw std::runtime_error("HEVC reconstructed sample overlap");
-                            std::fill_n(line,n,clip(dc));
+                        // Fixed row lengths allow wide overlap checks and
+                        // broadcasts without dropping the unavailable guard.
+                        const auto value=clip(dc);
+                        auto write=[&]<unsigned size>(){
+                            for(unsigned j=0;j<size;++j){
+                                auto* line=start+j*stride;
+                                std::uint16_t mask=unavailable;
+                                for(unsigned i=0;i<size;++i)mask&=line[i];
+                                if(mask!=unavailable)
+                                    throw std::runtime_error("HEVC reconstructed sample overlap");
+                                std::fill_n(line,size,value);
+                            }
+                        };
+                        switch(n){
+                        case 4: write.operator()<4>();break;
+                        case 8: write.operator()<8>();break;
+                        case 16:write.operator()<16>();break;
+                        default:write.operator()<32>();break;
                         }
                         if(!c&&n<32){
                             start[0]=clip((side[0]+above[0]+2*dc+2)/4);

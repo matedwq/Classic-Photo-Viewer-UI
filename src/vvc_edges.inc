@@ -3,12 +3,12 @@
 struct EdgeFilter {
     int beta,tc,peak;
     bool uv;
-    EdgeFilter(const Intra& s,unsigned c):peak((1<<s.depth)-1),uv(c!=0){
+    EdgeFilter(const Intra& s,unsigned c,int chromaQ=-1):peak((1<<s.depth)-1),uv(c!=0){
         constexpr unsigned short threshold[]{
             3,4,4,4,4,5,5,5,5,7,7,8,9,10,10,11,13,14,15,17,19,21,24,25,29,33,36,41,45,51,
             57,64,71,80,89,100,112,125,141,157,177,198,222,250,280,314,352,395
         };
-        int qp=s.q[c]-6*int(s.depth-8);
+        int qp=(chromaQ<0?s.q[c]:chromaQ)-6*int(s.depth-8);
         int q=std::clamp(qp+s.beta[c],0,63);
         beta=(q<16?0:q<28?q-10:2*q-38)<<(s.depth-8);
         q=std::clamp(qp+s.tc[c]+2,0,65);

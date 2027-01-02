@@ -5,6 +5,8 @@ namespace cpv::deflate {
 using pack::Bytes;using pack::View;
 // RFC 1952 single member with a bounded, exact decoded length and CRC.
 Bytes inflate_raw(View input,std::size_t expected);
+// Recovery only. A caller must validate the complete rows in this prefix.
+Bytes inflate_raw_prefix(View input,std::size_t limit);
 // EIP uses a larger, independently capped camera budget. A prefix can
 // provide a complete embedded thumbnail, never the developed original.
 Bytes inflate_camera_member(View input,std::size_t expected,bool prefix=false);
