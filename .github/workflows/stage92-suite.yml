@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     timeout-minutes: 165
     steps:
       - name: Configure Apple silicon
@@ -24,6 +24,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           sw_vers
+          sw_vers -productVersion | grep -q "^26[.]"
           sysctl machdep.cpu.brand_string
           gh auth setup-git
           git init --object-format=sha256 .
