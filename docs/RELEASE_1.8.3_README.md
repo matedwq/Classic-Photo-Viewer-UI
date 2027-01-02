@@ -1,6 +1,6 @@
 # Classic Photo Viewer UI 1.8.3
 
-Native C++23 photo viewer by **matedwq**. [Download 1.8.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.8.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.8.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage87-1.8.3/docs/STAGE_88.md)
+Native C++23 photo viewer by **matedwq**. [Download 1.8.3 Stable](https://github.com/matedwq/Classic-Photo-Viewer-UI/releases/tag/1.8.3) · [Roadmap](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/archive/docs/ROADMAP_AFTER_1.8.0.md) · [Qualification and limitations](https://github.com/matedwq/Classic-Photo-Viewer-UI/blob/stage88-1.8.3/docs/STAGE_88.md)
 
 **Measure performance offline.** Benchmark opens on CPV-2 for comparison with previous releases. Select CPV-3 for photo decoding, thumbnails, GIF playback, HDR, RAW, vector rendering, first image and navigation. Run generates and compresses test data in memory. The window and reports show the instruction sets enabled for the run. Throughput uses GPix/s across both suites, including output pixels for thumbnails and each displayed animation frame. Compare scores within the same suite and settings. Lower latency in ms is better. Higher throughput and Overall scores are better.
 
@@ -88,6 +88,8 @@ Capture One EIP packages can open a supported camera RAW identified by the manif
 
 Supported sensor layouts include Canon EOS R1, Nikon ZR, Sony ZV-E1, Panasonic TZ99, Leica C-Lux, Leica M11, Leica Q2 Monochrom and Hasselblad CFV II 50C/907X. Early Sony α7 IV and α7S III files with a placeholder model name require a matching camera ID and storage layout. The viewer can correct marked defects in single-channel DNG images. For thumbnails it can read a matching DNG preview by offset or decode just the required GoPro GPR wavelet bands.
 
+The viewer can develop square 14-bit Nikon Z7 II NEFs, Leica D-Lux 7 RWLs, Hasselblad X1D-50c FFFs, Canon EOS R50 CR3s and DJI Mavic 3 Pro DNGs with sector-padded tiles.
+
 The viewer develops supported 14-bit, four-channel Sony Pixel Shift ARQ files directly from sensor strips. The supported layouts include the α7R III, IV and V families and selected α1 and α1 II geometries. These files must already contain the assembled sensor data. It keeps both green readings until normalization. Compatible Canon CR3 and C-RAW tracks may use 32-bit or 64-bit chunk offsets and separate media boxes. The Nikon High Efficiency reader follows the recorded slice height. Lossless Sony ARW images can use independent tiles. Linear RGB DNG supports separate component strips and tiles, including selected higher-resolution mobile images. Selected floating-point DNG files use a 32-bit processing plane for 16-, 24- and 32-bit input. Supported RAW captures can be developed from the sensor. Embedded previews can speed up thumbnail display. DNG support includes Bayer and selected X-Trans patterns, linear RGB, and independently encoded lossless modular JPEG XL tiles. The camera model, resolution and compression mode determine which sensor paths are available. Camera rendering can differ from the manufacturer’s JPEG.
 
 Large JPEG photos can start with an overview. Zooming recovers visible detail at source resolution from indexed baseline data or retained progressive coefficients. This works with supported complete 8-bit grayscale and three-component photos within memory limits. Partial files and JPEG XT use the standard display path. HDR mode supports selected integer and floating-point JPEG XT residuals, including straight 8-bit alpha in a subset of Part 9. Unsupported enhancement streams retain the SDR base. ISO 21496-1 gain maps can use a matrix ICC profile for alternate primaries.
@@ -154,7 +156,7 @@ sizes directly, with system scaling for custom sizes outside the set.
 The x64 build targets AMD64 on Windows 10 and 11.
 Building the binaries does not install or register the thumbnail provider.
 
-The [stage 87 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage87-1.8.3) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
+The [stage 88 development branch](https://github.com/matedwq/Classic-Photo-Viewer-UI/tree/stage88-1.8.3) retains the test suites, the sources of the reference data, reports and known limitations. Stable releases distribute installers and source code only. Use Windows Setup to manage the optional Explorer component and its registration.
 
 Original project code is distributed under the included MIT license.
 
