@@ -75,3 +75,4 @@ jobs:
             old*.json
             new*.json
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

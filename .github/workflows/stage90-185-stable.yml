@@ -177,3 +177,4 @@ jobs:
         with:
           name: regression-${{ matrix.os }}
           path: build/regression.xml
+# Repeat qualification after hoisting VVC planar and DC weights.

@@ -70,3 +70,4 @@ jobs:
             system.txt
             jxl.jsonl
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

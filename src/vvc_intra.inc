@@ -760,15 +760,34 @@ struct Picture {
         unsigned dcShift=std::max(log,rows)+unsigned(n==h);
         int average=(sum+(1<<(dcShift-1)))>>dcShift;
         unsigned scale=(log+rows-2)/4;
-        auto weight=[&](unsigned pos){return ref?0:32>>std::min(6u,(pos*2)>>scale);};
-        for(unsigned j=0;j<h;++j)for(unsigned i=0;i<n;++i){
-            int base=average,left=corner[-1-int(j)],top=corner[1+i];
-            if(!mode){
-                int hor=int(n-1-i)*left+int(i+1)*corner[1+n];
-                int ver=int(h-1-j)*top+int(j+1)*corner[-1-int(h)];
-                base=((hor<<rows)+(ver<<log)+int(n*h))>>(log+rows+1);
+        // Planar and DC correction weights depend only on the geometry and
+        // the reference line. Keep that work out of the sample loop.
+        int weights[64];
+        for(unsigned i=0;i<std::max(n,h);++i)
+            weights[i]=ref?0:32>>std::min(6u,(i*2)>>scale);
+        const int right=corner[n+1],bottom=corner[-1-int(h)];
+        for(unsigned j=0;j<h;++j){
+            const int left=corner[-1-int(j)],wy=weights[j];
+            auto* dst=&pixel(x,y+j);
+            auto row=[&]<bool planar,bool add>(){
+                for(unsigned i=0;i<n;++i){
+                    const int top=corner[1+i];
+                    int base=average;
+                    if constexpr(planar){
+                        int hor=int(n)*left+int(i+1)*(right-left);
+                        int ver=int(h-1-j)*top+int(j+1)*bottom;
+                        base=((hor<<rows)+(ver<<log)+int(n*h))>>(log+rows+1);
+                    }
+                    int value=base+(((left-base)*weights[i]+(top-base)*wy+32)>>6);
+                    if constexpr(add)value+=residual[j*n+i];
+                    dst[i]=std::uint16_t(std::clamp(value,0,peak));
+                }
+            };
+            if(mode){
+                if(coded)row.operator()<false,true>();else row.operator()<false,false>();
+            }else{
+                if(coded)row.operator()<true,true>();else row.operator()<true,false>();
             }
-            store(i,j,base+(((left-base)*weight(i)+(top-base)*weight(j)+32)>>6));
         }
     }
     void tree(unsigned x,unsigned y,unsigned log,unsigned rows,bool uv,

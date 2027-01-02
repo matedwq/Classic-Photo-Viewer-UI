@@ -38,3 +38,4 @@ jobs:
           name: inventory-${{ matrix.part }}
           path: inventory.jsonl
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

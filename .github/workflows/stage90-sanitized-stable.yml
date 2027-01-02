@@ -43,3 +43,4 @@ jobs:
           name: sanitized-${{ matrix.os }}
           path: build/instrumented.xml
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

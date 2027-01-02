@@ -69,3 +69,4 @@ jobs:
             cameras.jsonl
             stage90.jsonl
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

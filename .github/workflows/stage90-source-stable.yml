@@ -49,3 +49,4 @@ jobs:
             cmake --build single/build --parallel 4 --target ClassicPhotoViewer
             test "$(lipo -archs single/build/ClassicPhotoViewer.app/Contents/MacOS/ClassicPhotoViewer)" = arm64
           fi
+# Repeat qualification after hoisting VVC planar and DC weights.

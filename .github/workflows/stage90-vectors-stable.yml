@@ -44,3 +44,4 @@ jobs:
           if-no-files-found: error
       - name: Require a local recheck for changed or unavailable inputs
         run: '! grep -q " ERR " vector.txt'
+# Repeat qualification after hoisting VVC planar and DC weights.

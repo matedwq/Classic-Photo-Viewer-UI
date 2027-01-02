@@ -60,3 +60,4 @@ jobs:
           name: photos-${{ matrix.os }}
           path: photos.jsonl
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

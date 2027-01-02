@@ -72,3 +72,4 @@ jobs:
           name: folders-${{ matrix.os }}
           path: folders.txt
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

@@ -351,3 +351,4 @@ jobs:
           name: first-${{ matrix.os }}
           path: first.json
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

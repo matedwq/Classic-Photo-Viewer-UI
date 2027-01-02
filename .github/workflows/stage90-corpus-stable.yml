@@ -52,3 +52,4 @@ jobs:
           grep ' ERR ' results.txt | cut -d ' ' -f1,2 > retry.txt || true
           wc -l retry.txt
           ! grep -E ' ERR (.*outcome changed|.*probe failed)' results.txt
+# Repeat qualification after hoisting VVC planar and DC weights.

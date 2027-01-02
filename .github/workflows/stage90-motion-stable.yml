@@ -95,3 +95,4 @@ jobs:
             regions.txt
             loops.txt
           if-no-files-found: error
+# Repeat qualification after hoisting VVC planar and DC weights.

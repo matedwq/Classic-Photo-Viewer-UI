@@ -34,3 +34,4 @@ jobs:
         with:
           name: loops-${{ matrix.part }}
           path: loops.txt
+# Repeat qualification after hoisting VVC planar and DC weights.
