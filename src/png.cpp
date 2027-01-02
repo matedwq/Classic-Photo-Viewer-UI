@@ -42,6 +42,46 @@ std::uint32_t image_crc32(View b) noexcept{
 #endif
     if(available&&!decode_policy.scalar){
         std::uint32_t state=~0u;
+#ifdef __APPLE__
+        // Four independent IEEE CRC streams keep the ARM checksum unit
+        // busy even when the PNG contains just one long IDAT or fdAT.
+        // Shift a partial remainder by 512 zero bytes to append a lane
+        // whose initial remainder was zero. Only the first lane is seeded.
+        static constexpr auto advance=[]{
+            std::array<std::uint32_t,32> columns{};
+            unsigned column=1;
+            for(unsigned i=0;i<4096;++i)column=(column>>1)^((column&1)?0xedb88320u:0);
+            columns[0]=column;
+            for(unsigned i=1;i<32;++i){
+                unsigned bit=column>>31;
+                column=((column^(bit?0xedb88320u:0))<<1)|bit;
+                columns[i]=column;
+            }
+            std::array<std::array<std::uint32_t,256>,4> table{};
+            for(unsigned j=0;j<4;++j)for(unsigned v=1;v<256;++v)
+                for(unsigned k=0;k<8;++k)if(v&(1u<<k))table[j][v]^=columns[8*j+k];
+            return table;
+        }();
+        auto join=[](unsigned a,unsigned next){
+            return advance[0][a&255]^advance[1][(a>>8)&255]^advance[2][(a>>16)&255]^advance[3][a>>24]^next;
+        };
+        while(b.size()>=2048){
+            unsigned second=0,third=0,last=0;
+            for(unsigned i=0;i<512;i+=8){
+                auto load=[&](unsigned offset){
+                    std::uint64_t value;
+                    std::memcpy(&value,b.data()+offset+i,8);
+                    return value;
+                };
+                state=__crc32d(state,load(0));
+                second=__crc32d(second,load(512));
+                third=__crc32d(third,load(1024));
+                last=__crc32d(last,load(1536));
+            }
+            state=join(join(join(state,second),third),last);
+            b=b.subspan(2048);
+        }
+#endif
         while(b.size()>=8){
             std::uint64_t word;
             std::memcpy(&word,b.data(),8);

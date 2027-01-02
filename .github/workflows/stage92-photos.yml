@@ -1,0 +1,62 @@
+name: Stage 92 large JPEG and PNG codec comparisons · layered projects, VVC and Rive
+on:
+  push:
+    branches: ['stage92-1.8.7']
+    paths: ['.github/workflows/stage92-photos.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  photos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: ARM64
+          - os: macos-15
+            arch: arm64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 165
+    steps:
+      - name: Build the same photo probe for both releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          git init --object-format=sha256 old
+          git -C old fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 1756aa9fb06c1143ff48c71e4f05e0f68abdcd34a27dc640ddce0ad8fcba3a8a
+          git -C old checkout --detach FETCH_HEAD
+          cp tools/stage84_photos.cpp old/tools/
+          for tree in old .; do
+            printf '\nadd_executable(stage84_photos tools/stage84_photos.cpp)\ntarget_link_libraries(stage84_photos PRIVATE cpv_thumbnail_core)\n' >> "$tree/CMakeLists.txt"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cmake -S "$tree" -B "$tree/out" -A ${{ matrix.arch }} -T v143
+            else
+              cmake -S "$tree" -B "$tree/out" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            fi
+            cmake --build "$tree/out" --target stage84_photos --config Release --parallel 4
+          done
+      - name: Alternate native decoders and verify full pixels and 256 px thumbnails
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/stage84_photos.py --large old/out/Release/stage84_photos.exe out/Release/stage84_photos.exe > photos.jsonl
+          else
+            python3 tools/stage84_photos.py --large old/out/stage84_photos out/stage84_photos > photos.jsonl
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: photos-${{ matrix.os }}
+          path: photos.jsonl
+          if-no-files-found: error

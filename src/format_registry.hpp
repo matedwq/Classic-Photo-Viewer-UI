@@ -259,7 +259,7 @@ inline constexpr std::array<RegisteredFormat,260> registered_formats{{
     {L".xcfbz2",L"image/x-compressed-xcf",L"GIMP bzip2 image",true},
     {L".sketch",L"application/vnd.sketch",L"Sketch preview",true},
     {L".pxm",L"image/x-pixelmator",L"Pixelmator preview",true},
-    {L".pxd",L"image/x-pixelmator-pro",L"Pixelmator Pro preview",true},
+    {L".pxd",L"image/x-pixelmator-pro",L"Pixelmator Pro",true},
     {L".nd2",L"image/x-nikon-nd2",L"Nikon microscopy",true},
     {L".arq",L"image/x-sony-arq",L"Sony Pixel Shift (ARQ)",true},
     {L".svga",L"application/x-svga",L"SVGA animation",true},

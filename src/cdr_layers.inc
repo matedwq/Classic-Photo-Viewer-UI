@@ -5,13 +5,18 @@ struct CorelPage {
   struct Shape {
     int x0{}, y1{}, x1{}, y0{};
     bool ellipse{}, box{}, style{};
-    std::array<Byte, 4> bgra{};
+    std::array<Byte, 4> bgra{},ink{};
+    B curve;
+    std::array<double,6> matrix{1,0,0,0,1,0};
+    unsigned weight{};
+    bool expanded{}, transformed{};
   };
   unsigned w{}, h{}, unitsX{}, unitsY{}, index{};
   Bytes page;
   std::vector<Shape> shapes;
   Size work = 16 << 20;
   unsigned records = 65536;
+  bool vectorPage{},links{};
   static unsigned integer(Str v, unsigned max) {
     require(!v.empty() && v.size() <= 9);
     unsigned n = 0;
@@ -35,30 +40,45 @@ struct CorelPage {
     auto n = le(data, 4), offset = le(data, 8), tags = le(data, 12),
          type = le(data, 16);
     require(!shape.style && le(data, 0) == data.size() && n && n <= 128 &&
-            (type == 1 || type == 2));
+            (type == 1 || type == 2 || type == 3));
     shape.ellipse = type == 2;
     B description;
     for (unsigned i = 0; i < n; ++i) {
-      if (le(data, Size(tags) + 4 * (n - 1 - i)) != 201)
+      auto tag=le(data, Size(tags) + 4 * (n - 1 - i));
+      if (tag != 201 && !(type==3 && tag==30))
         continue;
       Size start = le(data, Size(offset) + 4 * i),
            end = le(data, Size(offset) + 4 * i + 4);
       auto block = part(data, start, end - start);
+      if(tag==30){
+        require(shape.curve.empty() && le(block,0)>=2 && le(block,0)<=16384 &&
+                block.size()==4+9*le(block,0));
+        shape.curve=block;
+        continue;
+      }
       require(le(block, 0) == 1 && description.empty());
       description = part(block, 8, le(block, 4));
     }
-    Str json = text(description);
-    require(json.starts_with("{\"fill\":{") &&
-            json.find("\"transparency\":{}") != Str::npos);
-    auto end = json.find("},\"outline\":{");
-    require(end != Str::npos &&
-            json.substr(end).find("\"width\":\"0\"") != Str::npos);
-    Str fill = json.substr(0, end);
-    require(fill.find("\"type\":\"1\"") != Str::npos);
-    constexpr Str key = "\"primaryColor\":\"";
-    auto at = fill.find(key);
-    require(at != Str::npos);
-    fill.remove_prefix(at + key.size());
+    require(type!=3||!shape.curve.empty());
+    using K=json::Json::Kind;
+    auto obj=json::Parser(text(description),65536).parse();
+    auto& fill=json::member(obj,"fill",K::object);
+    auto& line=json::member(obj,"outline",K::object);
+    require(json::member(obj,"transparency",K::object).object.empty());
+    if(!fill.object.empty()){
+      require(json::member(fill,"type",K::string).text=="1");
+      shape.bgra=colour(json::member(fill,"primaryColor",K::string).text);
+    }
+    shape.weight=integer(json::member(line,"width",K::string).text,1000000);
+    if(shape.weight){
+      require(!line.object.contains("dashArray")&&!line.object.contains("behindFill"));
+      shape.ink=colour(json::member(line,"color",K::string).text);
+    }
+    require(shape.weight||shape.bgra[3]);
+    shape.style = true;
+  }
+  static std::array<Byte,4> colour(Str fill){
+    std::array<Byte,4> bgra{};
     auto component=[&](unsigned limit){
       auto comma=fill.find(',');
       require(comma!=Str::npos);
@@ -68,28 +88,87 @@ struct CorelPage {
     };
     if(fill.starts_with("CMYK255,USER,")){
       fill.remove_prefix(13);
-      for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(255-component(255));
+      for(unsigned c=0;c<3;++c)bgra[2-c]=Byte(255-component(255));
       unsigned k=255-component(255);
-      for(unsigned c=0;c<3;++c)shape.bgra[c]=Byte(mul(shape.bgra[c],k));
+      for(unsigned c=0;c<3;++c)bgra[c]=Byte(mul(bgra[c],k));
     }else if(fill.starts_with("CMYK,USER,")){
       fill.remove_prefix(10);
-      for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(100-component(100));
+      for(unsigned c=0;c<3;++c)bgra[2-c]=Byte(100-component(100));
       unsigned keyInk=100-component(100);
-      for(unsigned c=0;c<3;++c)shape.bgra[c]=Byte((shape.bgra[c]*keyInk*255+5000)/10000);
+      for(unsigned c=0;c<3;++c)bgra[c]=Byte((bgra[c]*keyInk*255+5000)/10000);
     }else if(fill.starts_with("GRAY,USER,")){
       fill.remove_prefix(10);
-      shape.bgra[0]=shape.bgra[1]=shape.bgra[2]=Byte(component(255));
+      bgra[0]=bgra[1]=bgra[2]=Byte(component(255));
     }else{
       require(fill.starts_with("RGB255,USER,"));
       fill.remove_prefix(12);
-      for(unsigned c=0;c<3;++c)shape.bgra[2-c]=Byte(component(255));
+      for(unsigned c=0;c<3;++c)bgra[2-c]=Byte(component(255));
     }
     // A tint changes the ink strength over white, including over
     // other objects. It does not make the object translucent.
     auto tint=component(100);
-    for(unsigned c=0;c<3;++c)shape.bgra[c]=Byte(255-((255-shape.bgra[c])*tint+50)/100);
-    shape.bgra[3]=255;
-    shape.style = true;
+    for(unsigned c=0;c<3;++c)bgra[c]=Byte(255-((255-bgra[c])*tint+50)/100);
+    bgra[3]=255;
+    return bgra;
+  }
+  // Transform only local numeric vertices. Path flags distinguish starts,
+  // lines, cubic endpoints and pairs of handles. A dangling handle, a
+  // foreign transform or unsupported path type rejects this reconstruction.
+  Image vectors(unsigned width,unsigned height)const{
+    using std::to_string;
+    std::string xml="<svg width='"+to_string(width)+"' height='"+to_string(height)+
+        "'><rect width='100%' height='100%' fill='#ffffff'/>";
+    auto x=[&](double v){return (.5+v/unitsX)*width;};
+    auto y=[&](double v){return (.5-v/unitsY)*height;};
+    auto value=[](double v){
+      require(std::isfinite(v)&&std::abs(v)<1.e7);
+      return std::to_string(v);
+    };
+    auto paint=[](auto c){
+      if(!c[3])return std::string("none");
+      constexpr char hex[]="0123456789abcdef";
+      std::string colour="#";
+      for(int i=2;i>=0;--i){colour+=hex[c[i]>>4];colour+=hex[c[i]&15];}
+      return colour;
+    };
+    for(auto it=shapes.rbegin();it!=shapes.rend();++it){
+      auto& s=*it;
+      if(s.curve.empty()){
+        auto l=x(s.x0),t=y(s.y1),dx=x(s.x1)-l,dy=y(s.y0)-t;
+        if(s.ellipse)xml+="<ellipse cx='"+value(l+dx/2)+"' cy='"+value(t+dy/2)+
+            "' rx='"+value(dx/2)+"' ry='"+value(dy/2)+"'";
+        else xml+="<rect x='"+value(l)+"' y='"+value(t)+"' width='"+value(dx)+"' height='"+value(dy)+"'";
+      }else{
+        unsigned n=le(s.curve,0),handles=0;
+        bool open=false;
+        xml+="<path d='";
+        for(unsigned i=0;i<n;++i){
+          auto flags=s.curve[4+n*8+i];
+          switch(flags>>6){
+          case 0: require(!handles);xml+='M';open=true;break;
+          case 1: require(open&&!handles);xml+='L';break;
+          case 2: require(open&&handles==2);handles=0;break;
+          case 3: require(open&&handles<2);if(!handles++)xml+='C';break;
+          }
+          double u=std::bit_cast<std::int32_t>(le(s.curve,4+8*i)),
+                 v=std::bit_cast<std::int32_t>(le(s.curve,8+8*i));
+          auto& m=s.matrix;
+          xml+=value(x(u*m[0]+v*m[1]+m[2]))+" "+value(y(u*m[3]+v*m[4]+m[5]))+" ";
+          if((flags&8)&&(flags>>6)!=0){require(!handles);xml+='Z';open=false;}
+          require(xml.size()<=(4u<<20));
+        }
+        require(!handles);
+        xml+="'";
+      }
+      xml+=" fill='"+paint(s.bgra)+"'";
+      if(s.weight)xml+=" stroke='"+paint(s.ink)+"' stroke-width='"+value(double(s.weight)*width/unitsX)+"'";
+      xml+="/>";
+    }
+    xml+="</svg>";
+    Image result;
+    read_svg({reinterpret_cast<const Byte*>(xml.data()),xml.size()},&result,0);
+    require(result.width==width&&result.height==height);
+    return result;
   }
   void walk(B list, unsigned depth, bool layer, Shape *object = nullptr) {
     require(depth < 16);
@@ -108,15 +187,20 @@ struct CorelPage {
           Shape s;
           walk(record.subspan(4), depth + 1, true, &s);
           require(s.box && s.style);
+          require(!s.expanded||s.weight);
+          vectorPage|=!s.curve.empty()||s.weight;
           shapes.push_back(s);
         } else if (kind == "gobj" || kind == "layr" || kind == "lgob" ||
                    kind == "grp ")
           walk(record.subspan(4), depth + 1, layer || kind == "layr", object);
-        else
-          require(kind == "trfl");
+        else if(kind=="trfl"&&object)
+          walk(record.subspan(4),depth+1,layer,object);
+        else if(kind=="lnkg"&&layer&&!object)
+          links=true; // linked effects cannot be painted independently
+        else require(kind=="trfl");
         continue;
       }
-      if (!object || (tag != "loda" && tag != "bbox" && tag != "obbx"))
+      if (!object || (tag != "loda" && tag != "bbox" && tag != "obbx" && tag != "trfd"))
         continue;
       require(n == 16 && le(record, 0) == index && le(record, 12) == 0);
       auto data = part(page, le(record, 8), le(record, 4));
@@ -124,7 +208,17 @@ struct CorelPage {
       work -= data.size();
       if (tag == "loda")
         style(*object, data);
-      else if (tag == "bbox") {
+      else if(tag=="trfd"){
+        if(object->curve.empty())continue;
+        require(data.size()==96&&le(data,0)==96&&le(data,4)==1&&le(data,32)==8&&!object->transformed);
+        object->transformed=true;
+        for(unsigned i=0;i<6;++i){
+          auto bits=std::uint64_t(le(data,40+8*i))|(std::uint64_t(le(data,44+8*i))<<32);
+          auto v=std::bit_cast<double>(bits);
+          require(std::isfinite(v)&&std::abs(v)<=1.e9);
+          object->matrix[i]=v;
+        }
+      }else if (tag == "bbox") {
         require(!object->box && data.size() == 16);
         auto read = [&](unsigned i) {
           return std::bit_cast<std::int32_t>(le(data, i * 4));
@@ -138,7 +232,7 @@ struct CorelPage {
       } else {
         require(data.size() == 32);
         for (unsigned i = 0; i < 4; ++i)
-          require(le(data, 4 * i) == le(data, 16 + 4 * i));
+          object->expanded|=le(data, 4 * i) != le(data, 16 + 4 * i);
       }
     }
   }
@@ -192,6 +286,7 @@ struct CorelPage {
   }
   Image render(unsigned width, unsigned height) const {
     geometry(width, height);
+    if(vectorPage)return vectors(width,height);
     Image im{width, height, Bytes(4 * Size(width) * height, 255)};
     Size budget = 128u << 20;
     for (auto it = shapes.rbegin(); it != shapes.rend(); ++it) {
@@ -244,6 +339,7 @@ struct CorelPage {
     return im;
   }
   Image checked(const Image &stored) const {
+    require(!links);
     require(Size(stored.width) * stored.height <= (2u << 20) &&
             std::abs(double(stored.width) * h - double(stored.height) * w) <=
                 2 * std::max(w, h));

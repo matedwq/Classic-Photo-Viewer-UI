@@ -12,9 +12,11 @@ bool has_svg_signature(std::span<const std::uint8_t>) noexcept;
 struct SvgAssets {
     std::map<unsigned, std::string> encoded;
     std::map<unsigned, Image> decoded;
+    const std::map<unsigned, Image>* rasterLibrary{}; // immutable for the duration of read_svg
     std::size_t bytes{};
     bool document{};
     bool lottie{};
+    bool krita{}; // densely sampled gradients from a local vector paint device
     struct Outline {std::string commands; double extent;};
     std::vector<Outline> outlines;
     struct Cache;

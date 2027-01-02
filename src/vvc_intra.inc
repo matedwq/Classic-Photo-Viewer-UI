@@ -16,7 +16,7 @@ enum Context : unsigned {
     greater=171,
     saoMerge=235,saoType=236,alfFlag=237,alfAps=246,alfAlt=247,
     splitQt=249,skipI=255,copyI=256,bdY=257,bdC=258,matrix=259,refLine=263,ispFlag=264,
-    linearC=265,deltaQ=266,jointFlag=268,skipTx=271,lowFreq=273,orientation=276,binarySplit=281,refMore=285,linearMode=286,
+    linearC=265,deltaQ=266,jointFlag=268,skipTx=271,lowFreq=273,orientation=276,binarySplit=281,refMore=285,linearMode=286,mtsIndex=287,
 };
 struct Model { unsigned init,rate; };
 constexpr Model models[]{
@@ -76,6 +76,7 @@ constexpr Model models[]{
     {43,9},{42,8},{29,9},{27,8},{44,5},{36,12},{45,13},{36,12},{45,13}, // 61 and 62
     {60,8}, // second bin of intra_luma_ref_idx
     {27,9}, // cclm_mode_idx, table 80
+    {29,8},{0,0},{28,9},{0,0}, // mts_idx, table 98
 };
 
 // Arithmetic decoder, H.266 §9.3.4. A context carries two independent
@@ -164,12 +165,17 @@ static void lowTransform(int* input,unsigned w,unsigned h,int mode,unsigned inde
 }
 struct Transform {
     std::vector<int> levels;
-    bool ac{},outside{};
+    bool ac{},outside{},highBand{};
+    unsigned mts{};
     std::vector<int> inverse(unsigned log,unsigned rows,unsigned depth,bool sine,int mode,unsigned low){
         if(levels.empty())return {};
         unsigned w=1u<<log,h=1u<<rows;
         if(low)lowTransform(levels.data(),w,h,mode,low);
-        if(log!=rows||(sine&&!low))return inverseBlock(levels.data(),w,h,depth,sine&&!low);
+        // Table 39. In implicit mode each axis selects its own kernel.
+        unsigned horizontal=mts?1+((mts-1)&1):unsigned(sine&&!low&&w<=16);
+        unsigned vertical=mts?1+((mts-1)>>1):unsigned(sine&&!low&&h<=16);
+        if(log!=rows||horizontal||vertical)
+            return inverseBlock(levels.data(),w,h,depth,horizontal,vertical);
         return hevc_inverse_transform(levels,log,depth,false);
     }
 };
@@ -181,7 +187,7 @@ struct Residual {
     Cabac& code;
     unsigned log,logH,channel;
     bool dependent,hidden;
-    bool ac{},outside{};
+    bool ac{},outside{},highBand{};
     unsigned prefix(unsigned axis,unsigned length){
         constexpr unsigned offsets[]={0,0,0,3,6,10};
         const unsigned start=axis+(channel?20:offsets[length]);
@@ -218,6 +224,7 @@ struct Residual {
             bool infer=g!=0&&!last;
             active[gi]=!infer||code.bin(group+(channel?2:0)+(active[gi+1]||active[gi+9]));
             if(!active[gi])continue;
+            highBand|=gx>3||gy>3;
             unsigned base=4*(gy*pitch+gx);
             auto index=[&](int k){return base+pitch*positions[k].y+positions[k].x;};
             auto sum=[&](unsigned p){
@@ -297,7 +304,7 @@ struct Residual {
         const std::int64_t rounding=std::int64_t(1)<<(shift-1);
         for(unsigned i=0;i<size*rows;++i)
             coeff[i]=int(std::clamp<std::int64_t>((coeff[i]*multiplier+rounding)>>shift,-32768,32767));
-        return {{coeff,coeff+size*rows},ac,outside};
+        return {{coeff,coeff+size*rows},ac,outside,highBand};
     }
     int coeff[1024]{};
 };
@@ -311,9 +318,15 @@ struct Intra {
     int qp{};
     unsigned chroma;
     bool dual{},dependent{},hidden{},saoY{},saoC{};
+    // QP values include the bit depth offset. Store the adjusted chroma
+    // maps once, including the independent joint CbCr column.
+    int chromaTable[3][76]{};
+    int quant(unsigned y,unsigned component)const{
+        return component?chromaTable[component-1][y]:int(y);
+    }
     int q[4]{},beta[3]{},tc[3]{};
     bool deblock=true,ibc{},bdpcm{},mip{},mrl{},isp{},cclm{},verticalChroma{},lfnst{},joint{},delta{},jointSign{};
-    unsigned ts{},subdiv{},minCb{};bool mts{};
+    unsigned ts{},subdiv{},minCb{};bool mts{},explicitMts{};
     struct Limits {
         unsigned depth{},binary{},ternary{};
         void read(Bits& bits,unsigned minimum,unsigned ctu){
@@ -413,7 +426,7 @@ struct Intra {
         bool large=ctu>5&&s.read();
         if(s.read()){ts=2+s.ue();check(ts<=5);bdpcm=s.read()!=0;}
         mts=s.read()!=0;
-        if(mts){check(!s.read());s.read();} // implicit intra MTS
+        if(mts){explicitMts=s.read()!=0;s.read();}
         lfnst=s.read()!=0;
         Mapping mapping[3];
         int offset=6*int(depth-8);
@@ -530,11 +543,17 @@ struct Intra {
         if(chroma)for(unsigned i=0;i<2;++i){
             if(sliceOffsets)adjust[i]+=b.se();
             check(adjust[i]>=-12&&adjust[i]<=12);
-            q[i+1]=std::clamp(mapping[i].values[q[0]]+adjust[i],-offset,63)+offset;
+            for(int j=0;j<=63+offset;++j)
+                chromaTable[i][j]=std::clamp(mapping[i].values[j]+adjust[i],-offset,63)+offset;
+            q[i+1]=quant(q[0],i+1);
         }
         if(jointOffsets&&sliceOffsets)jointAdjust+=b.se();
         check(jointAdjust>=-12&&jointAdjust<=12);
-        if(joint)q[3]=std::clamp(mapping[2].values[q[0]]+jointAdjust,-offset,63)+offset;
+        if(joint){
+            for(int j=0;j<=63+offset;++j)
+                chromaTable[2][j]=std::clamp(mapping[2].values[j]+jointAdjust,-offset,63)+offset;
+            q[3]=quant(q[0],3);
+        }
         if(sao){saoY=b.read()!=0;saoC=chroma&&b.read();}
         if(filterOverride&&b.read()){
             deblock=!deblock||!b.read();
@@ -682,14 +701,29 @@ struct Picture {
     const Intra& cfg;
     Cabac code;
     HevcVisiblePicture out{};
-    bool deltaRead{};
-    struct Block {std::uint8_t log{},rows{},qt{},mode{};bool mip{},jointPair{};};
+    bool deltaRead{},groupStart{};
+    unsigned groupQ{};
+    int readDelta(){
+        int magnitude=0;
+        while(magnitude<5&&code.bin(deltaQ+unsigned(magnitude!=0)))++magnitude;
+        if(magnitude==5){
+            unsigned order=0;
+            while(code.bypass())check(++order<=5);
+            magnitude+=int((1u<<order)-1+code.bypass(order));
+        }
+        int value=magnitude&&code.bypass()?-magnitude:magnitude;
+        int half=32+3*int(cfg.depth-8);
+        check(value>=-half&&value<half);
+        return value;
+    }
+    struct Block {std::uint8_t log{},rows{},qt{},mode{},lumaQ{};bool mip{},jointPair{};};
     std::vector<Block> blocks,colour;
     std::vector<Alf::Unit> filters;
     std::vector<std::array<Offset,3>> offsets;
     unsigned sub,cols;
     Picture(const Intra& s,Bits b):cfg(s),code(b,s.qp),blocks((s.width/4)*(s.height/4)),
         colour(s.dual?blocks.size():0),sub(s.chroma==1),cols(((s.width-1)>>s.ctu)+1){
+        groupQ=s.q[0];
         out.bit_depth=s.depth;out.chroma=s.chroma;out.vui=s.vui;
         if(s.adaptive.enabled[0])filters.resize(cols*(((s.height-1)>>s.ctu)+1));
         if(s.saoY||s.saoC)offsets.resize(cols*(((s.height-1)>>s.ctu)+1));
@@ -773,7 +807,7 @@ struct Picture {
         const unsigned n=1u<<log,h=1u<<rows;
         auto& p=out.planes[c];
         int angle=mode>=81?0:wideMode(int(mode),log,rows);
-        auto ordinary=jointData?std::vector<int>{}:tx.inverse(log,rows,cfg.depth,cfg.mts&&!c&&!matrixId,angle,low);
+        auto ordinary=jointData?std::vector<int>{}:tx.inverse(log,rows,cfg.depth,cfg.mts&&!cfg.explicitMts&&!c&&!matrixId,angle,low);
         const auto& residual=jointData?*jointData:ordinary;
         bool coded=!residual.empty();
         auto pixel=[&](unsigned a,unsigned b)->std::uint16_t&{return p.samples[b*p.width+a];};
@@ -891,7 +925,7 @@ struct Picture {
                 quad=code.bin(splitQt+neighbours+3*(qtDepth>=2))!=0;
             }
         }
-        if(cfg.delta&&!uv&&2*cfg.ctu-log-rows<=cfg.subdiv)deltaRead=false;
+        if(cfg.delta&&!uv&&2*cfg.ctu-log-rows<=cfg.subdiv)groupStart=true;
         if(divide&&quad){
             check(log>2&&rows==log);
             for(unsigned i=0;i<4;++i)
@@ -948,9 +982,24 @@ struct Picture {
             u=code.bin(cb)!=0;v=code.bin(cr+u)!=0;
         }
         bool coded=!uv&&code.bin(luma);
-        if(cfg.delta&&!deltaRead&&(coded||u||v)){
-            check(!code.bin(deltaQ));deltaRead=true;
+        // H.266 8.7.1. Derive a predictor once at the first leaf of
+        // each quantization group. Earlier zero-CBF units keep their
+        // predicted value even when a later unit signals the delta.
+        if(cfg.delta&&!uv){
+            if(groupStart){
+                const unsigned mask=(1u<<cfg.ctu)-1;
+                const auto leftQ=(x&mask)?prior(x-1,y).lumaQ:groupQ;
+                const auto topQ=(y&mask)?prior(x,y-1).lumaQ:groupQ;
+                groupQ=!x&&y&&!(y&mask)?prior(x,y-1).lumaQ:(leftQ+topQ+1)/2;
+                deltaRead=groupStart=false;
+            }
+            if(!deltaRead&&(coded||u||v)){
+                const int range=64+6*int(cfg.depth-8);
+                groupQ=unsigned((int(groupQ)+range+readDelta())%range);
+                deltaRead=true;
+            }
         }
+        const auto qY=uv?prior(x+n/2,y+h/2).lumaQ:groupQ;
         const bool joint=cfg.joint&&(u||v)&&code.bin(jointFlag+2*unsigned(u)+v-1);
         const bool pair=joint&&u&&v;
         Transform blocksTx[3];
@@ -960,12 +1009,16 @@ struct Picture {
             unsigned w=log-(c?sub:0),height=rows-(c?sub:0);
             if(std::max(w,height)<=cfg.ts)check(!code.bin(skipTx+unsigned(c!=0)));
             Residual r{.code=code,.log=w,.logH=height,.channel=c,.dependent=cfg.dependent,.hidden=cfg.hidden};
-            blocksTx[c]=r.decode(unsigned(cfg.q[c&&pair?3:c]),cfg.depth);
+            blocksTx[c]=r.decode(unsigned(cfg.quant(qY,c&&pair?3:c)),cfg.depth);
             hasAc|=r.ac;lowOnly&=!r.outside;
         }
         unsigned low=0;
         if(cfg.lfnst&&hasAc&&lowOnly&&(!matrixId||std::min(log,rows)>=4)&&code.bin(lowFreq+cfg.dual))
             low=1+code.bin(lowFreq+2);
+        auto& yTx=blocksTx[0];
+        if(cfg.explicitMts&&!low&&yTx.ac&&!yTx.highBand){
+            while(yTx.mts<4&&code.bin(mtsIndex+yTx.mts))++yTx.mts;
+        }
         if(!uv)reconstructBlock(x,y,log,rows,0,mode,blocksTx[0],low,matrixId,ref);
         if(joint){
             // Only one transform is coded. Derive the other residual before
@@ -982,7 +1035,7 @@ struct Picture {
         }
         for(unsigned j=y;j<y+h;j+=4)
             std::fill_n((uv?colour:blocks).data()+(j/4)*(cfg.width/4)+x/4,n/4,
-                        Block{std::uint8_t(log),std::uint8_t(rows),std::uint8_t(qtDepth),std::uint8_t(mode),matrixId!=0,pair});
+                        Block{std::uint8_t(log),std::uint8_t(rows),std::uint8_t(qtDepth),std::uint8_t(mode),std::uint8_t(qY),matrixId!=0,pair});
     }
     void unit(unsigned x,unsigned y){
         if(!offsets.empty()){
@@ -1013,7 +1066,7 @@ struct Picture {
         unsigned s=c?sub:0;
         bool uv=c&&cfg.dual;
         EdgeFilter filter(cfg,c);
-        const bool adjust=c&&cfg.joint&&cfg.q[3]!=cfg.q[c];
+        const bool adjust=cfg.delta||(c&&cfg.joint&&cfg.q[3]!=cfg.q[c]);
         if(!filter.tc&&!adjust)return;
         for(bool horizontal:{false,true}){
             unsigned limit=horizontal?plane.height:plane.width;
@@ -1030,7 +1083,10 @@ struct Picture {
                     const auto before=prior((x<<s)-!horizontal,(y<<s)-horizontal,uv);
                     unsigned left=size(before);
                     check(left>=2+s);
-                    if(adjust)filter=EdgeFilter(cfg,c,(cfg.q[before.jointPair?3:c]+cfg.q[after.jointPair?3:c]+1)>>1);
+                    if(adjust){
+                        auto q=[&](const Block& k){return cfg.quant(k.lumaQ,c&&k.jointPair?3:c);};
+                        filter=EdgeFilter(cfg,c,(q(before)+q(after)+1)>>1);
+                    }
                     if(!filter.tc)continue;
                     filter.apply(plane.samples.data()+y*plane.width+x,horizontal?int(plane.width):1,
                                  horizontal?1:int(plane.width),4>>s,1<<(left-s),1<<(right-s),top);

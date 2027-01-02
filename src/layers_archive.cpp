@@ -219,7 +219,11 @@ Image krita(Archive &a, const Doc &d, unsigned edge) {
             budget.use(d.w,d.h);
             auto& output=target();
             Image vector;
-            read_svg(B{reinterpret_cast<const Byte*>(markup.data()),markup.size()},&vector,std::max(output.image.width,output.image.height));
+            // Krita can export 257 stops per gradient. Preserve the individual
+            // values while retaining the ordinary limit on geometry tags.
+            SvgAssets assets;
+            assets.krita=true;
+            read_svg(B{reinterpret_cast<const Byte*>(markup.data()),markup.size()},&vector,std::max(output.image.width,output.image.height),0,nullptr,&assets);
             require(vector.width==output.image.width&&vector.height==output.image.height);
             for(Size j=0;j<vector.pixels.size();j+=4)
                 output.paint(&output.image.pixels[j],&vector.pixels[j],opacity,mode);
@@ -530,6 +534,7 @@ Scene drawing(std::shared_ptr<Archive> a){
         // page's physical dimensions, including its independent X/Y DPI.
         auto page=std::make_shared<CorelPage>(*a,1);
         Scene s{{"CDR",page->w,page->h}};
+        s.preview=page->links;
         while(s.pages<4096&&a->entries.contains("content/data/page"+std::to_string(s.pages+1)+".dat"))
             ++s.pages;
         s.draw=[page,a,count=s.pages](unsigned index,unsigned edge){
@@ -615,7 +620,10 @@ std::optional<Quick> archive_thumbnail(TiffInput input, unsigned edge) {
             auto s=design_preview(a,format,edge);
             return Quick{s.poster(edge),format,s.info.width,s.info.height};
         }catch(const std::runtime_error&){
-            if(format=="PXD")throw;
+            if(format=="PXD"){
+                auto s=pixelmator_pro(a);
+                return Quick{s.poster(edge),format,s.info.width,s.info.height};
+            }
             auto dir=std::make_shared<Archive>(std::move(a));
             auto s=format=="PXM"?pixelmator_canvas(dir):sketch_canvas(dir);
             return Quick{s.poster(edge),format,s.info.width,s.info.height};
@@ -656,7 +664,7 @@ Scene archive(B b,unsigned requested) {
         Scene scene;
         try{scene=design_preview(*a,format,requested);}
         catch(const std::runtime_error&){
-            if(format!="PXM")throw;
+            if(format=="PXD")return pixelmator_pro(*a);
             return pixelmator_canvas(a);
         }
         if(requested)return scene;

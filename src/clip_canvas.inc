@@ -24,6 +24,7 @@ struct ClipStack {
   struct Row {
     std::vector<Field> cells;
     const std::vector<Str> &names;
+    Size rowid{};
     Field operator()(Str key) const {
       auto i = Size(std::find(names.begin(), names.end(), key) - names.begin());
       return i < names.size() && i < cells.size() ? cells[i] : Field{};
@@ -84,7 +85,7 @@ struct ClipStack {
       unsigned count = 0;
       db.visit = [&](Reader types, Reader values) {
         require(++count <= 65536);
-        Row row{{}, names};
+        Row row{{}, names, db.rowid};
         while (!types.data.empty()) {
           auto t = Catalog::var(types);
           require(row.cells.size() < 512);

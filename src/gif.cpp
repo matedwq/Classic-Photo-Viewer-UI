@@ -104,6 +104,28 @@ static Bytes lzw(View bytes,unsigned minimum,std::size_t expected,bool recover,B
                 const auto a=i<clear?Phrase{0,1}:phrases[i];
                 const auto b=j<clear?Phrase{0,1}:phrases[j];
                 const auto length=std::max(a.length,b.length);
+                if(length>32&&length<=64&&expected-written>=128){
+                    // Both dictionary entries already point entirely
+                    // inside the committed prefix. Load the longer
+                    // phrases before either speculative tail is stored.
+                    auto load=[&](unsigned code,Phrase p){
+                        std::array<uint8x16_t,4> values;
+                        for(unsigned k=0;k<4;++k)
+                            values[k]=code<clear?vdupq_n_u8(std::uint8_t(code)):vld1q_u8(out.data()+p.offset+16*k);
+                        return values;
+                    };
+                    auto x=load(i,a),y=load(j,b);
+                    auto* dst=out.data()+written;
+                    for(unsigned k=0;k<4;++k)vst1q_u8(dst+k*16,x[k]);
+                    for(unsigned k=0;k<4;++k)vst1q_u8(dst+a.length+k*16,y[k]);
+                    phrases[next++]={previous.offset,previous.length+1};
+                    phrases[next++]={unsigned(written),a.length+1};
+                    previous={unsigned(written)+a.length,b.length};
+                    written+=a.length+b.length;
+                    cursor+=2*width;
+                    if(next==(1u<<width)&&width<12)++width;
+                    continue;
+                }
                 if(length<=16||(length<=32&&expected-written>=64)){
                     // Longer phrases from flat areas can share the same
                     // bit window. Both source phrases are already complete.

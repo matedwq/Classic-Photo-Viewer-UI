@@ -1,0 +1,45 @@
+name: Stage 92 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · layered projects, VVC and Rive
+on:
+  push:
+    branches: ['stage92-1.8.7']
+    paths: ['.github/workflows/stage92-sanitized-stable.yml']
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  instrumented:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - name: Reproduce exact 1.8.7 source tree
+        run: |
+          gh auth setup-git
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build readers and pixel paths with Clang, ASan and UBSan
+        run: |
+          set -euo pipefail
+          CXX=clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -g0 -DNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build --parallel 3 --target stage68_tests stage69_tests stage74_tests stage76_tests stage77_tests stage79_tests stage80_tests stage81_tests stage82_tests stage83_tests stage84_tests stage85_tests stage86_tests stage87_tests stage88_tests stage89_tests stage90_tests stage91_tests stage92_tests camera_raw_tests dng_tests gif_tests gif_playback_tests gif_final_tests
+      - name: Check all twenty-four suites
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:malloc_context_size=8"
+        run: |
+          curl --proto '=https' -fsSL --retry 3 --max-filesize 666 -o vvc32.heif https://raw.githubusercontent.com/strukturag/libheif/12a259a5882dd99d45ec5fc77e296a3b620d1e2e/fuzzing/data/corpus/vvc32.heif
+          echo '4eacc2bb40fc837834dedd923c1fd45cdc98ea4e3ba91ea2edb0c310063a0349  vvc32.heif' | sha256sum -c -
+          ./build/stage87_tests vvc32.heif
+          ./build/stage90_tests vvc32.heif
+          ctest --test-dir build -j 3 --timeout 1800 --output-on-failure --no-tests=error -R '^(native_stage80_raw_colour_and_highlights|native_stage92_images|native_stage91_images|native_stage90_images|native_stage89_images|native_stage88_images|native_stage87_images|native_stage86_jpeg_stream|native_stage85_jpeg_raw|native_stage84_science_raw_and_photos|native_stage83_documents_raw_and_colour|native_stage82_layers_raw_and_webp|native_stage81_graphics_and_motion|native_stage68_sensor_data|native_stage69_colour_and_animation|native_stage76_thumbnail_bands_and_animation|native_stage77_raster_and_jxl|native_stage79_raw_indices_gpr_and_gif|native_stage74_posters_and_signatures|native_camera_raw|native_dng|native_gif_lzw_frames|native_gif_playback|native_gif_final)$' --output-junit instrumented.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sanitized-${{ matrix.os }}
+          path: build/instrumented.xml
+          if-no-files-found: error

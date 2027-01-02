@@ -86,6 +86,27 @@ struct Layer {
         if(adjustment=="mixr"){
             auto value=mixer({dst[2]/255.,dst[1]/255.,dst[0]/255.,0},3);
             for(unsigned k=0;k<3;++k)result[2-k]=unit(value[k]);
+        }else if(adjustment=="hue2"){
+            // Version 2 master control. Hue is in degrees, saturation and
+            // lightness move toward their endpoints by signed percentages.
+            auto control=[&](unsigned i){return int(std::int16_t(word(coefficients,10+2*i)));};
+            double r=dst[2]/255.,g=dst[1]/255.,b=dst[0]/255.;
+            double top=std::max({r,g,b}),bottom=std::min({r,g,b}),chroma=top-bottom;
+            double light=(top+bottom)*.5;
+            if(chroma){
+                double hue=top==r?(g-b)/chroma:top==g?2+(b-r)/chroma:4+(r-g)/chroma;
+                hue=std::fmod(hue+control(0)/60.+12.,6.);
+                double change=control(1)/100.;
+                chroma+=change*(change<0?chroma:1-std::abs(2*light-1)-chroma);
+                auto component=[&](double offset){
+                    double k=std::fmod(hue+offset,6.);
+                    return light+chroma*(std::clamp(std::abs(k-3)-1.,0.,1.)-.5);
+                };
+                r=component(0);g=component(4);b=component(2);
+            }
+            double change=control(2)/100.;
+            auto tone=[&](double v){return unit(float(v+change*(change<0?v:1-v)));};
+            result={tone(b),tone(g),tone(r),255};
         }else if(adjustment=="thrs"){
             unsigned luma=(299*dst[2]+587*dst[1]+114*dst[0]+500)/1000;
             result[0]=result[1]=result[2]=luma>=amount?255:0;
@@ -239,6 +260,17 @@ Layer record(Reader &r, bool large) {
         if((key=="vmsk" || key=="vsms") && block.size()>=8 && dword(block,0)==3 && !(dword(block,4)&4))
             l.path=block;
         if(key=="curv")curves(l,block);
+        if(key=="hue2"&&block.size()>=100&&word(block,0)==2&&!block[2]){
+            bool global=true;
+            for(unsigned p=16;p<100;p+=14)
+                for(unsigned i=8;i<=12;i+=2)global&=word(block,p+i)==0;
+            if(global){
+                for(unsigned i=0;i<3;++i)
+                    require(std::abs(int(std::int16_t(word(block,10+2*i))))<=(i?100:180));
+                l.coefficients=block;
+                l.adjustment=key;
+            }
+        }
         if(key=="expA"){
             require(block.size()>=14&&word(block,0)==1);
             double exposure=std::bit_cast<float>(dword(block,2));

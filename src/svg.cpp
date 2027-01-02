@@ -341,8 +341,8 @@ struct Gradient {
             end={pos("x2","100%",width),pos("y2","0%",height)};
         }
     }
-    void stop(const Attributes& a){
-        need(stops.size()<256);
+    void stop(const Attributes& a,bool dense=false){
+        need(stops.size()<(dense?512u:256u));
         auto paint=a.get("stop-color","black");
         if(paint=="currentColor"||paint=="currentcolor")paint=a.get("color",ink);
         auto c=color(paint=="currentColor"||paint=="currentcolor"?S("black"):paint);
@@ -1131,7 +1131,7 @@ struct Definitions {
     struct Cue{S begin,dur,repeat;};
     std::map<S,Cue> cues;
     std::map<const char*,std::vector<S>> groupMotion;
-    explicit Definitions(S input) {
+    explicit Definitions(S input,bool dense=false) {
         if (input.find("<use") == S::npos && input.find("<clipPath") == S::npos &&
             input.find("<mask") == S::npos && input.find("<filter") == S::npos &&
             input.find("<defs")==S::npos && input.find("<pattern")==S::npos &&
@@ -1142,7 +1142,7 @@ struct Definitions {
             S tag, id, start;
         };
         std::vector<Open> stack;
-        unsigned count = 0;
+        unsigned count = 0, stops = 0;
         while (input.find('<') != S::npos) {
             input.remove_prefix(input.find('<'));
             auto start = input;
@@ -1163,7 +1163,8 @@ struct Definitions {
                 until(input, ">");
                 continue;
             }
-            need(++count <= 32000);
+            if(dense&&input.starts_with("stop "))need(++stops<=131072);
+            else need(++count <= 32000);
             if (take(input, "/")) {
                 need(!stack.empty() && name(input) == stack.back().tag);
                 trim(input);
@@ -1190,7 +1191,11 @@ struct Definitions {
             }
             if (!id.empty()) {
                 need(id.size() <= 256 && nodes.size() < 8192);
-                nodes.try_emplace(id,xml.substr(0,xml.size()-input.size())); // first in document order
+                auto definition=xml.substr(0,xml.size()-input.size());
+                // Krita exports clipPath elements whose descendant also has
+                // the same local ID. Index the enclosing definition.
+                if(dense&&tag=="clipPath")nodes.insert_or_assign(id,definition);
+                else nodes.try_emplace(id,definition);
             }
         }
         need(stack.empty());
@@ -1958,10 +1963,19 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
     matrix.transform(a.get("transform"));
     auto pixels = std::size_t(canvas.im.width) * canvas.im.height;
     std::shared_ptr<Clip> mask;
+    std::vector<Matrix> groups;
     for (;;) {
         trim(input);
-        if (take(input, "</clipPath"))
+        if (take(input, "</clipPath")){
+            need(groups.empty());
             break;
+        }
+        if (take(input, "</g")){
+            trim(input);
+            need(take(input,">")&&!groups.empty());
+            matrix=groups.back();groups.pop_back();
+            continue;
+        }
         if (take(input, "<!--")) {
             until(input, "-->");
             continue;
@@ -1972,6 +1986,12 @@ void clip(Canvas &canvas, Style &style, S ref, const Definitions &defs, unsigned
         shape.style();
         auto local = matrix;
         local.transform(shape.get("transform"));
+        if(tag=="defs"&&leaf)continue;
+        if(tag=="g"){
+            need(groups.size()<32&&shape.get("clip-path").empty()&&shape.get("mask").empty());
+            if(!leaf){groups.push_back(matrix);matrix=local;}
+            continue;
+        }
         // Resolve local use chains through the existing bounded definition
         // table. Preserve the original tag for the matching XML close.
         S geometry=tag;
@@ -2106,7 +2126,13 @@ void embedded(Canvas& canvas,const Attributes& a,const Style& style,SvgAssets* a
     auto ref=a.get("href",a.get("xlink:href"));
     Image local;
     const Image* layer=nullptr;
-    if(assets&&take(ref,"#raster")){
+    if(assets&&assets->rasterLibrary&&take(ref,"#local")){
+        unsigned id=0;
+        const auto end=ref.data()+ref.size();
+        auto result=::cpv::read_number(ref.data(),end,id);
+        need(result.ec==std::errc{}&&result.ptr==end&&assets->rasterLibrary->contains(id));
+        layer=&assets->rasterLibrary->at(id);
+    }else if(assets&&take(ref,"#raster")){
         unsigned id=0;auto result=::cpv::read_number(ref.data(),ref.data()+ref.size(),id);
         need(result.ec==std::errc{}&&result.ptr==ref.data()+ref.size()&&(assets->decoded.contains(id)||assets->encoded.contains(id)));
         if(!assets->decoded.contains(id)){
@@ -3067,7 +3093,8 @@ bool has_svg_signature(std::span<const std::uint8_t> bytes) noexcept {
 ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edge, std::uint64_t elapsed, bool* animated,SvgAssets* assets,const SvgViewport* region) {
     Timeline timeline{double(elapsed),{},false};
     std::string joinedStyles;
-    need(bytes.size() <= 8 * 1024 * 1024);
+    const bool dense=assets&&assets->krita;
+    need(bytes.size() <= (dense?12u:8u) * 1024 * 1024);
     std::vector<Byte> xml;
     if(bytes.size()>=2&&bytes[0]==31&&bytes[1]==139){
         xml=deflate::inflate_gzip(bytes,8*1024*1024);
@@ -3081,7 +3108,8 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
         std::unique_ptr<Effect> effect{};
     };
     std::vector<Node> stack;
-    Definitions defs(output?input:S{});
+    Definitions defs(output?input:S{},dense);
+    unsigned stops=0;
     struct Instance{ S xml,rest;size_t depth; };
     std::vector<Instance> instances;
     ExtraImageInfo info;
@@ -3226,7 +3254,9 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             continue;
         }
         auto start=input;
-        need(take(input, "<") && ++tags <= 32000);
+        need(take(input, "<"));
+        if(dense&&input.starts_with("stop "))need(++stops<=131072);
+        else need(++tags<=32000);
         if (take(input, "/")) {
             need(!stack.empty() && name(input) == stack.back().tag);
             trim(input);
@@ -3357,7 +3387,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
                                 cascade(stop,"stop",timeline.css,tag);
                             }
                             stop.style();
-                            it->second.stop(stop);
+                            it->second.stop(stop,dense);
                             if(!stopLeaf)until(inheritedStops,"</stop>");
                             trim(inheritedStops);
                         }
@@ -3369,7 +3399,7 @@ ExtraImageInfo read_svg(std::span<const Byte> bytes, Image *output, unsigned edg
             }
             if(tag=="stop"){
                 need(activeGradient!=nullptr);
-                activeGradient->stop(a);
+                activeGradient->stop(a,dense);
                 if(!leaf){trim(input);need(take(input,"</stop>"));}
                 continue;
             }

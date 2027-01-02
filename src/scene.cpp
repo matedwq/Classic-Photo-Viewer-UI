@@ -8,6 +8,7 @@
 #include "jpeg.hpp"
 #include "png.hpp"
 #include "svg.hpp"
+#include "webp_alpha.hpp"
 #include <algorithm>
 #include <charconv>
 #include <bit>
