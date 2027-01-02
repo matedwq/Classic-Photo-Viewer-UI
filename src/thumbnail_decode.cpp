@@ -1424,7 +1424,7 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     // In some NEFs the sub-IFDs follow a large MakerNote thumbnail.
     // Grow once, then rebuild all borrowed spans before using either JPEG.
     if(!r.size&&r.format=="NEF"&&!r.small_preview.empty()&&
-       header.size()<(512u<<10)&&source.length>header.size()){
+       r.pending_directory&&r.pending_directory<=(512u<<10)-6){
         const auto at=header.size();
         header.resize(static_cast<std::size_t>(std::min<U>(source.length,512u<<10)));
         source.read(source.context,at,std::span(header).subspan(at));

@@ -28,6 +28,7 @@ struct CameraPreviewRange {
     std::string_view format;
     std::span<const std::uint8_t> small_preview;
     unsigned offset{},size{},orientation=1,rgb_width{},rgb_height{};
+    unsigned pending_directory{};
 };
 CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std::uint64_t length,unsigned edge=0);
 // End of a bounded JPEG extent referenced by a TIFF-family camera header.

@@ -2493,8 +2493,13 @@ CameraPreviewRange camera_preview_range(std::span<const std::uint8_t> header,std
             visit(root);
             auto subs=root.field(330);
             require(subs.count()<=32);
-            for(unsigned i=0;i<subs.count();++i)
-                if(subs.at(i)<header.size())visit(Ifd(f,subs.at(i),count));
+            for(unsigned i=0;i<subs.count();++i){
+                const auto pos=subs.at(i);
+                if(pos<header.size())visit(Ifd(f,pos,count));
+                else if(format=="NEF"&&pos<length&&length-pos>=6&&
+                        (!result.pending_directory||pos<result.pending_directory))
+                    result.pending_directory=pos;
+            }
             for(unsigned pos=format=="PEF"?root.next:0,k=0;pos&&pos<header.size()&&k<3;++k){
                 Ifd dir(f,pos,count);visit(dir);pos=dir.next;
             }

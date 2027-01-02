@@ -32,7 +32,13 @@ def check(row, path, old, new):
     for pair in (a, b):
         assert pair[0].startswith('thumb ') and pair[1].startswith('viewer ')
     assert all(x.split()[-1] == y.split()[-1] for x, y in zip(a, b))
-    assert a[0].split()[1:3] == b[0].split()[1:3]
+    before, after = a[0].split(), b[0].split()
+    assert before[1] == after[1]
+    if row['format'] in {'NEF', 'DNG'}:
+        # The extended directory and optical-area paths can avoid a full file read.
+        assert 0 < int(after[2]) <= int(before[2]), (item, before, after)
+    else:
+        assert before[2] == after[2]
     assert a[0].split()[4:] == b[0].split()[4:] and a[1].split()[1:3] == b[1].split()[1:3]
     expected = row['sensor_sha256_175'] or probe(old, path, '--samples')[1]
     assert digest == expected

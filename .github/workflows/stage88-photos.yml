@@ -1,4 +1,4 @@
-name: Stage 88 large JPEG and PNG codec comparisons
+name: Stage 88 large JPEG and PNG codec comparisons · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

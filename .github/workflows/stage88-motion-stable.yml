@@ -1,4 +1,4 @@
-name: Stable Stage 88 real animation pairs, exact thumbnails and sparse regions · JPEG, navigation and diagnostics
+name: Stable Stage 88 real animation pairs, exact thumbnails and sparse regions · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

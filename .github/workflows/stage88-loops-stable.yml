@@ -1,4 +1,4 @@
-name: Stable Stage 88 complete GIF, animated WebP and APNG loops · JPEG, navigation and diagnostics
+name: Stable Stage 88 complete GIF, animated WebP and APNG loops · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

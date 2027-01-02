@@ -1,4 +1,4 @@
-name: Stable Stage 88 SVG, Lottie and SVGA · explicit W3C style comparison
+name: Stable Stage 88 SVG, Lottie and SVGA · explicit W3C style comparison · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

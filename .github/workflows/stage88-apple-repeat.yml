@@ -1,4 +1,4 @@
-name: Stable Stage 88 repeat CPV-2 on independent Apple workers
+name: Stable Stage 88 repeat CPV-2 on independent Apple workers · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

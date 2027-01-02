@@ -1,4 +1,4 @@
-name: Stage 88 full image, five thumbnail sizes and first cycle
+name: Stage 88 full image, five thumbnail sizes and first cycle · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

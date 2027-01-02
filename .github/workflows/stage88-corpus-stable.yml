@@ -1,4 +1,4 @@
-name: Stable Stage 88 public file replay with separate offline retries · JPEG, navigation and diagnostics
+name: Stable Stage 88 public file replay with separate offline retries · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

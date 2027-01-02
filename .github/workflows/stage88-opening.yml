@@ -1,4 +1,4 @@
-name: Stable Stage 88 open 360 pinned public images with both native macOS readers
+name: Stable Stage 88 open 360 pinned public images with both native macOS readers · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

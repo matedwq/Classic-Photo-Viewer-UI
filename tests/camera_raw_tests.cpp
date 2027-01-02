@@ -135,6 +135,15 @@ void synthetic(){
         check(range.format=="KDC"&&range.offset==end&&range.size==1000&&range.orientation==6,"Kodak preview index");
         check(!camera_preview_range(prefix,end+999).size,"Preview exceeds stream");
         item(70,514,0);
+        ascii(10,271,256,"NIKON CORPORATION");
+        ascii(22,272,300,"NIKON D2H");
+        check(!camera_preview_range(prefix,end).pending_directory,"No extra read for a local NEF directory");
+        item(46,330,294768);
+        check(camera_preview_range(prefix,end).pending_directory==294768,"NEF directory beyond prefix");
+        check(!camera_preview_range(prefix,294770).pending_directory,"No truncated NEF directory read");
+        item(46,330,400);
+        ascii(10,271,256,"EASTMAN KODAK COMPANY");
+        ascii(22,272,300,"KODAK P712 ZOOM DIGITAL CAMERA");
         auto image=raw::unpack_camera(file);
         check(image.samples.size()==w*h&&image.samples[0]==0x123&&image.samples[1]==0x456,"Kodak packed RAW");
         file.pop_back();

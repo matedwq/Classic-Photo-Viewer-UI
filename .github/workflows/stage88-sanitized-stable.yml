@@ -1,4 +1,4 @@
-name: Stage 88 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · JPEG, navigation and diagnostics
+name: Stage 88 AMD64 and ARM64 Clang RAW, GIF and thumbnail sanitizer checks · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

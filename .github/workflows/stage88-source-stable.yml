@@ -1,4 +1,4 @@
-name: Stable Check standalone 1.8.3 source packages · JPEG, navigation and diagnostics
+name: Stable Check standalone 1.8.3 source packages · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']

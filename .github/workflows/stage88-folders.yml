@@ -1,4 +1,4 @@
-name: Stage 88 Large folder selection
+name: Stage 88 Large folder selection · RAW and VVC
 on:
   push:
     branches: ['stage88-1.8.3']
