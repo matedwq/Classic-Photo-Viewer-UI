@@ -39,7 +39,7 @@ void brand(BmffFile& out,FourCC b){
     case fourcc('h','e','v','c'):case fourcc('h','e','v','x'):
     case fourcc('h','e','v','m'):case fourcc('h','e','v','s'):
         out.hevc_brand=true;out.sequence_brand=true;break;
-    case fourcc('v','v','i','c'):out.heif_brand=true;break;
+    case fourcc('v','v','i','c'):out.vvc_brand=true;out.heif_brand=true;break;
     case fourcc('a','v','c','i'):out.avc_brand=true;out.heif_brand=true;break;
     case fourcc('a','v','c','s'):out.avc_brand=true;out.heif_brand=true;out.sequence_brand=true;break;
     case fourcc('a','v','i','f'):out.av1_brand=true;break;

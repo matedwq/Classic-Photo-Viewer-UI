@@ -853,7 +853,7 @@ struct Layout {
     DngInfo info{};
     std::array<B,4> shift{};
     unsigned tw=0,th=0,nx=0,ny=0,predictor=1;
-    bool tiled=false,legacy=false,floating=false,sigma=false,separate=false,m11=false;
+    bool tiled=false,legacy=false,floating=false,sigma=false,separate=false,m11=false,drone=false;
     unsigned segments()const{return nx*ny*(separate?3:1);}
     unsigned channels()const{return separate?1:s.channels;}
     // Some linear mobile captures declare 16-bit storage but each
@@ -922,6 +922,7 @@ struct Layout {
             name={reinterpret_cast<const char*>(bytes.data()),bytes.size()};
             name=name.substr(0,name.find(char(0)));
         }
+        drone=name.starts_with("Hasselblad L2D-20c")||name.starts_with("DJI ");
         const bool pentax=name=="PENTAX K-70"||name=="PENTAX K-1"||name=="PENTAX K-1 Mark II";
         std::vector<Ifd> dirs{main};
         std::vector<unsigned> offsets{root};
@@ -1082,14 +1083,15 @@ struct Layout {
                     w*=2;h/=2;
                 }
             }
-            // Some drone writers round a single SOF3 tile up to a sector.
-            // The decoder still verifies the exact EOI after all samples.
-            if(tiled&&nx==1&&ny==1&&s.bayer&&s.depth==16&&bytes.size()%512==0&&
+            // DJI files can store two adjacent rows per SOF3 scanline
+            // and round each tile independently to the next sector. The
+            // padding can contain FF D9, so never search it for a marker.
+            unsigned padding=0;
+            if(tiled&&s.bayer&&s.depth==16&&bytes.size()%512==0&&
                bytes.size()>4096&&bytes[2]==255&&bytes[3]==195){
-                for(size_t j=2;j<4096;++j)
-                    if(bytes[bytes.size()-j]==255&&bytes[bytes.size()-j+1]==217){
-                        bytes=bytes.first(bytes.size()-j+2);break;
-                    }
+                if(nx==1&&ny==1)padding=4093;
+                else if(drone&&frame.size()>=10&&frame[8]==1&&h*2==rows)
+                    padding=511;
             }
             // M11 counts reserved space after the entropy stream in its
             // sector-aligned strip. The SOF3 reader must still consume all
@@ -1113,7 +1115,7 @@ struct Layout {
             if(s.bayer&&tiled&&s.depth==12&&s.linear.size()==4096&&!frame.empty()&&frame[0]==0xc1){
                 require(rows%2==0);
                 jpeg=decode_jpeg_sensor(bytes,tw*2,rows/2);
-            }else jpeg=raw::lossless_jpeg(bytes,w,h,bits,legacy);
+            }else jpeg=raw::lossless_jpeg(bytes,w,h,bits,legacy,0,false,0,false,false,false,{.padding=padding});
             break;
         }
         case 34892:

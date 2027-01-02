@@ -1,0 +1,66 @@
+name: Stage 88 full image, five thumbnail sizes and first cycle
+on:
+  push:
+    branches: ['stage88-1.8.3']
+    paths: ['.github/workflows/stage88-pixels.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Build paired native readers at the qualified revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          prev=c0754903320c549f38f48dd84b08692896dd1a6e2b3c4c8818616e54858e3477
+          current="$GITHUB_SHA"
+          git init --object-format=sha256 .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA" "$prev" "$current"
+          git checkout --detach "$GITHUB_SHA"
+          git diff --quiet "$current" HEAD -- src ports CMakeLists.txt tests tools/port_sources.py
+          for dir in previous current; do
+            sha=$prev
+            if [[ "$dir" == current ]]; then sha=$current; fi
+            mkdir "$dir"
+            git archive "$sha" | tar -x -C "$dir"
+            cmake -S "$dir" -B "$dir/build" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$dir/build" --target cpv_thumbnail_core --parallel 4
+            c++ -std=c++23 -O3 -DNDEBUG -I"$dir/src" -I"$dir/build/generated" tools/stage87_pixels.cpp "$dir"/build/libcpv_{thumbnail_core,codec}.a -pthread -o "$dir/probe"
+          done
+      - name: Compare final pixels, geometry and presentation timing
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          rows=[q for q in map(json.loads,open('tests/compatibility_corpus.jsonl')) if q['group'] in ('jxl','heic','avif')]
+          assert len(rows)==len(set(q['sha256']for q in rows))==387
+          def digest(command):
+              with subprocess.Popen(command,stdin=open('input','rb'),stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+                  result=hashlib.file_digest(proc.stdout,'sha256').hexdigest()
+                  meta=proc.stderr.read().decode().split()
+                  assert proc.wait()==0 and len(meta)==7
+                  return meta+[result]
+          with open('pixels.jsonl','w')as out:
+              for q in rows[${{ matrix.shard }}::4]:
+                  size=q['bytes']
+                  assert q['url'].startswith('https://') and 0<size<=256<<20
+                  subprocess.run(['curl','--proto','=https','--retry','3','--max-time','90','--max-filesize',str(size),'-fsSL',q['url'],'-o','input'],check=True)
+                  data=Path('input').read_bytes()
+                  assert len(data)==size and hashlib.sha256(data).hexdigest()==q['sha256']
+                  values=[digest(cmd) for cmd in [['previous/probe'],['current/probe'],['current/probe','scalar']]]
+                  print(json.dumps([q['group'],q['sha256'],*values]),file=out,flush=True)
+                  assert values[0]==values[1]==values[2],q['sha256']
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pixels-${{ matrix.shard }}
+          path: pixels.jsonl
+          if-no-files-found: error

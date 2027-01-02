@@ -29,13 +29,21 @@ struct Subband {
             lengths[i]=static_cast<unsigned char>(length);
             if(length<=floor)continue;
             // Transpose four bit-plane lanes into four signed magnitudes.
-            unsigned lanes[4]{};
-            for(unsigned bit=length;bit>floor;--bit){
-                auto group=data.read(4);
-                for(unsigned j=0;j<4;++j)lanes[j]=2*lanes[j]+((group>>(3-j))&1);
-            }
+            // Two planes per lookup. Each lane is at most 15 bits,
+            // so shifts never carry across the 16-bit boundaries.
+            static constexpr auto spread=[]{
+                std::array<std::uint64_t,256> bits{};
+                for(unsigned b=0;b<bits.size();++b)
+                    for(unsigned j=0;j<4;++j)
+                        bits[b]|=std::uint64_t(((b>>(6-j))&2)|((b>>(3-j))&1))<<(16*j);
+                return bits;
+            }();
+            const unsigned planes=length-floor;
+            std::uint64_t lanes=planes%2?spread[data.read(4)]:0;
+            for(unsigned k=0;k<planes/2;++k)
+                lanes=(lanes<<2)|spread[data.read(8)];
             for(unsigned j=0;j<4;++j){
-                unsigned v=lanes[j]<<floor;
+                unsigned v=unsigned(std::uint16_t(lanes>>(16*j)))<<floor;
                 if(!v)continue;
                 unsigned total=v;
                 if(floor)while((v>>=(1+length-floor)))total+=v;

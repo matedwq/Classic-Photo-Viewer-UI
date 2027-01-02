@@ -1,4 +1,5 @@
 #include "avc.hpp"
+#include "vvc.hpp"
 #include "scientific.hpp"
 #include "scene.hpp"
 #include "documents.hpp"
@@ -1158,6 +1159,11 @@ DecodedThumbnail decode_thumbnail(View bytes,std::uint32_t requested_edge,const 
             if(result.embedded)info.path="avif-thumbnail-item";
             if(result.partial)info.path="avif-partial";
             image=std::move(result.image);
+        }else if(container.vvc_brand&&!container.hevc_brand&&!container.avc_brand){
+            info.format="HEIF";info.path="vvic-primary";
+            image=decode_vvic(bytes,std::min(limits.source_pixels,limits.decode_work_pixels),1);
+            info.source_width=image.width;info.source_height=image.height;
+            work(info.admitted_work_pixels,geometry(image.width,image.height,limits.source_pixels,limits),limits);
         }else if(container.avc_brand){
             const auto budget=std::min(limits.source_pixels,limits.decode_work_pixels);
             const bool sequence=heif_timed(container);
@@ -1309,9 +1315,16 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
                     cancel.check();
                     return DecodedThumbnail{finish_thumbnail(std::move(image),edge,1,limits,cancel),info};
                 }
+                // L2D-20c stores a 4:3 JPEG of the optical area, including
+                // a small border. Match the large-DNG preview used when
+                // decoding from memory, without fetching the sensor tiles.
+                const bool bordered=d.width==5280&&d.height==3956&&d.crop_width==5272&&
+                    d.crop_height==3948&&d.compression==7&&d.bayer&&d.preview_width==960&&
+                    d.preview_height==720&&d.preview_orientation==d.orientation&&edge<=960&&
+                    U(d.width)*d.height>limits.source_pixels;
                 if(size&&size<=16u*1024*1024&&d.entries<=limits.metadata_entries&&
-                   suitable(d.preview_width,d.preview_height,d.preview_orientation,
-                            d.crop_width,d.crop_height,d.orientation,edge)){
+                   (bordered||suitable(d.preview_width,d.preview_height,d.preview_orientation,
+                            d.crop_width,d.crop_height,d.orientation,edge))){
                     geometry(d.width,d.height,limits.jpeg_coded_pixels,limits);
                     cancel.check();
                     std::vector<std::uint8_t> data(size);
@@ -1408,6 +1421,15 @@ static std::optional<DecodedThumbnail> camera_stream(TiffInput source,View signa
     source.read(source.context,cachedBytes,std::span(header).subspan(cachedBytes));
     if(large&&camera_signature(header)!="ARQ")return {};
     auto r=camera_preview_range(header,source.length,edge);
+    // In some NEFs the sub-IFDs follow a large MakerNote thumbnail.
+    // Grow once, then rebuild all borrowed spans before using either JPEG.
+    if(!r.size&&r.format=="NEF"&&!r.small_preview.empty()&&
+       header.size()<(512u<<10)&&source.length>header.size()){
+        const auto at=header.size();
+        header.resize(static_cast<std::size_t>(std::min<U>(source.length,512u<<10)));
+        source.read(source.context,at,std::span(header).subspan(at));
+        r=camera_preview_range(header,source.length,edge);
+    }
     if(!r.size)return {};
     ThumbnailDecodeInfo info;
     info.format=r.format;

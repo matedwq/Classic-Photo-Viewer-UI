@@ -110,7 +110,7 @@ int predict(unsigned mode,int a,int b,int c){
     }
 }
 }
-std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb,bool kodakPad,bool standalone){
+std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows,unsigned depth,bool legacy,unsigned expected_components,bool sony422,unsigned canonRows,bool leaf,bool reduceRgb,bool kodakPad,ScanEnd end){
     const bool linearRgb=expected_components==3&&!sony422&&!canonRows&&!leaf;
     check(rows&&stride&&std::uint64_t(rows)*stride<=(linearRgb?150u:leaf?112u:64u)*1024*1024&&depth>=2&&depth<=16);
     check(!reduceRgb||(linearRgb&&rows%4==0&&stride%12==0));
@@ -243,7 +243,24 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                 }
                 auto row=samples.data()+std::size_t(reduceRgb?y%4:y)*stride;
                 auto above=!y?row:reduceRgb&&!(y%4)?samples.data()+3*stride:row-stride;
-                if(pred==1&&components==3){
+                if(components==1&&(pred==1||pred==6)){
+                    // Folded Bayer scanlines. At each restart the first
+                    // line always predicts from the left, even for mode 6.
+                    const auto& h=dc[table[0]];
+                    const int mask=center*2-1;
+                    int last=((y==start?center:above[0])+h.diff(s,legacy))&mask;
+                    row[0]=std::uint16_t(last);
+                    if(pred==1||y==start){
+                        for(unsigned i=1;i<width;++i)
+                            row[i]=std::uint16_t(last=(last+h.diff(s,legacy))&mask);
+                    }else{
+                        for(unsigned i=1;i<width;++i){
+                            const int estimate=above[i]+((last-above[i-1])>>1);
+                            row[i]=std::uint16_t(last=(estimate+h.diff(s,legacy))&mask);
+                        }
+                    }
+                    mcus+=width;
+                }else if(pred==1&&components==3){
                     // Linear RGB mobile strips. Each colour predictor is
                     // independent, including the row after a restart.
                     const auto& red=dc[table[0]];
@@ -290,8 +307,9 @@ std::vector<std::uint16_t> lossless_jpeg(Bytes src,unsigned stride,unsigned rows
                s.data.size()==4&&s.data[0]==255&&!s.data[1])s.data=s.data.subspan(2);
             // The entropy scan and EOI must be complete. Bytes following
             // a standalone JPEG (e.g. file padding) are outside its image.
-            // Camera and TIFF payloads retain exact extent validation.
-            check(s.marker()==0xd9&&(standalone||s.data.empty()));
+            // A DNG writer can include the final sector in TileByteCounts.
+            // Check the actual entropy boundary before accepting any padding.
+            check(s.marker()==0xd9&&(end.standalone||s.data.size()<=end.padding));
             if(reduceRgb)return reduced;
             if(shift)for(auto& a:samples)a=static_cast<std::uint16_t>(a<<shift);
             return samples;
