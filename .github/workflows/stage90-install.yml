@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"os": "windows-latest", "run": 53283491839, "name": "stage90-windows-latest"}, {"os": "windows-11-arm", "run": 53283491839, "name": "stage90-windows-11-arm"}, {"os": "macos-15", "run": 53283492022, "name": "stage90-apple-installer"}, {"os": "macos-26", "run": 53283492022, "name": "stage90-apple-installer"}]
+        include: [{"os": "windows-latest", "run": 53287368756, "name": "stage90-windows-latest"}, {"os": "windows-11-arm", "run": 53287368756, "name": "stage90-windows-11-arm"}, {"os": "macos-15", "run": 53287368776, "name": "stage90-apple-installer"}, {"os": "macos-26", "run": 53287368776, "name": "stage90-apple-installer"}]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -51,7 +51,7 @@ jobs:
           host=os.environ['RUNNER_OS']
           log={'host':host,'arch':os.environ['RUNNER_ARCH'],'cases':[]}
           previous={"ClassicPhotoViewer-1.8.4-macOS-Apple-silicon-arm64.pkg": "962f3033e3d762bc0e0db6595592dabe1cb006286d632c5f4be64a5004ce854c", "ClassicPhotoViewerSetup-arm64.exe": "9f69b74abccdc13142d0a32392c92fd3352adde9fa0d999b6f1e5718d2f63698", "ClassicPhotoViewerSetup.exe": "47d66dd64e430aa23cad9123b08647f54564183d416411e9b000693991c843dc"}
-          expected={"ClassicPhotoViewer-1.8.5-macOS-Apple-silicon-arm64.pkg": "1be40deec5cf1661022a10bf719aa2f5ce4b352bd6da0246df3ca212b8c939c9", "ClassicPhotoViewerSetup-arm64.exe": "61f56612d041f17f1e23de13eb03b6642500e909b0c554da9de3185085276547", "ClassicPhotoViewerSetup.exe": "3c3e894b87cede422b5a6767cd2f303d0a5cb1c7484bc8436c584da8993d6f9b"}
+          expected={"ClassicPhotoViewer-1.8.5-macOS-Apple-silicon-arm64.pkg": "db8dc27050c5ee4b00afcc823a1047339a52f2e9cad939211314d54d87cf97b5", "ClassicPhotoViewerSetup-arm64.exe": "10b4840ecf051b63e382bddfe82d09c08fe1178b9388549bd931f3773ac581b0", "ClassicPhotoViewerSetup.exe": "1391f62b110a23a05fb54c12f7641a8b139dcb225583f95d2e6332b235a333f5"}
           def record(case):
               log['cases'].append(case)
               print(case,'passed',flush=True)
