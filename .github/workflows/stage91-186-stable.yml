@@ -1,4 +1,4 @@
-name: Stable Stage 91 native release qualification · raster images, VVC and Rive
+name: Stable Stage 91 native release qualification · raster images, VVC and Rive · JP2 prefix parity
 on:
   push:
     branches: ['stage91-1.8.6']

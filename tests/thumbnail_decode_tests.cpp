@@ -1,4 +1,5 @@
 #include "thumbnail_decode.hpp"
+#include "j2k.hpp"
 #include "thumbnail_test_fixtures.hpp"
 #include <algorithm>
 #include <array>
@@ -272,7 +273,23 @@ int main(){try{
     auto codestream=std::span(jp2).subspan(85);
     check(cpv::decode_thumbnail(codestream,16).bitmap.pixels==wavelet.bitmap.pixels,"J2K parity");
     check(cpv::decode_thumbnail(codestream,4).info.decoded_width==5,"J2K wavelet reduction");
-    for(std::size_t n=0;n<jp2.size();++n)reject([&]{(void)cpv::decode_thumbnail(std::span(jp2).first(n),16);});
+    // Strict decoding requires the entire JP2. The final eleven cuts leave at
+    // least one complete resolution inside the last, physically short jp2c.
+    for(std::size_t n=0;n<jp2.size();++n){
+        const auto prefix=std::span(jp2).first(n);
+        reject([&]{(void)cpv::decode_j2k(prefix);});
+        if(jp2.size()-n>11){
+            reject([&]{(void)cpv::decode_thumbnail(prefix,16);});
+            continue;
+        }
+        const auto recovered=cpv::decode_thumbnail(prefix,16);
+        const auto& bitmap=recovered.bitmap;
+        const auto intact=cpv::decode_j2k(jp2,bitmap.width);
+        check(recovered.info.path=="j2k-partial"&&bitmap.width&&bitmap.height&&
+              intact.width==bitmap.width&&intact.height==bitmap.height&&
+              bitmap.pixels==intact.pixels,"JP2 complete resolution before EOF");
+        check((bitmap.width==9)==(jp2.size()-n<=2),"JP2 full resolution only after last codeblock");
+    }
     auto narrow=cpv::ThumbnailLimits{};narrow.jpeg_coded_pixels=100;
     reject([&]{(void)cpv::decode_thumbnail(large,256,narrow);});
     narrow={};narrow.decode_work_pixels=47'999'999;
